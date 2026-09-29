@@ -1,8 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { videos, type Video } from './src/data/mock';
 import { FeedScreen } from './src/features/feed/FeedScreen';
 import { LiveScreen } from './src/features/live/LiveScreen';
 import { NotesScreen } from './src/features/notes/NotesScreen';
@@ -15,53 +14,25 @@ import { WalletScreen } from './src/features/wallet/WalletScreen';
 import { GroupsScreen } from './src/features/social/GroupsScreen';
 import { MarketScreen } from './src/features/social/MarketScreen';
 import { AuthScreen, useSession } from './src/features/auth/AuthScreen';
-import { PostMedia } from './src/features/editor/PostMedia';
 
 type Tab = 'home' | 'live' | 'post' | 'inbox' | 'profile';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'home', label: 'Home' }, { id: 'live', label: 'Live' }, { id: 'post', label: '＋' }, { id: 'inbox', label: 'Inbox' }, { id: 'profile', label: 'Profile' },
 ];
 
-/** Simulated upload progress chip (port of web PostingProgress). */
-function PostingProgress({ label, onDone }: { label: string; onDone: () => void }) {
-  const [pct, setPct] = useState(0);
-  useEffect(() => {
-    if (pct >= 100) { const t = setTimeout(onDone, 2200); return () => clearTimeout(t); }
-    const t = setTimeout(() => setPct((p) => Math.min(100, p + 4 + Math.random() * 8)), 180);
-    return () => clearTimeout(t);
-  }, [pct, onDone]);
-  return <View style={s.progress}><Text style={s.progressT}>{pct >= 100 ? '✓ Posted 🎉' : `${Math.round(pct)}% · ${label}`}</Text></View>;
+function Toast({ label, onDone }: { label: string; onDone: () => void }) {
+  useEffect(() => { const t = setTimeout(onDone, 2500); return () => clearTimeout(t); }, [onDone]);
+  return <View style={s.progress}><Text style={s.progressT}>{label}</Text></View>;
 }
 
-export default function App() {
-  const [splash, setSplash] = useState(true);
+function Main({ userId }: { userId: string }) {
   const [tab, setTab] = useState<Tab>('home');
   const [notesOpen, setNotesOpen] = useState(false);
   const [sub, setSub] = useState<null | 'wallet' | 'groups' | 'market' | 'auth'>(null);
-  const session = useSession();
-  const [posting, setPosting] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [feedKey, setFeedKey] = useState(0);
   const posts = usePosts();
-
-  useEffect(() => { const t = setTimeout(() => setSplash(false), 1400); return () => clearTimeout(t); }, []);
-
-  const feed = useMemo<Video[]>(() => [
-    ...posts.published.map((p) => ({
-      id: p.id, poster: { uri: p.sources[0] }, images: p.kind === 'photos' ? p.sources : undefined,
-      user: 'Bee Took Creator', handle: '@beetook_official', verified: true, caption: p.caption, tags: [],
-      music: 'Original audio', likes: 0, comments: [], shares: 0, saves: 0, views: '0', avatarColor: colors.primary,
-    })),
-    ...videos,
-  ], [posts.published]);
-
-  if (splash) {
-    return (
-      <View style={[s.root, s.center]}>
-        <StatusBar style="light" />
-        <Image source={require('./assets/logo.png')} style={{ width: 120, height: 120 }} resizeMode="contain" />
-        <Text style={s.brand}>Bee Took</Text>
-      </View>
-    );
-  }
+  const session = useSession();
 
   let body;
   const back = () => setSub(null);
@@ -70,32 +41,54 @@ export default function App() {
   else if (sub === 'market') body = <MarketScreen onBack={back} />;
   else if (sub === 'auth') body = <AuthScreen onBack={back} session={session} />;
   else if (notesOpen) body = <NotesScreen onBack={() => setNotesOpen(false)} />;
-  else if (tab === 'home') body = <FeedScreen items={feed} />;
+  else if (tab === 'home') body = <FeedScreen key={feedKey} />;
   else if (tab === 'live') body = <LiveScreen />;
   else if (tab === 'post') body = (
     <PostFlowScreen drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
-      onClose={(msg) => { setTab('home'); if (msg) setPosting(msg); }} />
+      onClose={(msg) => { setTab('home'); if (msg) { setToast(msg); setFeedKey((k) => k + 1); } }} />
   );
   else if (tab === 'inbox') body = <InboxScreen />;
-  else body = <ProfileScreen onOpenNotes={() => setNotesOpen(true)} onOpen={setSub} />;
+  else body = <ProfileScreen key={userId} onOpenNotes={() => setNotesOpen(true)} onOpen={setSub} />;
 
+  return (
+    <>
+      <View style={s.body}>
+        {body}
+        {toast && <Toast label={toast} onDone={() => setToast(null)} />}
+      </View>
+      {!notesOpen && !sub && (
+        <View style={s.tabs}>
+          {TABS.map((t) => (
+            <Pressable key={t.id} onPress={() => setTab(t.id)} style={s.tab}>
+              <Text style={[s.tabText, t.id === 'post' && s.plus, tab === t.id && { color: colors.primary }]}>{t.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+    </>
+  );
+}
+
+export default function App() {
+  const [splash, setSplash] = useState(true);
+  const session = useSession();
+  useEffect(() => { const t = setTimeout(() => setSplash(false), 1000); return () => clearTimeout(t); }, []);
+
+  if (splash || session.loading) {
+    return (
+      <View style={[s.root, s.center]}>
+        <StatusBar style="light" />
+        <Image source={require('./assets/logo.png')} style={{ width: 120, height: 120 }} resizeMode="contain" />
+        <Text style={s.brand}>Bee Took</Text>
+        {!splash && <ActivityIndicator color={colors.primary} />}
+      </View>
+    );
+  }
   return (
     <SafeAreaProvider>
       <SafeAreaView style={s.root}>
         <StatusBar style="light" />
-        <View style={s.body}>
-          {body}
-          {posting && <PostingProgress key={posting} label={posting} onDone={() => setPosting(null)} />}
-        </View>
-        {!notesOpen && !sub && (
-          <View style={s.tabs}>
-            {TABS.map((t) => (
-              <Pressable key={t.id} onPress={() => setTab(t.id)} style={s.tab}>
-                <Text style={[s.tabText, t.id === 'post' && s.plus, tab === t.id && { color: colors.primary }]}>{t.label}</Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
+        {session.session ? <Main key={session.session.user.id} userId={session.session.user.id} /> : <AuthScreen session={session} />}
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -110,6 +103,6 @@ const s = StyleSheet.create({
   tab: { flex: 1, alignItems: 'center', paddingVertical: 12 },
   tabText: { color: colors.mutedForeground, fontWeight: '700' },
   plus: { fontSize: 20, color: '#fff' },
-  progress: { position: 'absolute', top: 50, right: 12, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 99, paddingHorizontal: 12, paddingVertical: 6 },
+  progress: { position: 'absolute', top: 50, right: 12, backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 99, paddingHorizontal: 12, paddingVertical: 6 },
   progressT: { color: '#fff', fontWeight: '800', fontSize: 12 },
 });

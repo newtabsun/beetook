@@ -1,22 +1,37 @@
-import { useState } from 'react';
-import { Alert, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { formatNum, LIVE_GAMES, liveCategories, liveRooms, type LiveRoom } from '../../data/mock';
+import * as ImagePicker from 'expo-image-picker';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { createLiveRoom, endLiveRoom, fetchLiveRooms, type LiveRoom } from '../../lib/api';
+import { supabase } from '../../lib/supabase';
 import { colors } from '../../theme';
 import { CarRacingScreen } from '../games/CarRacingScreen';
 
-function Room({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
+const CATEGORIES = ['All', 'Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
+const LIVE_GAMES = [
+  { name: 'Front War', icon: '⚔️' }, { name: 'Car Racing', icon: '🏎️' }, { name: 'Motor Racing', icon: '🏍️' },
+  { name: 'Marathon', icon: '🏃' }, { name: 'Boxing Match', icon: '🥊' }, { name: 'Shootout', icon: '🎯' },
+  { name: 'Number Spin', icon: '🎰' }, { name: 'Fast Tap', icon: '👆' }, { name: 'Gift Bomb', icon: '💣' },
+];
+const hostName = (r: LiveRoom) => r.host?.display_name || r.host?.username || 'Host';
+
+function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose: () => void }) {
   const [games, setGames] = useState(false);
   const [racing, setRacing] = useState(false);
   if (racing) return <CarRacingScreen onClose={() => setRacing(false)} />;
+  const end = async () => {
+    try { await endLiveRoom(room.id); onClose(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+  };
   return (
-    <View style={{ flex: 1 }}>
-      <Image source={room.poster} style={StyleSheet.absoluteFill} />
+    <View style={{ flex: 1, backgroundColor: '#111' }}>
+      {room.cover_url && <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} />}
       <View style={s.roomHead}>
-        <View style={[s.av, { backgroundColor: room.avatarColor }]}><Text style={s.avT}>{room.host[0]}</Text></View>
-        <View style={{ flex: 1 }}><Text style={s.host}>{room.host}</Text><Text style={s.sub}>👁 {formatNum(room.viewers)}</Text></View>
+        <View style={[s.av, { backgroundColor: colors.primary }]}><Text style={s.avT}>{hostName(room)[0]}</Text></View>
+        <View style={{ flex: 1 }}><Text style={s.host}>{hostName(room)}</Text><Text style={s.sub}>● LIVE · {room.category}</Text></View>
         <Pressable onPress={onClose} hitSlop={10}><Text style={s.x}>✕</Text></Pressable>
       </View>
       <Text style={s.roomTitle}>{room.title}</Text>
+      <Text style={[s.sub, { margin: 14 }]}>የቪዲዮ ስርጭት አገልግሎት ገና አልተገናኘም።</Text>
+      {mine && <Pressable onPress={() => void end()} style={s.endBtn}><Text style={s.endT}>Live አቁም</Text></Pressable>}
       <Pressable onPress={() => setGames(true)} style={s.gamesBtn}><Text style={s.gamesT}>🎮 Games</Text></Pressable>
       <Modal visible={games} transparent animationType="slide" onRequestClose={() => setGames(false)}>
         <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => setGames(false)} />
@@ -39,29 +54,80 @@ function Room({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
   );
 }
 
+function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onClose: () => void }) {
+  const [title, setTitle] = useState('');
+  const [cat, setCat] = useState('Talk');
+  const [cover, setCover] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const pick = async () => {
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    if (!r.canceled) setCover(r.assets[0].uri);
+  };
+  const go = async () => {
+    if (!title.trim()) return Alert.alert('ርዕስ ያስገቡ');
+    setBusy(true);
+    try { onCreated(await createLiveRoom(title, cat, cover)); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    setBusy(false);
+  };
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={onClose} />
+      <View style={[s.sheet, { gap: 10 }]}>
+        <Text style={s.sheetT}>Live ጀምር</Text>
+        <TextInput value={title} onChangeText={setTitle} placeholder="ርዕስ" maxLength={120} placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
+        <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+          {CATEGORIES.slice(1).map((c) => (
+            <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}><Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text></Pressable>
+          ))}
+        </ScrollView>
+        <Pressable onPress={() => void pick()}><Text style={s.link}>{cover ? '✓ ሽፋን ተመርጧል' : '🖼️ ሽፋን ምስል (አማራጭ)'}</Text></Pressable>
+        <Pressable disabled={busy} onPress={() => void go()} style={s.primary}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.gamesT}>ጀምር</Text>}</Pressable>
+      </View>
+    </Modal>
+  );
+}
+
 export function LiveScreen() {
   const [cat, setCat] = useState('All');
   const [open, setOpen] = useState<LiveRoom | null>(null);
-  if (open) return <Room room={open} onClose={() => setOpen(null)} />;
-  const rooms = liveRooms.filter((r) => cat === 'All' || r.category === cat);
+  const [rooms, setRooms] = useState<LiveRoom[] | null>(null);
+  const [err, setErr] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [me, setMe] = useState<string>();
+
+  useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
+  const load = useCallback(async () => {
+    try { setRooms(await fetchLiveRooms(cat)); setErr(''); } catch (e) { setErr((e as Error).message); }
+  }, [cat]);
+  useEffect(() => { setRooms(null); void load(); }, [load]);
+
+  if (open) return <Room room={open} mine={open.host_id === me} onClose={() => { setOpen(null); void load(); }} />;
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={s.cats}>
-        {liveCategories.map((c) => (
-          <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}>
-            <Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
-      <FlatList data={rooms} numColumns={2} keyExtractor={(r) => r.id} contentContainerStyle={{ padding: 8 }}
-        ListEmptyComponent={<Text style={[s.sub, { textAlign: 'center', marginTop: 40 }]}>No live rooms</Text>}
-        renderItem={({ item }) => (
-          <Pressable style={s.card} onPress={() => setOpen(item)}>
-            <Image source={item.poster} style={s.poster} />
-            <Text style={s.live}>● LIVE · {formatNum(item.viewers)}</Text>
-            <View style={s.cardMeta}><Text style={s.host} numberOfLines={1}>{item.host}</Text><Text style={s.sub} numberOfLines={2}>{item.title}</Text></View>
-          </Pressable>
-        )} />
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={s.cats}>
+          {CATEGORIES.map((c) => (
+            <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}>
+              <Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+        <Pressable onPress={() => setCreating(true)} style={[s.cat, { backgroundColor: '#E53935', marginRight: 10 }]}><Text style={s.catT}>● Go Live</Text></Pressable>
+      </View>
+      {rooms === null && !err ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} /> : (
+        <FlatList data={rooms ?? []} numColumns={2} keyExtractor={(r) => r.id} contentContainerStyle={{ padding: 8 }}
+          refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.primary} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
+          ListEmptyComponent={<Text style={[s.sub, { textAlign: 'center', marginTop: 40 }]}>{err || 'አሁን Live ላይ ያለ የለም'}</Text>}
+          renderItem={({ item }) => (
+            <Pressable style={s.card} onPress={() => setOpen(item)}>
+              {item.cover_url ? <Image source={{ uri: item.cover_url }} style={s.poster} /> : <View style={[s.poster, { backgroundColor: '#222' }]} />}
+              <Text style={s.live}>● LIVE</Text>
+              <View style={s.cardMeta}><Text style={s.host} numberOfLines={1}>{hostName(item)}</Text><Text style={s.sub} numberOfLines={2}>{item.title}</Text></View>
+            </Pressable>
+          )} />
+      )}
+      {creating && <GoLive onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setOpen(r); }} />}
     </View>
   );
 }
@@ -82,6 +148,8 @@ const s = StyleSheet.create({
   x: { color: '#fff', fontSize: 20, paddingHorizontal: 8 },
   roomTitle: { color: '#fff', marginHorizontal: 14, fontWeight: '700', textShadowColor: '#000', textShadowRadius: 4 },
   gamesBtn: { position: 'absolute', bottom: 20, right: 16, backgroundColor: colors.primary, borderRadius: 99, paddingHorizontal: 18, paddingVertical: 10 },
+  endBtn: { position: 'absolute', bottom: 20, left: 16, backgroundColor: '#E53935', borderRadius: 99, paddingHorizontal: 18, paddingVertical: 10 },
+  endT: { color: '#fff', fontWeight: '900' },
   gamesT: { color: '#000', fontWeight: '900' },
   sheet: { backgroundColor: '#161616', padding: 16, borderTopLeftRadius: 20, borderTopRightRadius: 20 },
   sheetT: { color: '#fff', fontWeight: '800', textAlign: 'center', marginBottom: 12 },
@@ -89,4 +157,7 @@ const s = StyleSheet.create({
   game: { width: '33.33%', alignItems: 'center', paddingVertical: 10 },
   gName: { color: '#fff', fontSize: 12, fontWeight: '700' },
   soon: { color: colors.primary, fontSize: 9, fontWeight: '800', backgroundColor: 'rgba(255,165,0,0.2)', paddingHorizontal: 5, borderRadius: 99 },
+  input: { backgroundColor: '#222', color: '#fff', borderRadius: 12, padding: 12 },
+  link: { color: colors.primary, fontWeight: '800' },
+  primary: { backgroundColor: colors.primary, borderRadius: 99, padding: 13, alignItems: 'center' },
 });

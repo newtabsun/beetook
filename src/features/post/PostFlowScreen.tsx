@@ -1,7 +1,7 @@
 // Port of Shell.tsx PostSteps: Edit → Details → Review, draft save, schedule, simulated posting.
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
-import { Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { PhotoEditorScreen } from '../editor/PhotoEditorScreen';
 import { PostMedia } from '../editor/PostMedia';
 import { VideoEditorScreen } from '../editor/VideoEditorScreen';
@@ -14,12 +14,18 @@ const SCHEDULES = [{ label: 'Now', min: 0 }, { label: '+1h', min: 60 }, { label:
 
 export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose }: {
   drafts: PostDraft[];
-  onPost: (p: PostDraft) => 'scheduled' | 'posted';
-  onDraft: (p: PostDraft) => void;
-  onDeleteDraft: (id: string) => void;
+  onPost: (p: PostDraft) => Promise<'scheduled' | 'posted'>;
+  onDraft: (p: PostDraft) => Promise<void>;
+  onDeleteDraft: (id: string) => Promise<void>;
   onClose: (posted?: string) => void;
 }) {
   const [post, setPost] = useState<PostDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try { await fn(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    setBusy(false);
+  };
   const [step, setStep] = useState(0);
   const [sched, setSched] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -54,7 +60,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
             <Image source={{ uri: d.sources[0] }} style={s.thumb} />
             <Text style={s.draftT} numberOfLines={2}>{d.caption || '(no caption)'}</Text>
             <Pressable onPress={() => { setPost(d); setStep(1); }}><Text style={s.link}>Open</Text></Pressable>
-            <Pressable onPress={() => onDeleteDraft(d.id)}><Text style={[s.link, { color: '#E53935' }]}>Delete</Text></Pressable>
+            <Pressable onPress={() => void run(() => onDeleteDraft(d.id))}><Text style={[s.link, { color: '#E53935' }]}>Delete</Text></Pressable>
           </View>
         ))}
       </ScrollView>
@@ -64,7 +70,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
   const captionOk = post.caption.trim().length > 0;
   const scheduleAt = SCHEDULES[sched].min ? Date.now() + SCHEDULES[sched].min * 60000 : undefined;
   const preview = <PostMedia kind={post.kind} sources={post.sources} edit={post.edit} width={width - 32} height={step === 2 ? 220 : 360} />;
-  const saveDraft = () => { onDraft({ ...post, scheduleAt }); Alert.alert('Saved as draft 📝'); onClose(); };
+  const saveDraft = () => run(async () => { await onDraft({ ...post, scheduleAt }); Alert.alert('Draft ተቀምጧል 📝'); onClose(); });
 
   return (
     <ScrollView contentContainerStyle={s.pad}>
@@ -98,15 +104,15 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
           <Text style={s.muted}>CAPTION</Text><Text style={{ color: '#fff' }} numberOfLines={3}>{post.caption}</Text>
           <Text style={s.muted}>{post.kind === 'photos' ? `${post.sources.length} photo(s)` : 'Original reel'} · {scheduleAt ? `scheduled ${new Date(scheduleAt).toLocaleString()}` : 'posts now'}</Text>
         </View>
-        <Pressable disabled={!captionOk} style={[s.primary, !captionOk && { opacity: 0.4 }]} onPress={() => {
-          const r = onPost({ ...post, scheduleAt });
-          onClose(r === 'scheduled' ? `Scheduled for ${new Date(scheduleAt!).toLocaleString()} 🕒` : 'Posting…');
-        }}><Text style={s.primaryT}>{scheduleAt ? 'Schedule post' : 'Post'}</Text></Pressable></>)}
+        <Pressable disabled={!captionOk || busy} style={[s.primary, (!captionOk || busy) && { opacity: 0.4 }]} onPress={() => void run(async () => {
+          const r = await onPost({ ...post, scheduleAt });
+          onClose(r === 'scheduled' ? `Scheduled for ${new Date(scheduleAt!).toLocaleString()} 🕒` : '✓ Posted 🎉');
+        })}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.primaryT}>{scheduleAt ? 'Schedule post' : 'Post'}</Text>}</Pressable></>)}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         {step > 0 && <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setStep(step - 1)}><Text style={s.outlineT}>← Back</Text></Pressable>}
         {step < 2 && <Pressable disabled={step === 1 && !captionOk} style={[s.primary, { flex: 1 }, step === 1 && !captionOk && { opacity: 0.4 }]} onPress={() => setStep(step + 1)}><Text style={s.primaryT}>Next →</Text></Pressable>}
       </View>
-      <Pressable style={s.outline} onPress={saveDraft}><Text style={s.outlineT}>Save as draft</Text></Pressable>
+      <Pressable style={s.outline} disabled={busy} onPress={() => void saveDraft()}><Text style={s.outlineT}>Save as draft</Text></Pressable>
     </ScrollView>
   );
 }

@@ -1,26 +1,15 @@
-// Local demo wallet (same key as web). Real coins are server-owned later — never trusted from client.
-import AsyncStorage from '@react-native-async-storage/async-storage';
+// Server-owned wallet: balance is read via RPC; only server functions can change it.
 import { useCallback, useEffect, useState } from 'react';
-
-const KEY = 'beetook_wallet_v2';
-const SEED = 5000;
+import { getWallet } from './api';
 
 export const formatCoins = (n: number) => n.toLocaleString('en-US');
 
 export function useWallet() {
-  const [coins, setCoins] = useState(SEED);
-  useEffect(() => {
-    AsyncStorage.getItem(KEY).then((raw) => {
-      if (!raw) return;
-      try { setCoins(JSON.parse(raw).coins ?? SEED); } catch { /* keep seed */ }
-    });
+  const [coins, setCoins] = useState<number | null>(null);
+  const [error, setError] = useState('');
+  const refresh = useCallback(async () => {
+    try { setCoins(await getWallet()); setError(''); } catch (e) { setError((e as Error).message); }
   }, []);
-  const adjust = useCallback((delta: number) => {
-    setCoins((c) => {
-      const next = Math.max(0, c + delta);
-      AsyncStorage.setItem(KEY, JSON.stringify({ coins: next }));
-      return next;
-    });
-  }, []);
-  return { coins, adjust };
+  useEffect(() => { void refresh(); }, [refresh]);
+  return { coins, setCoins, refresh, error };
 }

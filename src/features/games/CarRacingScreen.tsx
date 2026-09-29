@@ -1,7 +1,8 @@
-// Native port of the Car Racing wager bridge: player wagers on lane 1, pot = wager × 2,
-// debited before the race and credited back to the balance on finish (same rules as web).
-import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+// Car Racing: the winner and payout are decided by the server (place_race_wager RPC).
+// The client only animates the race toward the server-chosen winner.
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { placeRaceWager } from '../../lib/api';
 import { formatCoins, useWallet } from '../../lib/wallet';
 import { colors } from '../../theme';
 
@@ -9,75 +10,66 @@ const LANES = 4;
 const CARS = ['🏎️', '🚗', '🚙', '🚕'];
 
 export function CarRacingScreen({ onClose }: { onClose: () => void }) {
-  const { coins, adjust } = useWallet();
+  const { coins, setCoins, error } = useWallet();
   const [wager, setWager] = useState('100');
+  const [pick, setPick] = useState(0);
   const [pos, setPos] = useState<number[]>(Array(LANES).fill(0));
+  const [result, setResult] = useState<{ winner: number; payout: number; coins: number } | null>(null);
   const [racing, setRacing] = useState(false);
-  const [winner, setWinner] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const pot = useRef(0);
 
   useEffect(() => {
-    if (!notice) return;
-    const t = setTimeout(() => setNotice(''), 2500);
-    return () => clearTimeout(t);
-  }, [notice]);
-
-  useEffect(() => {
-    if (!racing) return;
+    if (!racing || !result) return;
     const t = setInterval(() => {
       setPos((p) => {
-        const next = p.map((x) => Math.min(100, x + Math.random() * 4));
-        const w = next.findIndex((x) => x >= 100);
-        if (w >= 0) {
+        const next = p.map((x, i) => Math.min(i === result.winner ? 100 : 97, x + Math.random() * 4 + (i === result.winner ? 0.6 : 0)));
+        if (next[result.winner] >= 100) {
           setRacing(false);
-          setWinner(w);
-          if (pot.current > 0) {
-            adjust(pot.current);
-            setNotice(`ሽልማት +${formatCoins(pot.current)} ወደ balance ተጨምሯል`);
-            pot.current = 0;
-          }
+          setCoins(result.coins);
+          setNotice(result.payout > 0 ? `🎉 አሸንፈዋል! +${formatCoins(result.payout)}` : 'በዚህ ዙር አልተሳካም');
         }
         return next;
       });
     }, 60);
     return () => clearInterval(t);
-  }, [racing, adjust]);
+  }, [racing, result, setCoins]);
 
-  const start = () => {
-    const n = parseInt(wager, 10);
-    const amt = isNaN(n) || n < 0 ? 0 : n;
-    const needed = amt * 2;
-    if (needed > coins) { setNotice('በቂ balance የለም ለዚህ ውርርድ'); return; }
-    pot.current = needed;
-    if (needed > 0) adjust(-needed);
-    setWinner(null);
-    setPos(Array(LANES).fill(0));
-    setRacing(true);
+  const start = async () => {
+    const amt = parseInt(wager, 10);
+    if (isNaN(amt) || amt < 10) return setNotice('ዝቅተኛ ውርርድ 10 ነው');
+    if (coins !== null && amt > coins) return setNotice('በቂ balance የለም');
+    setBusy(true); setNotice('');
+    try {
+      const r = await placeRaceWager(pick, amt);
+      setCoins((c) => (c === null ? c : c - amt));
+      setResult(r); setPos(Array(LANES).fill(0)); setRacing(true);
+    } catch (e) { setNotice((e as Error).message); }
+    setBusy(false);
   };
 
   return (
     <View style={s.root}>
       <View style={s.head}>
-        <Text style={s.title}>🏎️ Car Racing · LIVE</Text>
-        <Text style={s.coins}>🪙 {formatCoins(coins)}</Text>
-        <Pressable onPress={onClose} hitSlop={10}><Text style={s.x}>✕</Text></Pressable>
+        <Text style={s.title}>🏎️ Car Racing</Text>
+        <Text style={s.coins}>🪙 {coins === null ? '…' : formatCoins(coins)}</Text>
+        <Pressable onPress={onClose} hitSlop={10} disabled={racing}><Text style={s.x}>✕</Text></Pressable>
       </View>
-      {!!notice && <Text style={s.notice}>{notice}</Text>}
+      {!!(notice || error) && <Text style={s.notice}>{notice || error}</Text>}
       <View style={s.track}>
         {pos.map((p, i) => (
-          <View key={i} style={s.lane}>
-            <Text style={s.laneN}>{i + 1}</Text>
-            <View style={s.road}><Text style={[s.car, { left: `${p * 0.88}%` }]}>{CARS[i]}</Text><View style={s.finish} /></View>
-          </View>
+          <Pressable key={i} style={s.lane} disabled={racing} onPress={() => setPick(i)}>
+            <Text style={[s.laneN, pick === i && { color: colors.primary }]}>{i + 1}</Text>
+            <View style={[s.road, pick === i && { borderWidth: 2, borderColor: colors.primary }]}><Text style={[s.car, { left: `${p * 0.88}%` }]}>{CARS[i]}</Text><View style={s.finish} /></View>
+          </Pressable>
         ))}
       </View>
-      {winner !== null && <Text style={s.win}>🏁 Lane {winner + 1} አሸነፈ!</Text>}
+      {!racing && result && <Text style={s.win}>🏁 Lane {result.winner + 1} አሸነፈ!</Text>}
       <View style={s.panel}>
-        <Text style={s.label}>Wager (Lane 1) — pot = ×2</Text>
-        <TextInput value={wager} onChangeText={setWager} keyboardType="number-pad" style={s.input} editable={!racing} />
-        <Pressable disabled={racing} onPress={start} style={[s.btn, racing && { opacity: 0.4 }]}>
-          <Text style={s.btnT}>{racing ? 'Racing…' : 'Start race'}</Text>
+        <Text style={s.label}>Lane {pick + 1} ላይ ውርርድ — ካሸነፈ ×3</Text>
+        <TextInput value={wager} onChangeText={setWager} keyboardType="number-pad" style={s.input} editable={!racing && !busy} />
+        <Pressable disabled={racing || busy} onPress={() => void start()} style={[s.btn, (racing || busy) && { opacity: 0.4 }]}>
+          {busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>{racing ? 'Racing…' : 'Start race'}</Text>}
         </Pressable>
       </View>
     </View>
