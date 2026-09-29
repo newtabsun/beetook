@@ -157,8 +157,15 @@ export function FeedScreen({ onUser, onSound }: { onUser: (id: string) => void; 
             windowSize={3} initialNumToRender={2} maxToRenderPerBatch={2} removeClippedSubviews
             onEndReachedThreshold={1.5} onEndReached={() => { if (more && !refreshing) void load(false); }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.primary} />}
-            ListEmptyComponent={<View style={[s.center, { height: h }]}><Text style={s.endT}>{tab === 'Following' ? 'No posts from people you follow yet' : 'No posts yet — be the first!'}</Text><Text style={s.endS}>Check back later for fresh Bee Took reels</Text></View>} />
+          />
         )}
+      {!loading && !err && h > 0 && shown.length === 0 && tab !== 'Market' && (
+        <View style={s.empty} pointerEvents="none" accessibilityLabel="Empty feed">
+          <View style={s.emptyIc}><Icon name="video" size={28} color={colors.primary} /></View>
+          <Text style={s.endT}>{tab === 'Following' ? 'No posts from people you follow yet' : 'No posts yet'}</Text>
+          <Text style={s.endS}>{tab === 'Following' ? 'Follow creators to see their reels here.' : 'Be the first to post a Bee Took reel.'}</Text>
+        </View>
+      )}
       {tab === 'Market' && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', paddingTop: 56 }]}><MarketScreen embedded onBack={() => setTab('For You')} /></View>}
       <View style={s.header}>
         <Image source={require('../../../assets/logo.png')} style={s.logo} resizeMode="contain" accessibilityLabel="Bee Took logo" />
@@ -193,7 +200,8 @@ const s = StyleSheet.create({
   disc: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#111', borderWidth: 6, borderColor: '#222', alignItems: 'center', justifyContent: 'center' },
   soundRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   soundT: { color: '#fff', fontSize: 13, fontWeight: '600', flex: 1 },
-  endE: { fontSize: 30 },
+  empty: { position: 'absolute', left: 24, right: 24, top: 96, bottom: 110, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  emptyIc: { width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(255,165,0,0.12)', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
   endT: { color: 'rgba(255,255,255,0.7)', fontSize: 14, fontWeight: '600', textAlign: 'center' },
   endS: { color: 'rgba(255,255,255,0.4)', fontSize: 12 },
   rail: { position: 'absolute', right: 12, bottom: 100, alignItems: 'center', gap: 18 },
