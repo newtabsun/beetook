@@ -27,7 +27,7 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
         if (next[result.winner] >= 100) {
           setRacing(false);
           setCoins(result.coins);
-          setNotice(result.payout > 0 ? `🎉 አሸንፈዋል! +${formatCoins(result.payout)}` : 'በዚህ ዙር አልተሳካም');
+          setNotice(result.payout > 0 ? `🎉 You won! +${formatCoins(result.payout)}` : 'No luck this round');
         }
         return next;
       });
@@ -37,8 +37,8 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
 
   const start = async () => {
     const amt = parseInt(wager, 10);
-    if (isNaN(amt) || amt < 10) return setNotice('ዝቅተኛ ውርርድ 10 ነው');
-    if (coins !== null && amt > coins) return setNotice('በቂ balance የለም');
+    if (isNaN(amt) || amt < 10) return setNotice('Minimum wager is 10');
+    if (coins !== null && amt > coins) return setNotice('Insufficient balance');
     setBusy(true); setNotice('');
     try {
       const r = await placeRaceWager(pick, amt);
@@ -64,9 +64,9 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
           </Pressable>
         ))}
       </View>
-      {!racing && result && <Text style={s.win}>🏁 Lane {result.winner + 1} አሸነፈ!</Text>}
+      {!racing && result && <Text style={s.win}>🏁 Lane {result.winner + 1} wins!</Text>}
       <View style={s.panel}>
-        <Text style={s.label}>Lane {pick + 1} ላይ ውርርድ — ካሸነፈ ×3</Text>
+        <Text style={s.label}>Lane {pick + 1} wager — pays ×3</Text>
         <TextInput value={wager} onChangeText={setWager} keyboardType="number-pad" style={s.input} editable={!racing && !busy} />
         <Pressable disabled={racing || busy} onPress={() => void start()} style={[s.btn, (racing || busy) && { opacity: 0.4 }]}>
           {busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>{racing ? 'Racing…' : 'Start race'}</Text>}

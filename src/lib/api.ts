@@ -30,7 +30,7 @@ function must<D>(r: { data: D; error: { message: string } | null }): D {
 
 async function uid(): Promise<string> {
   const { data: { session } } = await supabase.auth.getSession();
-  if (!session) throw new Error('እባክዎ መጀመሪያ ይግቡ');
+  if (!session) throw new Error('Please log in first');
   return session.user.id;
 }
 
@@ -282,7 +282,7 @@ export async function boostPost(postId: string, hours: number): Promise<{ coins:
 export async function reportPost(postId: string, reason: string) {
   const me = await uid();
   const r = await supabase.from(T.reports).insert({ post_id: postId, user_id: me, reason });
-  if (r.error?.code === '23505') throw new Error('ይህን ልጥፍ ቀድመው ሪፖርት አድርገዋል');
+  if (r.error?.code === '23505') throw new Error('You already reported this post');
   if (r.error) throw new Error(r.error.message);
 }
 export const soundOf = (p: Pick<Post, 'author'> & { sound_name?: string | null }) => p.sound_name || `Original sound · @${p.author?.username ?? 'user'}`;
@@ -297,6 +297,13 @@ export async function fetchLiveEvents(roomId: string): Promise<LiveEvent[]> {
 export async function sendSticker(roomId: string, sticker: string) {
   const me = await uid();
   must(await supabase.from(T.liveEvents).insert({ room_id: roomId, user_id: me, kind: 'sticker', payload: sticker }));
+}
+/** Posts I liked or saved (private to me via RLS). */
+export async function fetchReactedPosts(kind: 'like' | 'save'): Promise<Post[]> {
+  const me = await uid();
+  const ids = (must(await supabase.from(kind === 'like' ? T.likes : T.saves).select('post_id').eq('user_id', me).limit(60)) as { post_id: string }[]).map((x) => x.post_id);
+  if (!ids.length) return [];
+  return must(await supabase.from(T.posts).select('*').in('id', ids).eq('status', 'published').order('publish_at', { ascending: false })) as Post[];
 }
 export async function fetchUserPosts(id: string): Promise<Post[]> {
   return must(await supabase.from(T.posts).select('*').eq('user_id', id).eq('status', 'published').order('publish_at', { ascending: false }).limit(30)) as Post[];

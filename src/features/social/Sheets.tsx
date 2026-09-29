@@ -27,13 +27,13 @@ export function GiftSheet({ recipient, roomId, onClose, onSent }: { recipient: s
   const g = GIFTS.find((x) => x.id === gift)!;
   const send = async () => {
     setBusy(true);
-    try { const r = await sendGift(recipient, gift, qty, roomId); setCoins(r.coins); onSent?.(`${g.icon} x${qty}`); Alert.alert('ስጦታ ተልኳል', `${r.spent} coins`); onClose(); }
-    catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    try { const r = await sendGift(recipient, gift, qty, roomId); setCoins(r.coins); onSent?.(`${g.icon} x${qty}`); Alert.alert('Gift sent', `${r.spent} coins`); onClose(); }
+    catch (e) { Alert.alert('Error', (e as Error).message); }
     setBusy(false);
   };
   return (
-    <Sheet title="ስጦታ ላክ" onClose={onClose}>
-      <Text style={s.muted}>ቀሪ፦ {coins ?? '…'} coins</Text>
+    <Sheet title="Send gift" onClose={onClose}>
+      <Text style={s.muted}>Balance: {coins ?? '…'} coins</Text>
       <View style={s.row}>
         {GIFTS.map((x) => (
           <Pressable key={x.id} testID={`gift-${x.id}`} onPress={() => setGift(x.id)} style={[s.chip, gift === x.id && s.on]}>
@@ -45,9 +45,9 @@ export function GiftSheet({ recipient, roomId, onClose, onSent }: { recipient: s
         <Pressable style={s.step} onPress={() => setQty((q) => Math.max(1, q - 1))}><Text style={s.btnT}>−</Text></Pressable>
         <Text style={s.text}>{qty}</Text>
         <Pressable style={s.step} onPress={() => setQty((q) => Math.min(99, q + 1))}><Text style={s.btnT}>＋</Text></Pressable>
-        <Text style={s.muted}>ድምር፦ {g.price * qty}</Text>
+        <Text style={s.muted}>Total: {g.price * qty}</Text>
       </View>
-      <Pressable disabled={busy} style={s.btn} onPress={() => void send()}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>ላክ</Text>}</Pressable>
+      <Pressable disabled={busy} style={s.btn} onPress={() => void send()}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>Send</Text>}</Pressable>
     </Sheet>
   );
 }
@@ -58,16 +58,16 @@ export function BoostSheet({ post, onClose }: { post: Post; onClose: () => void 
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
-    try { const r = await boostPost(post.id, hours); setCoins(r.coins); Alert.alert('Boost ተጀምሯል', `እስከ ${new Date(r.boosted_until).toLocaleString()}`); onClose(); }
-    catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    try { const r = await boostPost(post.id, hours); setCoins(r.coins); Alert.alert('Boost started', `until ${new Date(r.boosted_until).toLocaleString()}`); onClose(); }
+    catch (e) { Alert.alert('Error', (e as Error).message); }
     setBusy(false);
   };
   return (
-    <Sheet title="ልጥፍ Boost" onClose={onClose}>
-      <Text style={s.muted}>ቀሪ፦ {coins ?? '…'} coins · 10 coins/ሰዓት</Text>
+    <Sheet title="Boost post" onClose={onClose}>
+      <Text style={s.muted}>Balance: {coins ?? '…'} coins · 10 coins/hour</Text>
       <View style={s.row}>
         {BOOST_OPTIONS.map((h) => (
-          <Pressable key={h} onPress={() => setHours(h)} style={[s.chip, hours === h && s.on]}><Text style={[s.text, hours === h && { color: '#000' }]}>{h}ሰ · {h * 10}</Text></Pressable>
+          <Pressable key={h} onPress={() => setHours(h)} style={[s.chip, hours === h && s.on]}><Text style={[s.text, hours === h && { color: '#000' }]}>{h}h · {h * 10}</Text></Pressable>
         ))}
       </View>
       <Pressable disabled={busy} style={s.btn} onPress={() => void go()}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>Boost</Text>}</Pressable>
@@ -81,21 +81,21 @@ export function PostOptions({ post, isMine, onClose, onBoost, onSound }: { post:
   const [other, setOther] = useState('');
   const report = async (reason: string) => {
     if (!reason.trim()) return;
-    try { await reportPost(post.id, reason.trim().slice(0, 200)); Alert.alert('ሪፖርት ተልኳል'); onClose(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    try { await reportPost(post.id, reason.trim().slice(0, 200)); Alert.alert('Report sent'); onClose(); } catch (e) { Alert.alert('Error', (e as Error).message); }
   };
   return (
-    <Sheet title="የልጥፍ አማራጮች" onClose={onClose}>
+    <Sheet title="Post options" onClose={onClose}>
       {!reporting ? (
         <View style={{ gap: 8 }}>
-          <Pressable style={s.item} onPress={onSound}><Text style={s.text}>🎵 Sound ክፈት</Text></Pressable>
+          <Pressable style={s.item} onPress={onSound}><Text style={s.text}>🎵 Open sound</Text></Pressable>
           {isMine && <Pressable style={s.item} onPress={onBoost}><Text style={s.text}>🚀 Boost</Text></Pressable>}
           {!isMine && <Pressable style={s.item} onPress={() => setReporting(true)}><Text style={[s.text, { color: '#E53935' }]}>🚩 Report</Text></Pressable>}
         </View>
       ) : (
         <View style={{ gap: 8 }}>
           {REASONS.map((r) => <Pressable key={r} style={s.item} onPress={() => void report(r)}><Text style={s.text}>{r}</Text></Pressable>)}
-          <TextInput value={other} onChangeText={setOther} placeholder="ሌላ ምክንያት…" placeholderTextColor="#777" style={s.input} maxLength={200} />
-          <Pressable style={s.btn} onPress={() => void report(other)}><Text style={s.btnT}>ላክ</Text></Pressable>
+          <TextInput value={other} onChangeText={setOther} placeholder="Other reason…" placeholderTextColor="#777" style={s.input} maxLength={200} />
+          <Pressable style={s.btn} onPress={() => void report(other)}><Text style={s.btnT}>Send</Text></Pressable>
         </View>
       )}
     </Sheet>
@@ -108,13 +108,13 @@ export function SoundScreen({ sound, onBack, onUser }: { sound: string; onBack: 
   useEffect(() => { fetchSoundPosts(sound).then(setPosts).catch((e: Error) => setErr(e.message)); }, [sound]);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background, padding: 14, gap: 10 }}>
-      <Pressable onPress={onBack}><Text style={{ color: colors.primary, fontWeight: '800' }}>‹ ተመለስ</Text></Pressable>
+      <Pressable onPress={onBack}><Text style={{ color: colors.primary, fontWeight: '800' }}>‹ Back</Text></Pressable>
       <Text style={[s.title, { textAlign: 'left' }]}>🎵 {sound}</Text>
-      <Text style={s.muted}>{posts ? `${posts.length} ልጥፎች` : ''}</Text>
+      <Text style={s.muted}>{posts ? `${posts.length} posts` : ''}</Text>
       {!posts && !err && <ActivityIndicator color={colors.primary} />}
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
       <FlatList data={posts ?? []} numColumns={3} keyExtractor={(p) => p.id} columnWrapperStyle={{ gap: 4 }} contentContainerStyle={{ gap: 4 }}
-        ListEmptyComponent={posts ? <Text style={s.muted}>ይህን sound የሚጠቀም የታተመ ልጥፍ የለም</Text> : null}
+        ListEmptyComponent={posts ? <Text style={s.muted}>No published posts use this sound</Text> : null}
         renderItem={({ item }) => (
           <Pressable style={{ width: '32%' }} onPress={() => onUser(item.user_id)}>
             <Image source={{ uri: item.media_urls[0] }} style={{ width: '100%', aspectRatio: 9 / 16, backgroundColor: '#111' }} />

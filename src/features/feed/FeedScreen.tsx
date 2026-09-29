@@ -1,10 +1,12 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Dimensions, Share, FlatList, Image, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { addComment, fetchComments, fetchFeed, formatNum, recordShare, recordView, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
-import { supabase } from '../../lib/supabase';
+import { addComment, fetchComments, fetchFeed, formatNum, recordShare, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
+import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, PostOptions } from '../social/Sheets';
 import { colors } from '../../theme';
 import { PostMedia } from '../editor/PostMedia';
+import { Icon } from '../../components/Icons';
+import { MarketScreen } from '../social/MarketScreen';
 
 function Comments({ post, onClose, onAdded }: { post: Post; onClose: () => void; onAdded: () => void }) {
   const [list, setList] = useState<Comment[] | null>(null);
@@ -16,29 +18,36 @@ function Comments({ post, onClose, onAdded }: { post: Post; onClose: () => void;
   const send = async () => {
     if (!text.trim()) return;
     setBusy(true);
-    try { await addComment(post.id, text); setText(''); onAdded(); await load(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    try { await addComment(post.id, text); setText(''); onAdded(); await load(); } catch (e) { Alert.alert('Error', (e as Error).message); }
     setBusy(false);
   };
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={s.backdrop} onPress={onClose} />
       <View style={s.sheet}>
-        <Text style={s.sheetT}>አስተያየቶች</Text>
+        <Text style={s.sheetT}>Comments</Text>
         {!list && !err && <ActivityIndicator color={colors.primary} />}
         {!!err && <Text style={s.err}>{err}</Text>}
         <FlatList data={list ?? []} keyExtractor={(c) => c.id} style={{ maxHeight: 320 }}
-          ListEmptyComponent={list ? <Text style={s.cUser}>እስካሁን አስተያየት የለም</Text> : null}
+          ListEmptyComponent={list ? <Text style={s.cUser}>No comments yet</Text> : null}
           renderItem={({ item: c }) => (
             <View style={s.cRow}><Text style={s.cUser}>@{c.author?.username ?? 'user'} · {new Date(c.created_at).toLocaleDateString()}</Text><Text style={s.cText}>{c.body}</Text></View>
           )} />
         <View style={s.cInputRow}>
-          <TextInput value={text} onChangeText={setText} placeholder="አስተያየት ይጻፉ…" placeholderTextColor="rgba(255,255,255,0.4)" style={s.cInput} maxLength={500} />
-          <Pressable disabled={busy} onPress={() => void send()}><Text style={s.send}>{busy ? '…' : 'ላክ'}</Text></Pressable>
+          <TextInput value={text} onChangeText={setText} placeholder="Add a comment…" placeholderTextColor="rgba(255,255,255,0.4)" style={s.cInput} maxLength={500} />
+          <Pressable disabled={busy} onPress={() => void send()}><Text style={s.send}>{busy ? '…' : 'Send'}</Text></Pressable>
         </View>
       </View>
     </Modal>
   );
 }
+
+function Rail({ children, label, onPress, a11y, testID }: { children: ReactNode; label: string; onPress: () => void; a11y: string; testID?: string }) {
+  return <Pressable testID={testID} accessibilityLabel={a11y} onPress={onPress} style={s.act}>{children}{!!label && <Text style={s.actN}>{label}</Text>}</Pressable>;
+}
+
+const TABS = ['Following', 'For You', 'Market'] as const;
+type FeedTab = typeof TABS[number];
 
 const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; height: number; onUser: (id: string) => void; onSound: (s: string) => void; me?: string }) {
   const [opts, setOpts] = useState(false);
@@ -47,7 +56,7 @@ const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; h
   useEffect(() => { recordView(p.id).catch(() => undefined); }, [p.id]);
   const share = async () => {
     try { await Share.share({ message: `${p.caption}\n${p.media_urls[0] ?? ''}` }); setShares((n) => n + 1); await recordShare(p.id); }
-    catch (e) { setShares((n) => n - 1); Alert.alert('ስህተት', (e as Error).message); }
+    catch (e) { setShares((n) => n - 1); Alert.alert('Error', (e as Error).message); }
   };
   const [liked, setLiked] = useState(!!p.liked);
   const [saved, setSaved] = useState(!!p.saved);
@@ -63,8 +72,13 @@ const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; h
     const setN = kind === 'like' ? setLikes : setSaves;
     setOn(on); setN((n) => n + (on ? 1 : -1));
     try { await toggleReaction(kind, p.id, on); } catch (e) {
-      setOn(!on); setN((n) => n + (on ? -1 : 1)); Alert.alert('ስህተት', (e as Error).message);
+      setOn(!on); setN((n) => n + (on ? -1 : 1)); Alert.alert('Error', (e as Error).message);
     }
+  };
+  const [followed, setFollowed] = useState(false);
+  const follow = async () => {
+    setFollowed(true);
+    try { await setFollow(p.user_id, true); } catch (e) { setFollowed(false); Alert.alert('Error', (e as Error).message); }
   };
   const name = p.author?.display_name || p.author?.username || 'user';
   return (
@@ -75,19 +89,24 @@ const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; h
         : <PostMedia kind="video" sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} />}
       <View style={s.shade} pointerEvents="none" />
       <View style={s.rail}>
-        <Pressable onPress={() => onUser(p.user_id)}>{p.author?.avatar_url ? <Image source={{ uri: p.author.avatar_url }} style={s.avatar} />
-          : <View style={[s.avatar, { backgroundColor: colors.primary }]}><Text style={s.avatarT}>{name[0]?.toUpperCase()}</Text></View>}</Pressable>
-        <Pressable onPress={() => void react('like')} style={s.act}><Text style={s.actI}>{liked ? '❤️' : '🤍'}</Text><Text style={s.actN}>{formatNum(likes)}</Text></Pressable>
-        <Pressable onPress={() => setOpen(true)} style={s.act}><Text style={s.actI}>💬</Text><Text style={s.actN}>{formatNum(comments)}</Text></Pressable>
-        <Pressable onPress={() => void react('save')} style={s.act}><Text style={s.actI}>{saved ? '🔖' : '📑'}</Text><Text style={s.actN}>{formatNum(saves)}</Text></Pressable>
-        <Pressable onPress={() => void share()} style={s.act}><Text style={s.actI}>↗️</Text><Text style={s.actN}>{formatNum(shares)}</Text></Pressable>
-        <View style={s.act}><Text style={s.actI}>👁️</Text><Text style={s.actN}>{formatNum(p.view_count ?? 0)}</Text></View>
-        <Pressable testID="post-options" onPress={() => setOpts(true)} style={s.act}><Text style={s.actI}>⋯</Text></Pressable>
+        <View style={{ marginBottom: 8 }}>
+          <Pressable accessibilityLabel="Open profile" onPress={() => onUser(p.user_id)}>{p.author?.avatar_url ? <Image source={{ uri: p.author.avatar_url }} style={s.avatar} />
+            : <View style={[s.avatar, { backgroundColor: colors.primary }]}><Text style={s.avatarT}>{name[0]?.toUpperCase()}</Text></View>}</Pressable>
+          {p.user_id !== me && !followed && (
+            <Pressable accessibilityLabel="Follow" style={s.follow} onPress={() => void follow()}><Icon name="plus" size={14} color="#000" strokeWidth={3} /></Pressable>
+          )}
+        </View>
+        <Rail label={formatNum(likes)} a11y="Like" onPress={() => void react('like')}><Icon name="heart" size={30} color={liked ? '#FF2D55' : '#fff'} fill={liked ? '#FF2D55' : 'none'} /></Rail>
+        <Rail label={formatNum(comments)} a11y="Comments" onPress={() => setOpen(true)}><Icon name="comment" size={30} fill="rgba(255,255,255,0.1)" /></Rail>
+        <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={30} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
+        <Rail label={formatNum(shares)} a11y="Share" onPress={() => void share()}><Icon name="share" size={30} strokeWidth={2.5} flip /></Rail>
+        <Rail label="" a11y="More options" testID="post-options" onPress={() => setOpts(true)}><Icon name="more" size={28} /></Rail>
+        <Pressable accessibilityLabel="Open sound" onPress={() => onSound(soundOf(p))} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
       </View>
       <View style={s.meta}>
         <Text style={s.user} onPress={() => onUser(p.user_id)}>@{p.author?.username ?? 'user'}</Text>
         <Text style={s.cap}>{p.caption}</Text>
-        <Text style={s.cap} onPress={() => onSound(soundOf(p))}>🎵 {soundOf(p)}</Text>
+        <Pressable style={s.soundRow} onPress={() => onSound(soundOf(p))}><Icon name="music" size={13} /><Text style={s.soundT} numberOfLines={1}>{soundOf(p)}</Text></Pressable>
       </View>
       {open && <Comments post={p} onClose={() => setOpen(false)} onAdded={() => setComments((n) => n + 1)} />}
       {opts && <PostOptions post={p} isMine={p.user_id === me} onClose={() => setOpts(false)} onBoost={() => { setOpts(false); setBoost(true); }} onSound={() => { setOpts(false); onSound(soundOf(p)); }} />}
@@ -105,6 +124,14 @@ export function FeedScreen({ onUser, onSound }: { onUser: (id: string) => void; 
   const [refreshing, setRefreshing] = useState(false);
   const [more, setMore] = useState(true);
   const [err, setErr] = useState('');
+  const [tab, setTab] = useState<FeedTab>('For You');
+  const [following, setFollowing] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (tab !== 'Following' || !me) return;
+    void supabase.from(T.follows).select('following_id').eq('follower_id', me)
+      .then(({ data }) => setFollowing(new Set((data ?? []).map((r: { following_id: string }) => r.following_id))));
+  }, [tab, me]);
+  const shown = tab === 'Following' ? items.filter((x) => following?.has(x.user_id)) : items;
 
   const load = useCallback(async (reset: boolean) => {
     try {
@@ -122,17 +149,28 @@ export function FeedScreen({ onUser, onSound }: { onUser: (id: string) => void; 
     <View style={{ flex: 1 }} onLayout={(e) => setH(e.nativeEvent.layout.height)}>
       {loading ? <View style={s.center}><ActivityIndicator size="large" color={colors.primary} /></View>
         : err && !items.length ? (
-          <View style={s.center}><Text style={s.err}>{err}</Text><Pressable style={s.retry} onPress={() => { setLoading(true); void load(true).finally(() => setLoading(false)); }}><Text style={s.retryT}>እንደገና ሞክር</Text></Pressable></View>
+          <View style={s.center}><Text style={s.err}>{err}</Text><Pressable style={s.retry} onPress={() => { setLoading(true); void load(true).finally(() => setLoading(false)); }}><Text style={s.retryT}>Try again</Text></Pressable></View>
         ) : h > 0 && (
-          <FlatList data={items} keyExtractor={(v) => v.id} pagingEnabled showsVerticalScrollIndicator={false}
+          <FlatList data={shown} keyExtractor={(v) => v.id} pagingEnabled showsVerticalScrollIndicator={false}
             renderItem={({ item }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} />}
             getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
             windowSize={3} initialNumToRender={2} maxToRenderPerBatch={2} removeClippedSubviews
             onEndReachedThreshold={1.5} onEndReached={() => { if (more && !refreshing) void load(false); }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.primary} />}
-            ListEmptyComponent={<View style={[s.center, { height: h }]}><Text style={s.cText}>እስካሁን ልጥፍ የለም — የመጀመሪያው ይሁኑ! ＋</Text></View>} />
+            ListEmptyComponent={<View style={[s.center, { height: h }]}><Text style={s.endE}>🐝</Text><Text style={s.endT}>{tab === 'Following' ? 'No posts from people you follow yet' : 'No posts yet — be the first!'}</Text><Text style={s.endS}>Check back later for fresh Bee Took reels</Text></View>} />
         )}
-      <View style={s.top} pointerEvents="none"><Text style={s.topT}><Text style={{ color: colors.primary }}>For You</Text></Text></View>
+      {tab === 'Market' && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', paddingTop: 56 }]}><MarketScreen onBack={() => setTab('For You')} /></View>}
+      <View style={s.header}>
+        <Image source={require('../../../assets/logo.png')} style={s.logo} resizeMode="contain" accessibilityLabel="Bee Took logo" />
+        <View style={s.tabs}>
+          {TABS.map((x) => (
+            <Pressable key={x} onPress={() => setTab(x)} style={[s.tab, tab === x && s.tabOn]}>
+              <Text style={[s.tabT, tab === x && s.tabTOn]}>{x}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Pressable accessibilityLabel="Search" style={s.search} onPress={() => Alert.alert('Search', 'Search is coming in the next build')}><Icon name="search" size={20} /></Pressable>
+      </View>
     </View>
   );
 }
@@ -142,13 +180,26 @@ const s = StyleSheet.create({
   err: { color: '#E53935', textAlign: 'center' },
   retry: { backgroundColor: colors.primary, borderRadius: 99, paddingHorizontal: 18, paddingVertical: 10 },
   retryT: { color: '#000', fontWeight: '900' },
-  shade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.2)' },
-  top: { position: 'absolute', top: 10, left: 0, right: 0, alignItems: 'center' },
-  topT: { color: '#fff', fontWeight: '800', fontSize: 16 },
-  rail: { position: 'absolute', right: 10, bottom: 90, alignItems: 'center', gap: 14 },
-  avatar: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#fff' },
+  shade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.25)' },
+  header: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
+  logo: { width: 32, height: 32 },
+  tabs: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  tab: { borderRadius: 99, paddingHorizontal: 10, paddingVertical: 6 },
+  tabOn: { backgroundColor: colors.primary },
+  tabT: { color: 'rgba(255,255,255,0.8)', fontSize: 12, fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.8)', textShadowRadius: 3 },
+  tabTOn: { color: '#000', fontWeight: '800' },
+  search: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  follow: { position: 'absolute', bottom: -10, alignSelf: 'center', width: 20, height: 20, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  disc: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#111', borderWidth: 6, borderColor: '#222', alignItems: 'center', justifyContent: 'center' },
+  soundRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  soundT: { color: '#fff', fontSize: 13, fontWeight: '600', flex: 1 },
+  endE: { fontSize: 30 },
+  endT: { color: 'rgba(255,255,255,0.7)', fontSize: 14, fontWeight: '600', textAlign: 'center' },
+  endS: { color: 'rgba(255,255,255,0.4)', fontSize: 12 },
+  rail: { position: 'absolute', right: 12, bottom: 100, alignItems: 'center', gap: 18 },
+  avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   avatarT: { color: '#000', fontWeight: '900', fontSize: 18 },
-  act: { alignItems: 'center' },
+  act: { alignItems: 'center', gap: 2 },
   actI: { fontSize: 28 },
   actN: { color: '#fff', fontSize: 12, fontWeight: '700' },
   meta: { position: 'absolute', left: 12, right: 80, bottom: 18, gap: 4 },

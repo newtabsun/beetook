@@ -25,11 +25,11 @@ function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose:
   const loadEv = useCallback(() => fetchLiveEvents(room.id).then(setEvents).catch(() => undefined), [room.id]);
   useEffect(() => { void loadEv(); const t = setInterval(() => void loadEv(), 4000); return () => clearInterval(t); }, [loadEv]);
   const sticker = async (st: string) => {
-    try { await sendSticker(room.id, st); await loadEv(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    try { await sendSticker(room.id, st); await loadEv(); } catch (e) { Alert.alert('Error', (e as Error).message); }
   };
   if (racing) return <CarRacingScreen onClose={() => setRacing(false)} />;
   const end = async () => {
-    try { await endLiveRoom(room.id); onClose(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    try { await endLiveRoom(room.id); onClose(); } catch (e) { Alert.alert('Error', (e as Error).message); }
   };
   return (
     <View style={{ flex: 1, backgroundColor: '#111' }}>
@@ -40,7 +40,7 @@ function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose:
         <Pressable onPress={onClose} hitSlop={10}><Text style={s.x}>✕</Text></Pressable>
       </View>
       <Text style={s.roomTitle}>{room.title}</Text>
-      <Text style={[s.sub, { margin: 14 }]}>የቪዲዮ ስርጭት አገልግሎት ገና አልተገናኘም።</Text>
+      <Text style={[s.sub, { margin: 14 }]}>Video streaming is not connected yet.</Text>
       <View style={s.events}>
         {events.slice(0, 8).map((e) => <Text key={e.id} style={s.sub}>{e.kind === 'gift' ? '🎁 ' : ''}{e.payload}</Text>)}
       </View>
@@ -49,7 +49,7 @@ function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose:
         {!mine && <Pressable onPress={() => setGift(true)}><Text style={{ fontSize: 26 }}>🎁</Text></Pressable>}
       </View>
       {gift && <GiftSheet recipient={room.host_id} roomId={room.id} onClose={() => setGift(false)} onSent={() => void loadEv()} />}
-      {mine && <Pressable onPress={() => void end()} style={s.endBtn}><Text style={s.endT}>Live አቁም</Text></Pressable>}
+      {mine && <Pressable onPress={() => void end()} style={s.endBtn}><Text style={s.endT}>End Live</Text></Pressable>}
       <Pressable onPress={() => setGames(true)} style={s.gamesBtn}><Text style={s.gamesT}>🎮 Games</Text></Pressable>
       <Modal visible={games} transparent animationType="slide" onRequestClose={() => setGames(false)}>
         <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => setGames(false)} />
@@ -82,30 +82,80 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
     if (!r.canceled) setCover(r.assets[0].uri);
   };
   const go = async () => {
-    if (!title.trim()) return Alert.alert('ርዕስ ያስገቡ');
+    if (!title.trim()) return Alert.alert('Enter a title');
     setBusy(true);
-    try { onCreated(await createLiveRoom(title, cat, cover)); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    try { onCreated(await createLiveRoom(title, cat, cover)); } catch (e) { Alert.alert('Error', (e as Error).message); }
     setBusy(false);
   };
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={onClose} />
       <View style={[s.sheet, { gap: 10 }]}>
-        <Text style={s.sheetT}>Live ጀምር</Text>
-        <TextInput value={title} onChangeText={setTitle} placeholder="ርዕስ" maxLength={120} placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
+        <Text style={s.sheetT}>Go Live</Text>
+        <TextInput value={title} onChangeText={setTitle} placeholder="Title" maxLength={120} placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
         <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
           {CATEGORIES.slice(1).map((c) => (
             <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}><Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text></Pressable>
           ))}
         </ScrollView>
-        <Pressable onPress={() => void pick()}><Text style={s.link}>{cover ? '✓ ሽፋን ተመርጧል' : '🖼️ ሽፋን ምስል (አማራጭ)'}</Text></Pressable>
-        <Pressable disabled={busy} onPress={() => void go()} style={s.primary}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.gamesT}>ጀምር</Text>}</Pressable>
+        <Pressable onPress={() => void pick()}><Text style={s.link}>{cover ? '✓ Cover selected' : '🖼️ Cover image (optional)'}</Text></Pressable>
+        <Pressable disabled={busy} onPress={() => void go()} style={s.primary}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.gamesT}>Start</Text>}</Pressable>
       </View>
     </Modal>
   );
 }
 
 export function LiveScreen() {
+  const [open, setOpen] = useState<LiveRoom | null>(null);
+  const [rooms, setRooms] = useState<LiveRoom[] | null>(null);
+  const [err, setErr] = useState('');
+  const [q, setQ] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [me, setMe] = useState<string>();
+  useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
+  const load = useCallback(async () => {
+    try { setRooms(await fetchLiveRooms('All')); setErr(''); } catch (e) { setErr((e as Error).message); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  if (open) return <Room room={open} mine={open.host_id === me} onClose={() => { setOpen(null); void load(); }} />;
+  const list = (rooms ?? []).filter((r) => `${r.title} ${hostName(r)} ${r.host?.username ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const [featured, ...rest] = list;
+  const Cover = ({ r }: { r: LiveRoom }) => r.cover_url ? <Image source={{ uri: r.cover_url }} style={s.poster} /> : <View style={[s.poster, { backgroundColor: '#222' }]} />;
+  return (
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 56, paddingBottom: 110 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 20 }}>
+        <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF3B30' }} />
+        <Text style={s.h2}>Live <Text style={{ color: colors.primary }}>now</Text></Text>
+        <View style={{ flex: 1 }} />
+        <Pressable onPress={() => setCreating(true)} style={[s.cat, { backgroundColor: '#FF3B30' }]}><Text style={s.catT}>● Go Live</Text></Pressable>
+      </View>
+      <TextInput value={q} onChangeText={setQ} placeholder="Search live rooms…" placeholderTextColor="rgba(255,255,255,0.35)" style={s.search} />
+      {rooms === null && !err ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} /> : featured ? (
+        <>
+          <Pressable testID="live-featured" onPress={() => setOpen(featured)} style={[s.tile, { borderRadius: 24, marginBottom: 16, aspectRatio: 1 }]}>
+            <Cover r={featured} /><View style={s.shade} />
+            <Text style={s.live}>LIVE</Text>
+            <View style={s.meta}><Text style={[s.host, { fontSize: 15 }]}>{hostName(featured)}</Text><Text style={s.catLbl}>{featured.category}</Text></View>
+          </Pressable>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+            {rest.map((r) => (
+              <Pressable key={r.id} onPress={() => setOpen(r)} style={[s.tile, { width: '47.5%', aspectRatio: 1, borderRadius: 16 }]}>
+                <Cover r={r} /><View style={s.shade} />
+                <Text style={s.live}>LIVE</Text>
+                <View style={[s.meta, { left: 8, bottom: 8 }]}><Text style={[s.host, { fontSize: 12 }]} numberOfLines={2}>{hostName(r)}</Text><Text style={[s.catLbl, { fontSize: 10 }]}>{r.category}</Text></View>
+              </Pressable>
+            ))}
+          </View>
+        </>
+      ) : (
+        <View style={s.empty}><Text style={[s.host, { fontSize: 14 }]}>{err || 'No live rooms found'}</Text><Text style={s.sub}>{q ? 'Try a different search.' : 'Tap Go Live to start one.'}</Text></View>
+      )}
+      {creating && <GoLive onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setOpen(r); }} />}
+    </ScrollView>
+  );
+}
+
+export function LegacyLiveList() {
   const [cat, setCat] = useState('All');
   const [open, setOpen] = useState<LiveRoom | null>(null);
   const [rooms, setRooms] = useState<LiveRoom[] | null>(null);
@@ -136,7 +186,7 @@ export function LiveScreen() {
       {rooms === null && !err ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} /> : (
         <FlatList data={rooms ?? []} numColumns={2} keyExtractor={(r) => r.id} contentContainerStyle={{ padding: 8 }}
           refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.primary} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
-          ListEmptyComponent={<Text style={[s.sub, { textAlign: 'center', marginTop: 40 }]}>{err || 'አሁን Live ላይ ያለ የለም'}</Text>}
+          ListEmptyComponent={<Text style={[s.sub, { textAlign: 'center', marginTop: 40 }]}>{err || 'No one is live right now'}</Text>}
           renderItem={({ item }) => (
             <Pressable style={s.card} onPress={() => setOpen(item)}>
               {item.cover_url ? <Image source={{ uri: item.cover_url }} style={s.poster} /> : <View style={[s.poster, { backgroundColor: '#222' }]} />}
@@ -151,6 +201,13 @@ export function LiveScreen() {
 }
 
 const s = StyleSheet.create({
+  h2: { color: '#fff', fontSize: 24, fontWeight: '900' },
+  search: { height: 44, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(255,255,255,0.05)', color: '#fff', paddingHorizontal: 18, marginBottom: 20 },
+  tile: { overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#1a1a1a' },
+  shade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.3)' },
+  meta: { position: 'absolute', left: 16, right: 16, bottom: 16 },
+  catLbl: { color: colors.primary, fontSize: 12, fontWeight: '700', marginTop: 2 },
+  empty: { height: 192, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)', alignItems: 'center', justifyContent: 'center', gap: 6 },
   cats: { padding: 10, gap: 8 },
   cat: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.1)' },
   catT: { color: '#fff', fontWeight: '700' },

@@ -23,7 +23,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
-    try { await fn(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    try { await fn(); } catch (e) { Alert.alert('Error', (e as Error).message); }
     setBusy(false);
   };
   const [step, setStep] = useState(0);
@@ -70,7 +70,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
   const captionOk = post.caption.trim().length > 0;
   const scheduleAt = SCHEDULES[sched].min ? Date.now() + SCHEDULES[sched].min * 60000 : undefined;
   const preview = <PostMedia kind={post.kind} sources={post.sources} edit={post.edit} width={width - 32} height={step === 2 ? 220 : 360} />;
-  const saveDraft = () => run(async () => { await onDraft({ ...post, scheduleAt }); Alert.alert('Draft ተቀምጧል 📝'); onClose(); });
+  const saveDraft = () => run(async () => { await onDraft({ ...post, scheduleAt }); Alert.alert('Draft saved 📝'); onClose(); });
 
   return (
     <ScrollView contentContainerStyle={s.pad}>

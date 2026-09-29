@@ -26,7 +26,7 @@ export function MarketScreen({ onBack }: { onBack: () => void }) {
 
   const add = async () => {
     const p = Number(price);
-    if (!title.trim() || !(p > 0)) { setError('ርዕስና ትክክለኛ ዋጋ ያስገቡ'); return; }
+    if (!title.trim() || !(p > 0)) { setError('Enter a title and a valid price'); return; }
     setBusy(true);
     try { await createMarketItem(title, newCat, p); setTitle(''); setPrice(''); await load(); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
@@ -36,8 +36,8 @@ export function MarketScreen({ onBack }: { onBack: () => void }) {
     <ScrollView contentContainerStyle={s.pad}>
       <View style={s.head}><Pressable onPress={onBack} hitSlop={10}><Text style={s.h}>←</Text></Pressable><Text style={s.h}>Market</Text><View style={{ width: 20 }} /></View>
       <View style={[s.row, { flexDirection: 'column', alignItems: 'stretch' }]}>
-        <TextInput value={title} onChangeText={setTitle} placeholder="የዕቃ ስም" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
-        <TextInput value={price} onChangeText={setPrice} keyboardType="numeric" placeholder="ዋጋ (ETB)" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
+        <TextInput value={title} onChangeText={setTitle} placeholder="Item name" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
+        <TextInput value={price} onChangeText={setPrice} keyboardType="numeric" placeholder="Price (ETB)" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
           {MARKET_CATS.map((c) => (
             <Pressable key={c} onPress={() => setNewCat(c)} style={newCat === c ? s.btn : s.outline}><Text style={newCat === c ? s.btnT : s.outlineT}>{c}</Text></Pressable>
@@ -52,9 +52,9 @@ export function MarketScreen({ onBack }: { onBack: () => void }) {
       </View>
       {!!error && <Text style={s.err}>{error}</Text>}
       {items === null && <ActivityIndicator color={colors.primary} />}
-      {items?.length === 0 && !error && <Text style={s.muted}>በዚህ ምድብ እስካሁን ምንም ዕቃ የለም።</Text>}
+      {items?.length === 0 && !error && <Text style={s.muted}>No items in this category yet.</Text>}
       {items?.map((i) => (
-        <Pressable key={i.id} style={s.row} onPress={() => Alert.alert(i.title, `${i.price_etb.toLocaleString('en-US')} ETB · ${i.seller}\n\nግዢ ከክፍያ ማጽደቅ በኋላ ይከፈታል።`)}>
+        <Pressable key={i.id} style={s.row} onPress={() => Alert.alert(i.title, `${i.price_etb.toLocaleString('en-US')} ETB · ${i.seller}\n\nPurchases open once payments are enabled.`)}>
           <View style={{ flex: 1 }}><Text style={s.name}>{i.title}</Text><Text style={s.muted}>{i.category} · {i.seller}</Text></View>
           <Text style={{ color: '#FFA500', fontWeight: '900' }}>{i.price_etb.toLocaleString('en-US')} ETB</Text>
           {i.user_id === me && (

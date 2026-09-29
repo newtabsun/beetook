@@ -32,7 +32,7 @@ export function NotesScreen({ onBack }: { onBack: () => void }) {
   }, []);
 
   const save = () => {
-    if (!text.trim()) return Alert.alert('ማስታወሻ ይጻፉ');
+    if (!text.trim()) return Alert.alert('Write a note');
     upsert({ text: text.trim(), color, bold, underline }, editingId);
     reset();
   };
@@ -50,7 +50,7 @@ export function NotesScreen({ onBack }: { onBack: () => void }) {
     <View style={s.body}>
       {editingId !== null && (
         <View style={s.editBanner}>
-          <Text style={s.editText}>✎ ማስታወሻ እያስተካከሉ ነው</Text>
+          <Text style={s.editText}>✎ Editing note</Text>
           <Pressable onPress={reset}><Text style={s.editText}>✕</Text></Pressable>
         </View>
       )}
@@ -67,12 +67,12 @@ export function NotesScreen({ onBack }: { onBack: () => void }) {
         ))}
       </View>
       <TextInput
-        value={text} onChangeText={setText} multiline placeholder="ማስታወሻዎን እዚህ ይጻፉ..." placeholderTextColor="rgba(255,255,255,0.3)"
+        value={text} onChangeText={setText} multiline placeholder="Write your note here..." placeholderTextColor="rgba(255,255,255,0.3)"
         style={[s.input, { color }, bold && s.bold, underline && s.underline]}
       />
       <Pressable onPress={save} style={s.save}><Text style={s.saveText}>{editingId !== null ? 'Update' : 'Save'}</Text></Pressable>
-      <Text style={s.count}>የተቀመጡ ማስታወሻዎች ({notes.length})</Text>
-      {notes.length === 0 && <Text style={s.empty}>ገና ማስታወሻ የለም</Text>}
+      <Text style={s.count}>Saved notes ({notes.length})</Text>
+      {notes.length === 0 && <Text style={s.empty}>No notes yet</Text>}
     </View>
   );
 

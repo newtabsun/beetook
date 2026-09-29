@@ -5,7 +5,7 @@ import { fetchWagers, type Wager } from '../../lib/api';
 import { formatCoins, useWallet } from '../../lib/wallet';
 import { colors } from '../../theme';
 
-const notReady = () => Alert.alert('ክፍያ ገና አልተከፈተም', 'Recharge/withdraw የክፍያ አገልግሎት ሲገናኝ ይሠራል።');
+const notReady = () => Alert.alert('Payments not available yet', 'Recharge/withdraw will work once a payment provider is connected.');
 
 export function WalletScreen({ onBack }: { onBack: () => void }) {
   const { coins, refresh, error } = useWallet();
@@ -27,14 +27,14 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
           <Pressable style={[s.outline, { flex: 1 }]} onPress={notReady}><Text style={s.outlineT}>Withdraw</Text></Pressable>
         </View>
       </View>
-      <Text style={s.h}>የጨዋታ ታሪክ</Text>
+      <Text style={s.h}>Game history</Text>
       {txns === null ? <ActivityIndicator color={colors.primary} /> : txns.map((t) => (
         <View key={t.id} style={s.txn}>
-          <View style={{ flex: 1 }}><Text style={s.txnT}>Car Racing · Lane {t.pick + 1}</Text><Text style={s.muted}>አሸናፊ Lane {t.winner + 1} · {new Date(t.created_at).toLocaleString()}</Text></View>
+          <View style={{ flex: 1 }}><Text style={s.txnT}>Car Racing · Lane {t.pick + 1}</Text><Text style={s.muted}>Winner Lane {t.winner + 1} · {new Date(t.created_at).toLocaleString()}</Text></View>
           <Text style={{ color: t.payout > 0 ? '#22C55E' : '#fff', fontWeight: '800' }}>{t.payout > 0 ? `+${formatCoins(t.payout - t.stake)}` : `−${formatCoins(t.stake)}`}</Text>
         </View>
       ))}
-      {txns?.length === 0 && <Text style={[s.muted, { textAlign: 'center' }]}>እስካሁን ግብይት የለም</Text>}
+      {txns?.length === 0 && <Text style={[s.muted, { textAlign: 'center' }]}>No transactions yet</Text>}
     </ScrollView>
   );
 }

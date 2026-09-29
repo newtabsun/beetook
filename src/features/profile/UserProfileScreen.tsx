@@ -37,18 +37,18 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
     setP({ ...p, followed: on, followers_count: (p.followers_count ?? 0) + d });
     try { await setFollow(p.id, on); } catch (e) {
       setP((x) => x && { ...x, followed: !on, followers_count: (x.followers_count ?? 0) - d });
-      Alert.alert('ስህተት', (e as Error).message);
+      Alert.alert('Error', (e as Error).message);
     }
   };
   const send = async () => {
     if (!msg.trim() || !p) return;
-    try { await sendMessage(p.id, msg); setMsg(''); setMsgOpen(false); Alert.alert('መልዕክት ተልኳል'); }
-    catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    try { await sendMessage(p.id, msg); setMsg(''); setMsgOpen(false); Alert.alert('Message sent'); }
+    catch (e) { Alert.alert('Error', (e as Error).message); }
   };
 
   return (
     <ScrollView style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <Pressable onPress={onBack}><Text style={s.back}>‹ ተመለስ</Text></Pressable>
+      <Pressable onPress={onBack}><Text style={s.back}>‹ Back</Text></Pressable>
       {!p && !err && <ActivityIndicator color={colors.primary} />}
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
       {p && (
@@ -71,15 +71,15 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
           {gift && <GiftSheet recipient={p.id} onClose={() => setGift(false)} />}
           {msgOpen && (
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <TextInput style={s.input} value={msg} onChangeText={setMsg} placeholder="መልዕክት…" placeholderTextColor="#777" />
-              <Pressable style={s.btn} onPress={() => void send()}><Text style={s.btnT}>ላክ</Text></Pressable>
+              <TextInput style={s.input} value={msg} onChangeText={setMsg} placeholder="Message…" placeholderTextColor="#777" />
+              <Pressable style={s.btn} onPress={() => void send()}><Text style={s.btnT}>Send</Text></Pressable>
             </View>
           )}
         </View>
       )}
       <View style={s.grid}>
         {posts.map((x) => <Image key={x.id} source={{ uri: x.media_urls[0] }} style={s.thumb} />)}
-        {p && !posts.length && <Text style={s.muted}>ልጥፍ የለም</Text>}
+        {p && !posts.length && <Text style={s.muted}>No posts</Text>}
       </View>
     </ScrollView>
   );

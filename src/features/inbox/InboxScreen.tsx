@@ -6,8 +6,12 @@ import {
   type Conversation, type Message, type Notification,
 } from '../../lib/api';
 import { colors } from '../../theme';
+import { GroupsScreen } from '../social/GroupsScreen';
+import { MarketScreen } from '../social/MarketScreen';
 
 type Peer = Conversation['peer'];
+type Tab = 'messages' | 'groups' | 'activity' | 'market';
+const TABS: [Tab, string][] = [['messages', 'Messages'], ['groups', 'Groups'], ['activity', 'Alerts'], ['market', 'Market']];
 const ago = (iso: string) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
@@ -22,7 +26,7 @@ function State({ loading, error, empty }: { loading: boolean; error: string; emp
   return empty ? <Text style={s.center}>{empty}</Text> : null;
 }
 
-function Thread({ peer, onBack }: { peer: Peer; onBack: () => void }) {
+function Thread({ peer, onBack, onUser }: { peer: Peer; onBack: () => void; onUser?: (id: string) => void }) {
   const [msgs, setMsgs] = useState<Message[] | null>(null);
   const [me, setMe] = useState('');
   const [text, setText] = useState('');
@@ -41,10 +45,12 @@ function Thread({ peer, onBack }: { peer: Peer; onBack: () => void }) {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <View style={s.head}>
         <Pressable onPress={onBack} hitSlop={10}><Text style={s.h}>←</Text></Pressable>
-        <Avatar name={whoName(peer)} />
-        <View><Text style={s.name}>{whoName(peer)}</Text>{!!peer.username && <Text style={s.muted}>@{peer.username}</Text>}</View>
+        <Pressable onPress={() => onUser?.(peer.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Avatar name={whoName(peer)} />
+          <View><Text style={s.name}>{whoName(peer)}</Text>{!!peer.username && <Text style={s.muted}>@{peer.username}</Text>}</View>
+        </Pressable>
       </View>
-      <State loading={msgs === null} error={error} empty={msgs?.length === 0 && 'መልዕክት ይጻፉ ውይይቱን ለመጀመር።'} />
+      <State loading={msgs === null} error={error} empty={msgs?.length === 0 && 'Send a message to start the conversation.'} />
       <FlatList data={msgs ?? []} keyExtractor={(m) => m.id} contentContainerStyle={{ padding: 12, gap: 8 }}
         renderItem={({ item }) => (
           <View style={[s.bubble, item.sender_id === me ? s.me : s.them]}>
@@ -59,8 +65,8 @@ function Thread({ peer, onBack }: { peer: Peer; onBack: () => void }) {
   );
 }
 
-export function InboxScreen() {
-  const [tab, setTab] = useState<'messages' | 'activity'>('messages');
+export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) {
+  const [tab, setTab] = useState<Tab>('messages');
   const [convos, setConvos] = useState<Conversation[] | null>(null);
   const [notes, setNotes] = useState<Notification[] | null>(null);
   const [error, setError] = useState('');
@@ -79,28 +85,35 @@ export function InboxScreen() {
   const startChat = async () => {
     try {
       const u = await findUser(search);
-      if (!u) { setError('ተጠቃሚው አልተገኘም'); return; }
+      if (!u) { setError('User not found'); return; }
       setSearch(''); setOpen(u);
     } catch (e) { setError((e as Error).message); }
   };
 
-  if (open) return <Thread peer={open} onBack={() => setOpen(null)} />;
+  if (open) return <Thread peer={open} onBack={() => setOpen(null)} onUser={onUser} />;
+  const markAll = async () => {
+    try { await markNotificationsRead(); setNotes((n) => n?.map((x) => ({ ...x, read: true })) ?? n); } catch (e) { setError((e as Error).message); }
+  };
   return (
-    <View style={{ flex: 1 }}>
-      <View style={s.tabs}>
-        {(['messages', 'activity'] as const).map((t) => (
-          <Pressable key={t} onPress={() => setTab(t)} style={[s.tab, tab === t && s.tabOn]}>
-            <Text style={[s.tabT, tab === t && { color: '#fff' }]}>{t === 'messages' ? 'Messages' : 'Activity'}</Text>
+    <View style={{ flex: 1, paddingTop: 12 }}>
+      <View style={s.top}>
+        <Text style={s.h2}>In<Text style={{ color: colors.primary }}>box</Text></Text>
+        <Pressable testID="mark-all-read" onPress={() => void markAll()}><Text style={s.mark}>Mark all read</Text></Pressable>
+      </View>
+      <View style={s.pills}>
+        {TABS.map(([t, label]) => (
+          <Pressable key={t} onPress={() => setTab(t)} style={[s.pill, tab === t && { backgroundColor: colors.primary }]}>
+            <Text style={[s.pillT, tab === t && { color: '#000', fontWeight: '900' }]}>{label}</Text>
           </Pressable>
         ))}
       </View>
-      {tab === 'messages' ? (
+      {tab === 'groups' ? <GroupsScreen onBack={() => setTab('messages')} /> : tab === 'market' ? <MarketScreen onBack={() => setTab('messages')} /> : tab === 'messages' ? (
         <>
           <View style={s.composer}>
-            <TextInput value={search} onChangeText={setSearch} placeholder="@username ለመጻፍ" autoCapitalize="none" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} onSubmitEditing={startChat} />
+            <TextInput value={search} onChangeText={setSearch} placeholder="@username to message" autoCapitalize="none" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} onSubmitEditing={startChat} />
             <Pressable onPress={startChat} style={s.send}><Text style={{ fontWeight: '900' }}>＋</Text></Pressable>
           </View>
-          <State loading={convos === null} error={error} empty={convos?.length === 0 && 'እስካሁን ምንም መልዕክት የለም።'} />
+          <State loading={convos === null} error={error} empty={convos?.length === 0 && 'No messages yet.'} />
           <FlatList data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (
             <Pressable style={s.row} onPress={() => setOpen(item.peer)}>
               <Avatar name={whoName(item.peer)} />
@@ -114,7 +127,7 @@ export function InboxScreen() {
         </>
       ) : (
         <>
-          <State loading={notes === null} error={error} empty={notes?.length === 0 && 'እስካሁን ምንም እንቅስቃሴ የለም።'} />
+          <State loading={notes === null} error={error} empty={notes?.length === 0 && 'No activity yet.'} />
           <FlatList data={notes ?? []} keyExtractor={(n) => n.id} renderItem={({ item }) => (
             <View style={[s.row, !item.read && { backgroundColor: 'rgba(255,165,0,0.07)' }]}>
               <Avatar name={whoName(item.actor)} />
@@ -129,6 +142,12 @@ export function InboxScreen() {
 }
 
 const s = StyleSheet.create({
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, marginBottom: 16 },
+  h2: { color: '#fff', fontSize: 24, fontWeight: '900' },
+  mark: { color: colors.primary, fontSize: 12, fontWeight: '800' },
+  pills: { flexDirection: 'row', gap: 4, padding: 4, marginHorizontal: 16, marginBottom: 16, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.1)' },
+  pill: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 99 },
+  pillT: { color: 'rgba(255,255,255,0.6)', fontSize: 12, fontWeight: '700' },
   tabs: { flexDirection: 'row', borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 12 },
   tabOn: { borderBottomWidth: 2, borderColor: colors.primary },

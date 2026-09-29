@@ -16,11 +16,7 @@ import { MarketScreen } from './src/features/social/MarketScreen';
 import { UserProfileScreen } from './src/features/profile/UserProfileScreen';
 import { AuthScreen, useSession } from './src/features/auth/AuthScreen';
 import { SoundScreen } from './src/features/social/Sheets';
-
-type Tab = 'home' | 'live' | 'post' | 'inbox' | 'profile';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'home', label: 'Home' }, { id: 'live', label: 'Live' }, { id: 'post', label: '＋' }, { id: 'inbox', label: 'Inbox' }, { id: 'profile', label: 'Profile' },
-];
+import { BottomNav, type Tab } from './src/components/BottomNav';
 
 function Toast({ label, onDone }: { label: string; onDone: () => void }) {
   useEffect(() => { const t = setTimeout(onDone, 2500); return () => clearTimeout(t); }, [onDone]);
@@ -53,7 +49,7 @@ function Main({ userId }: { userId: string }) {
     <PostFlowScreen drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
       onClose={(msg) => { setTab('home'); if (msg) { setToast(msg); setFeedKey((k) => k + 1); } }} />
   );
-  else if (tab === 'inbox') body = <InboxScreen />;
+  else if (tab === 'inbox') body = <InboxScreen onUser={setViewUser} />;
   else body = <ProfileScreen key={userId} onOpenNotes={() => setNotesOpen(true)} onOpen={setSub} />;
 
   return (
@@ -63,13 +59,7 @@ function Main({ userId }: { userId: string }) {
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
       </View>
       {!notesOpen && !sub && !viewUser && !sound && (
-        <View style={s.tabs}>
-          {TABS.map((t) => (
-            <Pressable key={t.id} onPress={() => setTab(t.id)} style={s.tab}>
-              <Text style={[s.tabText, t.id === 'post' && s.plus, tab === t.id && { color: colors.primary }]}>{t.label}</Text>
-            </Pressable>
-          ))}
-        </View>
+        <BottomNav tab={tab} onTab={setTab} />
       )}
     </>
   );
@@ -101,7 +91,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.background },
+  root: { flex: 1, backgroundColor: colors.background, width: '100%', maxWidth: 430, alignSelf: 'center' },
   body: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center', gap: 8 },
   brand: { color: colors.primary, fontSize: 28, fontWeight: '900' },
