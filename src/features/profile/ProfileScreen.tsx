@@ -6,6 +6,9 @@ import { SocialIcon } from '../../components/SocialIcon';
 import { Icon, type IconName } from '../../components/Icons';
 import { fetchMyPosts, fetchMyProfile, fetchReactedPosts, formatNum, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
 import { colors } from '../../theme';
+import { getWallet } from '../../lib/api';
+import { supabase } from '../../lib/supabase';
+import { APP_VERSION, ProfileMenuSheet, shareProfile, type MenuSheet } from './ProfileMenuSheets';
 
 type PTab = 'videos' | 'private' | 'saved' | 'liked';
 type Dest = 'wallet' | 'groups' | 'market' | 'auth';
@@ -33,6 +36,9 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [err, setErr] = useState('');
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [sheet, setSheet] = useState<MenuSheet | null>(null);
+  const [coins, setCoins] = useState<number | null>(null);
+  useEffect(() => { if (menu) getWallet().then(setCoins).catch(() => setCoins(null)); }, [menu]);
   const [draft, setDraft] = useState<Profile | null>(null);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<PTab>('videos');
@@ -139,24 +145,33 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
 
       {menu && (
         <Pressable style={s.sheetBg} onPress={() => setMenu(false)}>
-          <Pressable style={s.sheet} onPress={() => undefined}>
+          <Pressable style={[s.sheet, { maxHeight: '80%' }]} onPress={() => undefined}>
             <View style={s.grab} />
+            <ScrollView contentContainerStyle={{ gap: 8 }}>
             {([
-              ['wallet', 'Wallet', 'Coins & history', () => onOpen('wallet')],
-              ['store', 'Marketplace', 'Sell and buy', () => onOpen('market')],
-              ['users', 'Groups', 'Your communities', () => onOpen('groups')],
+              ['wallet', 'Wallet', coins === null ? 'Coins & history' : `${formatNum(coins)} coins`, () => onOpen('wallet')],
+              ['trending', 'Analytics', 'Views, followers & top videos', () => setSheet('analytics')],
+              ['store', 'Marketplace', 'Sell and buy safely with escrow', () => onOpen('market')],
+              ['crown', 'VIP', 'Gold ring, badge & free edits', () => setSheet('vip')],
+              ['settings', 'Settings & privacy', '', () => setSheet('settings')],
+              ['shield', 'Help & support', '', () => setSheet('help')],
+              ['sparkles', 'About Bee Took', `v${APP_VERSION}`, () => setSheet('about')],
+              ['share', 'Share profile', 'QR code & link', () => shareProfile(p?.username)],
+              ['trophy', 'Rank', 'Top users leaderboard', () => setSheet('rank')],
               ['note', 'Your note', 'Write and save personal notes', onOpenNotes],
-              ['pencil', 'Edit profile', 'Photo, name, bio & links', openEdit],
-              ['settings', 'Settings & account', 'Log in, log out & password', () => onOpen('auth')],
-            ] as [IconName, string, string, () => void][]).map(([ic, l, h, fn]) => (
-              <Pressable key={l} style={s.row} onPress={() => go(fn)}>
-                <Icon name={ic} size={20} color={O} />
-                <View style={{ flex: 1 }}><Text style={s.rowT}>{l}</Text><Text style={s.rowH}>{h}</Text></View>
+              ['globe', 'Follow us', 'Our social media', () => setSheet('follow')],
+              ['logout', 'Log out', '', () => void supabase.auth.signOut()],
+] as [IconName, string, string, () => void][]).map(([ic, l, h, fn]) => (
+              <Pressable key={l} accessibilityLabel={l} style={[s.row, l === 'Log out' && s.danger]} onPress={() => go(fn)}>
+                <Icon name={ic} size={20} color={l === 'Log out' ? '#FF3B30' : O} />
+                <View style={{ flex: 1 }}><Text style={[s.rowT, l === 'Log out' && { color: '#FF3B30' }]}>{l}</Text>{!!h && <Text style={s.rowH}>{h}</Text>}</View>
               </Pressable>
             ))}
+            </ScrollView>
           </Pressable>
         </Pressable>
       )}
+      {sheet && <ProfileMenuSheet kind={sheet} me={p} onClose={() => setSheet(null)} />}
 
       {editing && draft && (
         <View style={s.sheetBg}>
@@ -220,6 +235,7 @@ const s = StyleSheet.create({
   sheetBg: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: '#0A0A0B', borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: 1, borderColor: 'rgba(255,255,255,0.1)', padding: 20, paddingBottom: 32, gap: 8 },
   grab: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.2)', marginBottom: 8 },
+  danger: { borderColor: 'rgba(255,59,48,0.3)', backgroundColor: 'rgba(255,59,48,0.1)' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)' },
   rowT: { color: '#fff', fontSize: 14, fontWeight: '700' },
   rowH: { color: 'rgba(255,255,255,0.45)', fontSize: 11, fontWeight: '600' },
