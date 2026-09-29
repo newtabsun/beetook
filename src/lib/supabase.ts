@@ -14,6 +14,8 @@ const P = 'app_9e1318caf6_';
 export const T = {
   profiles: `${P}profiles`, posts: `${P}posts`, likes: `${P}likes`, saves: `${P}saves`,
   comments: `${P}comments`, live: `${P}live_rooms`, wagers: `${P}wagers`,
+  messages: `${P}messages`, notifications: `${P}notifications`, groups: `${P}groups`,
+  groupMembers: `${P}group_members`, market: `${P}market_items`,
 } as const;
 export const RPC = { wallet: `${P}get_wallet`, race: `${P}place_race_wager` } as const;
 export const BUCKET = `${P}media`;

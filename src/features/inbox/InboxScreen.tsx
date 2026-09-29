@@ -1,27 +1,54 @@
-// Inbox (port of pages/Inbox.tsx): Messages + Activity tabs, chat thread with local sending.
-import { useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { chats as seed, notifications, type Chat } from '../../data/account';
+// Inbox: Messages + Activity tabs backed by Supabase (messages, notifications).
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  fetchConversations, fetchNotifications, fetchThread, findUser, markNotificationsRead, myId, sendMessage, whoName,
+  type Conversation, type Message, type Notification,
+} from '../../lib/api';
 import { colors } from '../../theme';
 
-function Avatar({ name, color }: { name: string; color: string }) {
-  return <View style={[s.av, { backgroundColor: color }]}><Text style={s.avT}>{name[0]}</Text></View>;
+type Peer = Conversation['peer'];
+const ago = (iso: string) => {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+};
+
+function Avatar({ name }: { name: string }) {
+  return <View style={s.av}><Text style={s.avT}>{name[0]?.toUpperCase()}</Text></View>;
+}
+function State({ loading, error, empty }: { loading: boolean; error: string; empty: string | false }) {
+  if (loading) return <ActivityIndicator color={colors.primary} style={{ marginTop: 24 }} />;
+  if (error) return <Text style={[s.center, { color: '#FF6B6B' }]}>{error}</Text>;
+  return empty ? <Text style={s.center}>{empty}</Text> : null;
 }
 
-function Thread({ chat, onSend, onBack }: { chat: Chat; onSend: (text: string) => void; onBack: () => void }) {
+function Thread({ peer, onBack }: { peer: Peer; onBack: () => void }) {
+  const [msgs, setMsgs] = useState<Message[] | null>(null);
+  const [me, setMe] = useState('');
   const [text, setText] = useState('');
-  const send = () => { if (text.trim()) { onSend(text.trim()); setText(''); } };
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    try { const [m, id] = await Promise.all([fetchThread(peer.id), myId()]); setMsgs(m); setMe(id); setError(''); }
+    catch (e) { setError((e as Error).message); setMsgs((x) => x ?? []); }
+  }, [peer.id]);
+  useEffect(() => { void load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
+  const send = async () => {
+    const body = text.trim(); if (!body) return;
+    setText('');
+    try { await sendMessage(peer.id, body); await load(); } catch (e) { setError((e as Error).message); setText(body); }
+  };
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <View style={s.head}>
         <Pressable onPress={onBack} hitSlop={10}><Text style={s.h}>←</Text></Pressable>
-        <Avatar name={chat.name} color={chat.avatarColor} />
-        <View><Text style={s.name}>{chat.name}</Text><Text style={s.muted}>{chat.handle}</Text></View>
+        <Avatar name={whoName(peer)} />
+        <View><Text style={s.name}>{whoName(peer)}</Text>{!!peer.username && <Text style={s.muted}>@{peer.username}</Text>}</View>
       </View>
-      <FlatList data={chat.messages} keyExtractor={(m) => m.id} contentContainerStyle={{ padding: 12, gap: 8 }}
+      <State loading={msgs === null} error={error} empty={msgs?.length === 0 && 'መልዕክት ይጻፉ ውይይቱን ለመጀመር።'} />
+      <FlatList data={msgs ?? []} keyExtractor={(m) => m.id} contentContainerStyle={{ padding: 12, gap: 8 }}
         renderItem={({ item }) => (
-          <View style={[s.bubble, item.from === 'me' ? s.me : s.them]}>
-            <Text style={{ color: item.from === 'me' ? '#000' : '#fff' }}>{item.text}</Text>
+          <View style={[s.bubble, item.sender_id === me ? s.me : s.them]}>
+            <Text style={{ color: item.sender_id === me ? '#000' : '#fff' }}>{item.body}</Text>
           </View>
         )} />
       <View style={s.composer}>
@@ -34,18 +61,30 @@ function Thread({ chat, onSend, onBack }: { chat: Chat; onSend: (text: string) =
 
 export function InboxScreen() {
   const [tab, setTab] = useState<'messages' | 'activity'>('messages');
-  const [list, setList] = useState<Chat[]>(seed);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const open = list.find((c) => c.id === openId);
+  const [convos, setConvos] = useState<Conversation[] | null>(null);
+  const [notes, setNotes] = useState<Notification[] | null>(null);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState<Peer | null>(null);
+  const [search, setSearch] = useState('');
 
-  if (open) {
-    return (
-      <Thread chat={open} onBack={() => setOpenId(null)} onSend={(text) => setList((l) => l.map((c) => c.id !== open.id ? c : {
-        ...c, last: `You: ${text}`, time: 'now',
-        messages: [...c.messages, { id: `m${Date.now()}`, from: 'me', text, time: new Date().toTimeString().slice(0, 5) }],
-      }))} />
-    );
-  }
+  const load = useCallback(async () => {
+    try {
+      if (tab === 'messages') setConvos(await fetchConversations());
+      else { setNotes(await fetchNotifications()); await markNotificationsRead(); }
+      setError('');
+    } catch (e) { setError((e as Error).message); if (tab === 'messages') setConvos((c) => c ?? []); else setNotes((n) => n ?? []); }
+  }, [tab]);
+  useEffect(() => { if (!open) void load(); }, [load, open]);
+
+  const startChat = async () => {
+    try {
+      const u = await findUser(search);
+      if (!u) { setError('ተጠቃሚው አልተገኘም'); return; }
+      setSearch(''); setOpen(u);
+    } catch (e) { setError((e as Error).message); }
+  };
+
+  if (open) return <Thread peer={open} onBack={() => setOpen(null)} />;
   return (
     <View style={{ flex: 1 }}>
       <View style={s.tabs}>
@@ -56,24 +95,34 @@ export function InboxScreen() {
         ))}
       </View>
       {tab === 'messages' ? (
-        <FlatList data={list} keyExtractor={(c) => c.id} renderItem={({ item }) => (
-          <Pressable style={s.row} onPress={() => { setOpenId(item.id); setList((l) => l.map((c) => c.id === item.id ? { ...c, unread: 0 } : c)); }}>
-            <Avatar name={item.name} color={item.avatarColor} />
-            <View style={{ flex: 1 }}><Text style={s.name}>{item.name}</Text><Text style={s.muted} numberOfLines={1}>{item.last}</Text></View>
-            <View style={{ alignItems: 'flex-end', gap: 4 }}>
-              <Text style={s.muted}>{item.time}</Text>
-              {item.unread > 0 && <Text style={s.badge}>{item.unread}</Text>}
-            </View>
-          </Pressable>
-        )} />
-      ) : (
-        <FlatList data={notifications} keyExtractor={(n) => n.id} renderItem={({ item }) => (
-          <View style={[s.row, !item.read && { backgroundColor: 'rgba(255,165,0,0.07)' }]}>
-            <Avatar name={item.user} color={colors.primary} />
-            <Text style={{ flex: 1, color: '#fff' }}><Text style={{ fontWeight: '800' }}>{item.user} </Text>{item.text}</Text>
-            <Text style={s.muted}>{item.time}</Text>
+        <>
+          <View style={s.composer}>
+            <TextInput value={search} onChangeText={setSearch} placeholder="@username ለመጻፍ" autoCapitalize="none" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} onSubmitEditing={startChat} />
+            <Pressable onPress={startChat} style={s.send}><Text style={{ fontWeight: '900' }}>＋</Text></Pressable>
           </View>
-        )} />
+          <State loading={convos === null} error={error} empty={convos?.length === 0 && 'እስካሁን ምንም መልዕክት የለም።'} />
+          <FlatList data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (
+            <Pressable style={s.row} onPress={() => setOpen(item.peer)}>
+              <Avatar name={whoName(item.peer)} />
+              <View style={{ flex: 1 }}><Text style={s.name}>{whoName(item.peer)}</Text><Text style={s.muted} numberOfLines={1}>{item.last.recipient_id === item.peer.id ? 'You: ' : ''}{item.last.body}</Text></View>
+              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                <Text style={s.muted}>{ago(item.last.created_at)}</Text>
+                {item.unread > 0 && <Text style={s.badge}>{item.unread}</Text>}
+              </View>
+            </Pressable>
+          )} />
+        </>
+      ) : (
+        <>
+          <State loading={notes === null} error={error} empty={notes?.length === 0 && 'እስካሁን ምንም እንቅስቃሴ የለም።'} />
+          <FlatList data={notes ?? []} keyExtractor={(n) => n.id} renderItem={({ item }) => (
+            <View style={[s.row, !item.read && { backgroundColor: 'rgba(255,165,0,0.07)' }]}>
+              <Avatar name={whoName(item.actor)} />
+              <Text style={{ flex: 1, color: '#fff' }}><Text style={{ fontWeight: '800' }}>{whoName(item.actor)} </Text>{item.text}</Text>
+              <Text style={s.muted}>{ago(item.created_at)}</Text>
+            </View>
+          )} />
+        </>
       )}
     </View>
   );
@@ -85,10 +134,11 @@ const s = StyleSheet.create({
   tabOn: { borderBottomWidth: 2, borderColor: colors.primary },
   tabT: { color: 'rgba(255,255,255,0.5)', fontWeight: '800' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  av: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  av: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
   avT: { fontWeight: '900', color: '#000' },
   name: { color: '#fff', fontWeight: '800' },
   muted: { color: 'rgba(255,255,255,0.55)', fontSize: 12 },
+  center: { color: 'rgba(255,255,255,0.55)', textAlign: 'center', marginTop: 24, paddingHorizontal: 20 },
   badge: { backgroundColor: colors.primary, color: '#000', fontWeight: '900', fontSize: 11, paddingHorizontal: 6, borderRadius: 99 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
   h: { color: '#fff', fontSize: 20, fontWeight: '900' },
@@ -96,6 +146,6 @@ const s = StyleSheet.create({
   me: { alignSelf: 'flex-end', backgroundColor: colors.primary },
   them: { alignSelf: 'flex-start', backgroundColor: '#222' },
   composer: { flexDirection: 'row', gap: 8, padding: 10 },
-  input: { flex: 1, backgroundColor: '#1c1c1c', color: '#fff', borderRadius: 99, paddingHorizontal: 14 },
+  input: { flex: 1, backgroundColor: '#1c1c1c', color: '#fff', borderRadius: 99, paddingHorizontal: 14, minHeight: 42 },
   send: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
 });

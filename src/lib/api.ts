@@ -142,6 +142,99 @@ export async function getWallet(): Promise<number> { return Number(must(await su
 export async function placeRaceWager(pick: number, stake: number): Promise<{ winner: number; payout: number; coins: number }> {
   return must(await supabase.rpc(RPC.race, { p_pick: pick, p_stake: stake })) as { winner: number; payout: number; coins: number };
 }
+export async function myId(): Promise<string> { return uid(); }
+type Who = Pick<Profile, 'id' | 'username' | 'display_name'>;
+async function profilesById(ids: string[]): Promise<Map<string, Who>> {
+  if (!ids.length) return new Map();
+  const rows = must(await supabase.from(T.profiles).select('id,username,display_name').in('id', ids)) as Who[];
+  return new Map(rows.map((p) => [p.id, p]));
+}
+export const whoName = (p?: Who | null) => p?.display_name || p?.username || 'User';
+
+export interface Message { id: string; sender_id: string; recipient_id: string; body: string; read: boolean; created_at: string }
+export interface Conversation { peer: Who; last: Message; unread: number }
+export async function fetchConversations(): Promise<Conversation[]> {
+  const me = await uid();
+  const msgs = must(await supabase.from(T.messages).select('*').order('created_at', { ascending: false }).limit(300)) as Message[];
+  const byPeer = new Map<string, { last: Message; unread: number }>();
+  for (const m of msgs) {
+    const peer = m.sender_id === me ? m.recipient_id : m.sender_id;
+    const c = byPeer.get(peer) ?? { last: m, unread: 0 };
+    if (m.recipient_id === me && !m.read) c.unread += 1;
+    byPeer.set(peer, c);
+  }
+  const people = await profilesById([...byPeer.keys()]);
+  return [...byPeer.entries()].map(([id, c]) => ({ ...c, peer: people.get(id) ?? { id, username: null, display_name: null } }));
+}
+export async function fetchThread(peer: string): Promise<Message[]> {
+  const me = await uid();
+  const rows = must(await supabase.from(T.messages).select('*')
+    .or(`and(sender_id.eq.${me},recipient_id.eq.${peer}),and(sender_id.eq.${peer},recipient_id.eq.${me})`)
+    .order('created_at', { ascending: true }).limit(200)) as Message[];
+  await supabase.from(T.messages).update({ read: true }).eq('sender_id', peer).eq('recipient_id', me).eq('read', false);
+  return rows;
+}
+export async function sendMessage(peer: string, body: string) {
+  const me = await uid();
+  must(await supabase.from(T.messages).insert({ sender_id: me, recipient_id: peer, body: body.trim().slice(0, 1000) }));
+}
+export async function findUser(username: string): Promise<Who | null> {
+  const u = username.trim().replace(/^@/, '');
+  if (!u) return null;
+  return must(await supabase.from(T.profiles).select('id,username,display_name').ilike('username', u).maybeSingle()) as Who | null;
+}
+
+export interface Notification { id: string; actor_id: string | null; kind: string; text: string; read: boolean; created_at: string; actor?: Who | null }
+export async function fetchNotifications(): Promise<Notification[]> {
+  await uid();
+  const rows = must(await supabase.from(T.notifications).select('*').order('created_at', { ascending: false }).limit(50)) as Notification[];
+  const people = await profilesById([...new Set(rows.map((r) => r.actor_id).filter(Boolean) as string[])]);
+  return rows.map((r) => ({ ...r, actor: r.actor_id ? people.get(r.actor_id) ?? null : null }));
+}
+export async function markNotificationsRead() {
+  const me = await uid();
+  must(await supabase.from(T.notifications).update({ read: true }).eq('user_id', me).eq('read', false));
+}
+
+export interface Group { id: string; owner_id: string; name: string; member_count: number; joined: boolean }
+export async function fetchGroups(): Promise<Group[]> {
+  const me = await uid();
+  const [g, m] = await Promise.all([
+    supabase.from(T.groups).select('*').order('member_count', { ascending: false }).limit(100),
+    supabase.from(T.groupMembers).select('group_id').eq('user_id', me),
+  ]);
+  const mine = new Set((must(m) as { group_id: string }[]).map((x) => x.group_id));
+  return (must(g) as Omit<Group, 'joined'>[]).map((x) => ({ ...x, joined: mine.has(x.id) }));
+}
+export async function createGroup(name: string) {
+  const me = await uid();
+  const g = must(await supabase.from(T.groups).insert({ owner_id: me, name: name.trim().slice(0, 80) }).select('id').single()) as { id: string };
+  must(await supabase.from(T.groupMembers).insert({ group_id: g.id, user_id: me }));
+}
+export async function setGroupMembership(id: string, join: boolean) {
+  const me = await uid();
+  if (join) {
+    const r = await supabase.from(T.groupMembers).insert({ group_id: id, user_id: me });
+    if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
+  } else must(await supabase.from(T.groupMembers).delete().eq('group_id', id).eq('user_id', me));
+}
+export async function deleteGroup(id: string) { must(await supabase.from(T.groups).delete().eq('id', id)); }
+
+export const MARKET_CATS = ['Fashion', 'Electronics', 'Food', 'Services'] as const;
+export interface MarketItem { id: string; user_id: string; title: string; category: string; price_etb: number; description: string; seller?: string }
+export async function fetchMarket(category: string): Promise<MarketItem[]> {
+  let q = supabase.from(T.market).select('*').order('created_at', { ascending: false }).limit(60);
+  if (category !== 'All') q = q.eq('category', category);
+  const rows = must(await q) as MarketItem[];
+  const people = await profilesById([...new Set(rows.map((r) => r.user_id))]);
+  return rows.map((r) => ({ ...r, seller: whoName(people.get(r.user_id)) }));
+}
+export async function createMarketItem(title: string, category: string, price: number) {
+  const me = await uid();
+  must(await supabase.from(T.market).insert({ user_id: me, title: title.trim(), category, price_etb: Math.round(price) }));
+}
+export async function deleteMarketItem(id: string) { must(await supabase.from(T.market).delete().eq('id', id)); }
+
 export interface Wager { id: number; pick: number; winner: number; stake: number; payout: number; created_at: string }
 export async function fetchWagers(): Promise<Wager[]> {
   return must(await supabase.from(T.wagers).select('*').order('created_at', { ascending: false }).limit(30)) as Wager[];
