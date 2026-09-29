@@ -3,6 +3,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { colors } from '../../theme';
+import { Icon } from '../../components/Icons';
 import { VIDEO_SPEEDS, type MediaEdit } from './edit';
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
@@ -35,16 +36,16 @@ export function VideoEditorScreen({ uri, initial, onDone, onCancel }: {
   const Stepper = ({ label, value, set, min, max }: { label: string; value: number; set: (v: number) => void; min: number; max: number }) => (
     <View style={s.stepper}>
       <Text style={s.label}>{label}</Text>
-      <Pressable style={s.btn} onPress={() => set(step(value, -0.5, min, max))}><Text style={s.btnT}>−</Text></Pressable>
+      <Pressable style={s.btn} onPress={() => set(step(value, -0.5, min, max))}><Icon name="minus" size={16} color="#000" /></Pressable>
       <Text style={s.val}>{fmt(value)}</Text>
-      <Pressable style={s.btn} onPress={() => set(step(value, 0.5, min, max))}><Text style={s.btnT}>＋</Text></Pressable>
+      <Pressable style={s.btn} onPress={() => set(step(value, 0.5, min, max))}><Icon name="plus" size={16} color="#000" /></Pressable>
     </View>
   );
 
   return (
     <View style={s.root}>
       <View style={s.head}>
-        <Pressable onPress={onCancel} hitSlop={10}><Text style={s.headT}>✕</Text></Pressable>
+        <Pressable onPress={onCancel} hitSlop={10}><Text style={s.headT}>Cancel</Text></Pressable>
         <Text style={s.headT}>Edit video</Text>
         <Pressable style={s.done} onPress={() => onDone({ trimStart: start, trimEnd: end && end < dur ? end : undefined, speed, muted })}>
           <Text style={s.doneT}>Done</Text>
@@ -67,7 +68,7 @@ export function VideoEditorScreen({ uri, initial, onDone, onCancel }: {
         ))}
       </View>
       <View style={s.row}>
-        <Pressable onPress={() => setMuted(!muted)} style={[s.chip, muted && s.on]}><Text style={[s.chipT, muted && s.onT]}>{muted ? '🔇 Muted' : '🔊 Sound on'}</Text></Pressable>
+        <Pressable onPress={() => setMuted(!muted)} style={[s.chip, muted && s.on]}><Text style={[s.chipT, muted && s.onT]}>{muted ? 'Muted' : 'Sound on'}</Text></Pressable>
       </View>
     </View>
   );

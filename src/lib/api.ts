@@ -269,8 +269,8 @@ export async function recordShare(postId: string) {
 }
 /** Gift catalogue; prices are enforced again by the send_gift RPC. */
 export const GIFTS = [
-  { id: 'rose', icon: '🌹', price: 1 }, { id: 'heart', icon: '💖', price: 5 }, { id: 'coffee', icon: '☕', price: 10 },
-  { id: 'crown', icon: '👑', price: 99 }, { id: 'rocket', icon: '🚀', price: 500 },
+  { id: 'rose', icon: 'sparkles', name: 'Rose', price: 1 }, { id: 'heart', icon: 'heart', name: 'Heart', price: 5 }, { id: 'coffee', icon: 'coffee', name: 'Coffee', price: 10 },
+  { id: 'crown', icon: 'crown', name: 'Crown', price: 99 }, { id: 'rocket', icon: 'rocket', name: 'Rocket', price: 500 },
 ] as const;
 export async function sendGift(recipient: string, gift: string, qty: number, roomId?: string): Promise<{ coins: number; spent: number }> {
   return must(await supabase.rpc(RPC.gift, { p_recipient: recipient, p_gift: gift, p_qty: qty, p_room: roomId ?? null })) as { coins: number; spent: number };

@@ -52,8 +52,8 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
     return (
       <ScrollView contentContainerStyle={s.pad}>
         <Header onClose={() => onClose()} title="New post" />
-        <Pressable style={s.primary} onPress={() => pick('photos')}><Text style={s.primaryT}>🖼️ Photos (slideshow)</Text></Pressable>
-        <Pressable style={s.outline} onPress={() => pick('video')}><Text style={s.outlineT}>🎬 Video reel</Text></Pressable>
+        <Pressable style={s.primary} onPress={() => pick('photos')}><Text style={s.primaryT}>Photos (slideshow)</Text></Pressable>
+        <Pressable style={s.outline} onPress={() => pick('video')}><Text style={s.outlineT}>Video reel</Text></Pressable>
         <Text style={s.section}>Drafts ({drafts.length})</Text>
         {drafts.map((d) => (
           <View key={d.id} style={s.draft}>
@@ -70,7 +70,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
   const captionOk = post.caption.trim().length > 0;
   const scheduleAt = SCHEDULES[sched].min ? Date.now() + SCHEDULES[sched].min * 60000 : undefined;
   const preview = <PostMedia kind={post.kind} sources={post.sources} edit={post.edit} width={width - 32} height={step === 2 ? 220 : 360} />;
-  const saveDraft = () => run(async () => { await onDraft({ ...post, scheduleAt }); Alert.alert('Draft saved 📝'); onClose(); });
+  const saveDraft = () => run(async () => { await onDraft({ ...post, scheduleAt }); Alert.alert('Draft saved'); onClose(); });
 
   return (
     <ScrollView contentContainerStyle={s.pad}>
@@ -78,14 +78,14 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
       <View style={s.steps}>
         {STEPS.map((l, i) => (
           <View key={l} style={s.stepRow}>
-            <View style={[s.dot, i <= step && { backgroundColor: colors.primary }]}><Text style={[s.dotT, i <= step && { color: '#000' }]}>{i < step ? '✓' : i + 1}</Text></View>
+            <View style={[s.dot, i <= step && { backgroundColor: colors.primary }]}><Text style={[s.dotT, i <= step && { color: '#000' }]}>{i < step ? 'Done' : i + 1}</Text></View>
             <Text style={[s.stepL, i === step && { color: '#fff' }]}>{l}</Text>
           </View>
         ))}
       </View>
       {step === 0 && (<>{preview}
         {post.kind === 'photos' && <FlatList horizontal data={post.sources} keyExtractor={(u) => u} renderItem={({ item }) => <Image source={{ uri: item }} style={s.thumb} />} />}
-        <Pressable style={s.outline} onPress={() => setEditing(true)}><Text style={s.outlineT}>✂️ {post.kind === 'photos' ? 'Theme & duration' : 'Trim / speed'}</Text></Pressable>
+        <Pressable style={s.outline} onPress={() => setEditing(true)}><Text style={s.outlineT}>{post.kind === 'photos' ? 'Theme & duration' : 'Trim / speed'}</Text></Pressable>
         <Pressable onPress={() => pick(post.kind)}><Text style={s.change}>Change {post.kind === 'photos' ? 'photos' : 'video'}</Text></Pressable></>)}
       {step === 1 && (<>
         <TextInput value={post.caption} onChangeText={(caption) => setPost({ ...post, caption })} placeholder="Write a caption… #tags"
@@ -106,11 +106,11 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
         </View>
         <Pressable disabled={!captionOk || busy} style={[s.primary, (!captionOk || busy) && { opacity: 0.4 }]} onPress={() => void run(async () => {
           const r = await onPost({ ...post, scheduleAt });
-          onClose(r === 'scheduled' ? `Scheduled for ${new Date(scheduleAt!).toLocaleString()} 🕒` : '✓ Posted 🎉');
+          onClose(r === 'scheduled' ? `Scheduled for ${new Date(scheduleAt!).toLocaleString()}` : 'Posted');
         })}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.primaryT}>{scheduleAt ? 'Schedule post' : 'Post'}</Text>}</Pressable></>)}
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        {step > 0 && <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setStep(step - 1)}><Text style={s.outlineT}>← Back</Text></Pressable>}
-        {step < 2 && <Pressable disabled={step === 1 && !captionOk} style={[s.primary, { flex: 1 }, step === 1 && !captionOk && { opacity: 0.4 }]} onPress={() => setStep(step + 1)}><Text style={s.primaryT}>Next →</Text></Pressable>}
+        {step > 0 && <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setStep(step - 1)}><Text style={s.outlineT}>Back</Text></Pressable>}
+        {step < 2 && <Pressable disabled={step === 1 && !captionOk} style={[s.primary, { flex: 1 }, step === 1 && !captionOk && { opacity: 0.4 }]} onPress={() => setStep(step + 1)}><Text style={s.primaryT}>Next</Text></Pressable>}
       </View>
       <Pressable style={s.outline} disabled={busy} onPress={() => void saveDraft()}><Text style={s.outlineT}>Save as draft</Text></Pressable>
     </ScrollView>
@@ -119,7 +119,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
 
 function Header({ title, onClose }: { title: string; onClose: () => void }) {
   return (
-    <View style={s.head}><Text style={s.title}>{title}</Text><Pressable onPress={onClose} hitSlop={10}><Text style={s.title}>✕</Text></Pressable></View>
+    <View style={s.head}><Text style={s.title}>{title}</Text><Pressable onPress={onClose} hitSlop={10}><Text style={s.title}>Close</Text></Pressable></View>
   );
 }
 

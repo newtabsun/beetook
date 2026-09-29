@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Tex
 import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, type Post, type Profile } from '../../lib/api';
 import { colors, radius } from '../../theme';
 import { GiftSheet } from '../social/Sheets';
+import { Icon } from '../../components/Icons';
 
 type Full = Profile & { followed: boolean; isMe: boolean };
 
@@ -48,7 +49,7 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
 
   return (
     <ScrollView style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <Pressable onPress={onBack}><Text style={s.back}>‹ Back</Text></Pressable>
+      <Pressable onPress={onBack}><Text style={s.back}>Back</Text></Pressable>
       {!p && !err && <ActivityIndicator color={colors.primary} />}
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
       {p && (
@@ -65,7 +66,7 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
                 <Text style={p.followed ? s.text : s.btnT}>{p.followed ? 'Following' : 'Follow'}</Text>
               </Pressable>
               <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setMsgOpen((v) => !v)}><Text style={s.text}>Message</Text></Pressable>
-              <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setGift(true)}><Text style={s.text}>🎁 Gift</Text></Pressable>
+              <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setGift(true)}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="gift" size={16} color={colors.primary} /><Text style={s.text}>Gift</Text></View></Pressable>
             </View>
           )}
           {gift && <GiftSheet recipient={p.id} onClose={() => setGift(false)} />}

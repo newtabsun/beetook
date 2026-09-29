@@ -31,6 +31,7 @@ function Main({ userId }: { userId: string }) {
   const [feedKey, setFeedKey] = useState(0);
   const [viewUser, setViewUser] = useState<string | null>(null);
   const [sound, setSound] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const posts = usePosts();
   const session = useSession();
 
@@ -59,7 +60,20 @@ function Main({ userId }: { userId: string }) {
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
       </View>
       {!notesOpen && !sub && !viewUser && !sound && (
-        <BottomNav tab={tab} onTab={setTab} />
+        <BottomNav tab={tab} onTab={(t) => (t === 'post' ? setCreateOpen(true) : setTab(t))} />
+      )}
+      {createOpen && (
+        <Pressable style={s.sheetBg} onPress={() => setCreateOpen(false)}>
+          <Pressable style={s.sheet} onPress={() => undefined}>
+            <Text style={s.sheetH}>Create</Text>
+            <Text style={s.sheetS}>Pick how you want to post</Text>
+            {([['Upload video', 'post'], ['Go Live', 'live'], ['Record', 'post'], ['Photo post', 'post']] as const).map(([label, to]) => (
+              <Pressable key={label} style={s.sheetRow} onPress={() => { setCreateOpen(false); setTab(to); }}>
+                <Text style={s.sheetT}>{label}</Text>
+              </Pressable>
+            ))}
+          </Pressable>
+        </Pressable>
       )}
     </>
   );
@@ -96,6 +110,12 @@ const s = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center', gap: 8 },
   brand: { color: colors.primary, fontSize: 28, fontWeight: '900' },
   tabs: { flexDirection: 'row', borderTopWidth: 1, borderColor: colors.border },
+  sheetBg: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: '#161616', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, gap: 10 },
+  sheetH: { color: '#fff', fontSize: 20, fontWeight: '900' },
+  sheetS: { color: 'rgba(255,255,255,0.6)', marginBottom: 6 },
+  sheetRow: { backgroundColor: '#222', borderRadius: 14, padding: 16 },
+  sheetT: { color: '#fff', fontWeight: '700', fontSize: 15 },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 12 },
   tabText: { color: colors.mutedForeground, fontWeight: '700' },
   plus: { fontSize: 20, color: '#fff' },

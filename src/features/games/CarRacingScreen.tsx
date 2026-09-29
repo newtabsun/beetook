@@ -5,9 +5,10 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 
 import { placeRaceWager } from '../../lib/api';
 import { formatCoins, useWallet } from '../../lib/wallet';
 import { colors } from '../../theme';
+import { Icon } from '../../components/Icons';
 
 const LANES = 4;
-const CARS = ['🏎️', '🚗', '🚙', '🚕'];
+const CARS = ['#FFA500', '#FF3B30', '#22C55E', '#3B82F6'];
 
 export function CarRacingScreen({ onClose }: { onClose: () => void }) {
   const { coins, setCoins, error } = useWallet();
@@ -27,7 +28,7 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
         if (next[result.winner] >= 100) {
           setRacing(false);
           setCoins(result.coins);
-          setNotice(result.payout > 0 ? `🎉 You won! +${formatCoins(result.payout)}` : 'No luck this round');
+          setNotice(result.payout > 0 ? `You won! +${formatCoins(result.payout)}` : 'No luck this round');
         }
         return next;
       });
@@ -51,20 +52,20 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
   return (
     <View style={s.root}>
       <View style={s.head}>
-        <Text style={s.title}>🏎️ Car Racing</Text>
-        <Text style={s.coins}>🪙 {coins === null ? '…' : formatCoins(coins)}</Text>
-        <Pressable onPress={onClose} hitSlop={10} disabled={racing}><Text style={s.x}>✕</Text></Pressable>
+        <View style={s.irow}><Icon name="car" size={20} color={colors.primary} /><Text style={s.title}>Car Racing</Text></View>
+        <View style={[s.irow, s.coins]}><Icon name="coin" size={14} color={colors.primary} /><Text style={s.coinsT}>{coins === null ? '…' : formatCoins(coins)}</Text></View>
+        <Pressable accessibilityLabel="Close" onPress={onClose} hitSlop={10} disabled={racing}><Icon name="x" size={22} /></Pressable>
       </View>
       {!!(notice || error) && <Text style={s.notice}>{notice || error}</Text>}
       <View style={s.track}>
         {pos.map((p, i) => (
           <Pressable key={i} style={s.lane} disabled={racing} onPress={() => setPick(i)}>
             <Text style={[s.laneN, pick === i && { color: colors.primary }]}>{i + 1}</Text>
-            <View style={[s.road, pick === i && { borderWidth: 2, borderColor: colors.primary }]}><Text style={[s.car, { left: `${p * 0.88}%` }]}>{CARS[i]}</Text><View style={s.finish} /></View>
+            <View style={[s.road, pick === i && { borderWidth: 2, borderColor: colors.primary }]}><View style={[s.car, { left: `${p * 0.88}%` }]}><Icon name="car" size={28} color={CARS[i]} /></View><View style={s.finish} /></View>
           </Pressable>
         ))}
       </View>
-      {!racing && result && <Text style={s.win}>🏁 Lane {result.winner + 1} wins!</Text>}
+      {!racing && result && <Text style={s.win}>Lane {result.winner + 1} wins!</Text>}
       <View style={s.panel}>
         <Text style={s.label}>Lane {pick + 1} wager — pays ×3</Text>
         <TextInput value={wager} onChangeText={setWager} keyboardType="number-pad" style={s.input} editable={!racing && !busy} />
@@ -80,7 +81,9 @@ const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000' },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14 },
   title: { color: '#fff', fontWeight: '800' },
-  coins: { color: colors.primary, fontWeight: '800', backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99 },
+  irow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  coinsT: { color: colors.primary, fontWeight: '800' },
+  coins: { backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99 },
   x: { color: '#fff', fontSize: 20 },
   notice: { marginHorizontal: 14, backgroundColor: colors.primary, color: '#000', fontWeight: '800', textAlign: 'center', padding: 6, borderRadius: 8 },
   track: { padding: 14, gap: 10 },

@@ -21,7 +21,7 @@ export function PhotoEditorScreen({ sources, initial, onDone, onCancel }: {
   return (
     <View style={s.root}>
       <View style={s.head}>
-        <Pressable onPress={onCancel} hitSlop={10}><Text style={s.headT}>✕</Text></Pressable>
+        <Pressable onPress={onCancel} hitSlop={10}><Text style={s.headT}>Cancel</Text></Pressable>
         <Text style={s.headT}>Slideshow · 105 themes</Text>
         <Pressable onPress={() => onDone({ themeId, seconds })} style={s.done}><Text style={s.doneT}>Done</Text></Pressable>
       </View>

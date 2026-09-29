@@ -157,9 +157,9 @@ export function FeedScreen({ onUser, onSound }: { onUser: (id: string) => void; 
             windowSize={3} initialNumToRender={2} maxToRenderPerBatch={2} removeClippedSubviews
             onEndReachedThreshold={1.5} onEndReached={() => { if (more && !refreshing) void load(false); }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.primary} />}
-            ListEmptyComponent={<View style={[s.center, { height: h }]}><Text style={s.endE}>🐝</Text><Text style={s.endT}>{tab === 'Following' ? 'No posts from people you follow yet' : 'No posts yet — be the first!'}</Text><Text style={s.endS}>Check back later for fresh Bee Took reels</Text></View>} />
+            ListEmptyComponent={<View style={[s.center, { height: h }]}><Text style={s.endT}>{tab === 'Following' ? 'No posts from people you follow yet' : 'No posts yet — be the first!'}</Text><Text style={s.endS}>Check back later for fresh Bee Took reels</Text></View>} />
         )}
-      {tab === 'Market' && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', paddingTop: 56 }]}><MarketScreen onBack={() => setTab('For You')} /></View>}
+      {tab === 'Market' && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', paddingTop: 56 }]}><MarketScreen embedded onBack={() => setTab('For You')} /></View>}
       <View style={s.header}>
         <Image source={require('../../../assets/logo.png')} style={s.logo} resizeMode="contain" accessibilityLabel="Bee Took logo" />
         <View style={s.tabs}>
@@ -185,9 +185,9 @@ const s = StyleSheet.create({
   logo: { width: 32, height: 32 },
   tabs: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   tab: { borderRadius: 99, paddingHorizontal: 10, paddingVertical: 6 },
-  tabOn: { backgroundColor: colors.primary },
+  tabOn: { backgroundColor: colors.primary, borderWidth: 0 },
   tabT: { color: 'rgba(255,255,255,0.8)', fontSize: 12, fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.8)', textShadowRadius: 3 },
-  tabTOn: { color: '#000', fontWeight: '800' },
+  tabTOn: { color: '#000', fontWeight: '800', textShadowColor: 'transparent', textShadowRadius: 0 },
   search: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   follow: { position: 'absolute', bottom: -10, alignSelf: 'center', width: 20, height: 20, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   disc: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#111', borderWidth: 6, borderColor: '#222', alignItems: 'center', justifyContent: 'center' },

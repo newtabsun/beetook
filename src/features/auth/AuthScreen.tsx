@@ -136,7 +136,7 @@ export function AuthScreen({ onBack, session }: { onBack?: () => void; session: 
       <View style={st.root}>
         <Text style={st.h1}>Account</Text>
         <Pressable style={st.outline} onPress={() => void session.signOut()}><Text style={st.outlineT}>Log out</Text></Pressable>
-        <Pressable onPress={onBack}><Text style={st.guest}>← Back</Text></Pressable>
+        <Pressable onPress={onBack}><Text style={st.guest}>Back</Text></Pressable>
       </View>
     );
   }
@@ -154,13 +154,13 @@ export function AuthScreen({ onBack, session }: { onBack?: () => void; session: 
         <Image source={require('../../../assets/logo.png')} style={{ width: 36, height: 36 }} resizeMode="contain" />
         <Text style={st.brand}>Bee<Text style={{ color: O }}>Took</Text></Text>
       </View>
-      <Text style={st.h1}>{mode === 'login' ? 'Welcome back 🐝' : mode === 'register' ? 'Join the hive' : 'Reset your password'}</Text>
+      <Text style={st.h1}>{mode === 'login' ? 'Welcome back' : mode === 'register' ? 'Join the hive' : 'Reset your password'}</Text>
       <Text style={st.sub}>{mode === 'login' ? 'Log in to keep watching and creating.' : mode === 'register' ? 'Create reels, go live, and grow your audience.' : "We'll send a reset link to your account."}</Text>
       <View style={st.tabs}>{tab('login', 'Log in')}{tab('register', 'Sign up')}</View>
 
       {mode === 'forgot' && sent ? (
         <View style={st.sentBox}>
-          <Text style={{ fontSize: 36, color: O, textAlign: 'center' }}>✓</Text>
+          <Text style={{ fontSize: 36, color: O, textAlign: 'center' }}>Done</Text>
           <Text style={st.sentT}>Check your inbox</Text>
           <Text style={st.sentS}>A password reset link was sent to <Text style={{ color: O, fontWeight: '700' }}>{form.identifier}</Text>.</Text>
           <Pressable style={st.outline} onPress={() => switchMode('login')}><Text style={st.outlineT}>Back to login</Text></Pressable>
@@ -187,13 +187,13 @@ export function AuthScreen({ onBack, session }: { onBack?: () => void; session: 
           {errors.form ? <Text style={st.err}>{errors.form}</Text> : null}
           {info ? <Text style={[st.err, { color: '#22C55E' }]}>{info}</Text> : null}
           <Pressable disabled={busy} onPress={() => void submit()} style={({ pressed }) => [st.primary, (busy || pressed) && { opacity: 0.8 }]}>
-            {busy ? <ActivityIndicator color="#000" /> : <Text style={st.primaryT}>{mode === 'login' ? 'Log in' : mode === 'register' ? 'Create account' : 'Send reset link →'}</Text>}
+            {busy ? <ActivityIndicator color="#000" /> : <Text style={st.primaryT}>{mode === 'login' ? 'Log in' : mode === 'register' ? 'Create account' : 'Send reset link'}</Text>}
           </Pressable>
-          {mode === 'forgot' && <Pressable onPress={() => switchMode('login')}><Text style={st.guest}>← Back to login</Text></Pressable>}
+          {mode === 'forgot' && <Pressable onPress={() => switchMode('login')}><Text style={st.guest}>Back to login</Text></Pressable>}
         </View>
       )}
 
-      <Pressable onPress={() => void guest()}><Text style={[st.guest, { marginTop: 32 }]}>Continue as guest →</Text></Pressable>
+      <Pressable onPress={() => void guest()}><Text style={[st.guest, { marginTop: 32 }]}>Continue as guest</Text></Pressable>
     </ScrollView>
   );
 }

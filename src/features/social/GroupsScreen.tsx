@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { createGroup, deleteGroup, fetchGroups, myId, setGroupMembership, type Group } from '../../lib/api';
 import { colors } from '../../theme';
+import { Icon } from '../../components/Icons';
 
 export function GroupsScreen({ onBack }: { onBack: () => void }) {
   const [list, setList] = useState<Group[] | null>(null);
@@ -24,7 +25,7 @@ export function GroupsScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <ScrollView contentContainerStyle={s.pad}>
-      <View style={s.head}><Pressable onPress={onBack} hitSlop={10}><Text style={s.h}>←</Text></Pressable><Text style={s.h}>Groups</Text><View style={{ width: 20 }} /></View>
+      <View style={s.head}><Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={22} /></Pressable><Text style={s.h}>Groups</Text><View style={{ width: 20 }} /></View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <TextInput value={name} onChangeText={setName} placeholder="Group name" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
         <Pressable style={[s.btn, busy && { opacity: 0.5 }]} disabled={busy || !name.trim()}

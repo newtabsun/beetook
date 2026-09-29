@@ -6,6 +6,7 @@ import {
   type Conversation, type Message, type Notification,
 } from '../../lib/api';
 import { colors } from '../../theme';
+import { Icon } from '../../components/Icons';
 import { GroupsScreen } from '../social/GroupsScreen';
 import { MarketScreen } from '../social/MarketScreen';
 
@@ -44,7 +45,7 @@ function Thread({ peer, onBack, onUser }: { peer: Peer; onBack: () => void; onUs
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <View style={s.head}>
-        <Pressable onPress={onBack} hitSlop={10}><Text style={s.h}>←</Text></Pressable>
+        <Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={22} /></Pressable>
         <Pressable onPress={() => onUser?.(peer.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Avatar name={whoName(peer)} />
           <View><Text style={s.name}>{whoName(peer)}</Text>{!!peer.username && <Text style={s.muted}>@{peer.username}</Text>}</View>
@@ -59,7 +60,7 @@ function Thread({ peer, onBack, onUser }: { peer: Peer; onBack: () => void; onUs
         )} />
       <View style={s.composer}>
         <TextInput value={text} onChangeText={setText} placeholder="Message…" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} onSubmitEditing={send} />
-        <Pressable onPress={send} style={s.send}><Text style={{ fontWeight: '900' }}>➤</Text></Pressable>
+        <Pressable onPress={send} style={s.send}><Icon name="send" size={18} color="#000" /></Pressable>
       </View>
     </KeyboardAvoidingView>
   );
@@ -107,11 +108,11 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
           </Pressable>
         ))}
       </View>
-      {tab === 'groups' ? <GroupsScreen onBack={() => setTab('messages')} /> : tab === 'market' ? <MarketScreen onBack={() => setTab('messages')} /> : tab === 'messages' ? (
+      {tab === 'groups' ? <GroupsScreen onBack={() => setTab('messages')} /> : tab === 'market' ? <MarketScreen embedded onBack={() => setTab('messages')} /> : tab === 'messages' ? (
         <>
           <View style={s.composer}>
             <TextInput value={search} onChangeText={setSearch} placeholder="@username to message" autoCapitalize="none" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} onSubmitEditing={startChat} />
-            <Pressable onPress={startChat} style={s.send}><Text style={{ fontWeight: '900' }}>＋</Text></Pressable>
+            <Pressable onPress={startChat} style={s.send}><Icon name="plus" size={18} color="#000" /></Pressable>
           </View>
           <State loading={convos === null} error={error} empty={convos?.length === 0 && 'No messages yet.'} />
           <FlatList data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (

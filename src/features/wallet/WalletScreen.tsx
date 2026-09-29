@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleS
 import { fetchWagers, type Wager } from '../../lib/api';
 import { formatCoins, useWallet } from '../../lib/wallet';
 import { colors } from '../../theme';
+import { Icon } from '../../components/Icons';
 
 const notReady = () => Alert.alert('Payments not available yet', 'Recharge/withdraw will work once a payment provider is connected.');
 
@@ -17,10 +18,10 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}
       refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.primary} onRefresh={async () => { setRefreshing(true); await Promise.all([refresh(), load()]); setRefreshing(false); }} />}>
-      <View style={s.head}><Pressable onPress={onBack} hitSlop={10}><Text style={s.h}>←</Text></Pressable><Text style={s.h}>Wallet</Text><View style={{ width: 20 }} /></View>
+      <View style={s.head}><Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={24} /></Pressable><Text style={s.h}>Wallet</Text><View style={{ width: 20 }} /></View>
       <View style={s.card}>
         <Text style={s.muted}>Coin balance</Text>
-        <Text style={s.big}>🪙 {coins === null ? '…' : formatCoins(coins)}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="coin" size={30} color={colors.primary} /><Text style={s.big}>{coins === null ? '…' : formatCoins(coins)}</Text></View>
         {!!error && <Text style={{ color: '#E53935' }}>{error}</Text>}
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
           <Pressable style={[s.btn, { flex: 1 }]} onPress={notReady}><Text style={s.btnT}>Recharge</Text></Pressable>
@@ -31,7 +32,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
       {txns === null ? <ActivityIndicator color={colors.primary} /> : txns.map((t) => (
         <View key={t.id} style={s.txn}>
           <View style={{ flex: 1 }}><Text style={s.txnT}>Car Racing · Lane {t.pick + 1}</Text><Text style={s.muted}>Winner Lane {t.winner + 1} · {new Date(t.created_at).toLocaleString()}</Text></View>
-          <Text style={{ color: t.payout > 0 ? '#22C55E' : '#fff', fontWeight: '800' }}>{t.payout > 0 ? `+${formatCoins(t.payout - t.stake)}` : `−${formatCoins(t.stake)}`}</Text>
+          <Text style={{ color: t.payout > 0 ? '#22C55E' : '#fff', fontWeight: '800' }}>{t.payout > 0 ? `+${formatCoins(t.payout - t.stake)}` : `-${formatCoins(t.stake)}`}</Text>
         </View>
       ))}
       {txns?.length === 0 && <Text style={[s.muted, { textAlign: 'center' }]}>No transactions yet</Text>}

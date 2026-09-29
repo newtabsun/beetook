@@ -4,17 +4,20 @@ import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, RefreshCon
 import { createLiveRoom, endLiveRoom, fetchLiveEvents, fetchLiveRooms, sendSticker, type LiveEvent, type LiveRoom } from '../../lib/api';
 import { GiftSheet } from '../social/Sheets';
 
-const STICKERS = ['🔥', '😂', '👏', '😍', '💯'];
 import { supabase } from '../../lib/supabase';
+import { Icon, type IconName } from '../../components/Icons';
+
+const STICKERS: IconName[] = ['flame', 'thumbs', 'heart', 'star', 'sparkles'];
+const isSticker = (x: string): x is IconName => (STICKERS as string[]).includes(x);
 import { colors } from '../../theme';
 import { CarRacingScreen } from '../games/CarRacingScreen';
 
 const CATEGORIES = ['All', 'Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
 const LIVE_GAMES = [
-  { name: 'Front War', icon: '⚔️' }, { name: 'Car Racing', icon: '🏎️' }, { name: 'Motor Racing', icon: '🏍️' },
-  { name: 'Marathon', icon: '🏃' }, { name: 'Boxing Match', icon: '🥊' }, { name: 'Shootout', icon: '🎯' },
-  { name: 'Number Spin', icon: '🎰' }, { name: 'Fast Tap', icon: '👆' }, { name: 'Gift Bomb', icon: '💣' },
-];
+  { name: 'Front War', icon: 'flag' }, { name: 'Car Racing', icon: 'car' }, { name: 'Motor Racing', icon: 'rocket' },
+  { name: 'Marathon', icon: 'flame' }, { name: 'Boxing Match', icon: 'thumbs' }, { name: 'Shootout', icon: 'target' },
+  { name: 'Number Spin', icon: 'coin' }, { name: 'Fast Tap', icon: 'star' }, { name: 'Gift Bomb', icon: 'gift' },
+] as const satisfies readonly { name: string; icon: IconName }[];
 const hostName = (r: LiveRoom) => r.host?.display_name || r.host?.username || 'Host';
 
 function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose: () => void }) {
@@ -36,21 +39,26 @@ function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose:
       {room.cover_url && <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} />}
       <View style={s.roomHead}>
         <View style={[s.av, { backgroundColor: colors.primary }]}><Text style={s.avT}>{hostName(room)[0]}</Text></View>
-        <View style={{ flex: 1 }}><Text style={s.host}>{hostName(room)}</Text><Text style={s.sub}>● LIVE · {room.category}</Text></View>
-        <Pressable onPress={onClose} hitSlop={10}><Text style={s.x}>✕</Text></Pressable>
+        <View style={{ flex: 1 }}><Text style={s.host}>{hostName(room)}</Text><Text style={s.sub}>LIVE · {room.category}</Text></View>
+        <Pressable accessibilityLabel="Close" onPress={onClose} hitSlop={10} style={{ paddingHorizontal: 8 }}><Icon name="x" size={22} /></Pressable>
       </View>
       <Text style={s.roomTitle}>{room.title}</Text>
       <Text style={[s.sub, { margin: 14 }]}>Video streaming is not connected yet.</Text>
       <View style={s.events}>
-        {events.slice(0, 8).map((e) => <Text key={e.id} style={s.sub}>{e.kind === 'gift' ? '🎁 ' : ''}{e.payload}</Text>)}
+        {events.slice(0, 8).map((e) => (
+          <View key={e.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            {e.kind === 'gift' && <Icon name="gift" size={14} color={colors.primary} />}
+            {e.kind === 'sticker' && isSticker(e.payload) ? <Icon name={e.payload} size={18} color={colors.primary} /> : <Text style={s.sub}>{e.payload}</Text>}
+          </View>
+        ))}
       </View>
       <View style={s.stickers}>
-        {STICKERS.map((st) => <Pressable key={st} testID={`sticker-${st}`} onPress={() => void sticker(st)}><Text style={{ fontSize: 26 }}>{st}</Text></Pressable>)}
-        {!mine && <Pressable onPress={() => setGift(true)}><Text style={{ fontSize: 26 }}>🎁</Text></Pressable>}
+        {STICKERS.map((st) => <Pressable key={st} accessibilityLabel={`Sticker ${st}`} testID={`sticker-${st}`} onPress={() => void sticker(st)}><Icon name={st} size={26} color={colors.primary} /></Pressable>)}
+        {!mine && <Pressable accessibilityLabel="Send gift" onPress={() => setGift(true)}><Icon name="gift" size={26} color={colors.primary} /></Pressable>}
       </View>
       {gift && <GiftSheet recipient={room.host_id} roomId={room.id} onClose={() => setGift(false)} onSent={() => void loadEv()} />}
       {mine && <Pressable onPress={() => void end()} style={s.endBtn}><Text style={s.endT}>End Live</Text></Pressable>}
-      <Pressable onPress={() => setGames(true)} style={s.gamesBtn}><Text style={s.gamesT}>🎮 Games</Text></Pressable>
+      <Pressable onPress={() => setGames(true)} style={s.gamesBtn}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Icon name="gamepad" size={18} color="#000" /><Text style={s.gamesT}>Games</Text></View></Pressable>
       <Modal visible={games} transparent animationType="slide" onRequestClose={() => setGames(false)}>
         <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => setGames(false)} />
         <View style={s.sheet}>
@@ -60,7 +68,7 @@ function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose:
               <Pressable key={g.name} style={s.game} onPress={() => {
                 if (g.name === 'Car Racing') { setGames(false); setRacing(true); } else Alert.alert(`${g.name} — Coming soon`);
               }}>
-                <Text style={{ fontSize: 30 }}>{g.icon}</Text>
+                <Icon name={g.icon} size={30} color={colors.primary} />
                 <Text style={s.gName}>{g.name}</Text>
                 {g.name !== 'Car Racing' && <Text style={s.soon}>Coming soon</Text>}
               </Pressable>
@@ -98,19 +106,19 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
             <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}><Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text></Pressable>
           ))}
         </ScrollView>
-        <Pressable onPress={() => void pick()}><Text style={s.link}>{cover ? '✓ Cover selected' : '🖼️ Cover image (optional)'}</Text></Pressable>
+        <Pressable onPress={() => void pick()}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Icon name={cover ? 'check' : 'image'} size={18} color={colors.primary} /><Text style={s.link}>{cover ? 'Cover selected' : 'Cover image (optional)'}</Text></View></Pressable>
         <Pressable disabled={busy} onPress={() => void go()} style={s.primary}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.gamesT}>Start</Text>}</Pressable>
       </View>
     </Modal>
   );
 }
 
-export function LiveScreen() {
+export function LiveScreen({ autoCreate }: { autoCreate?: boolean }) {
   const [open, setOpen] = useState<LiveRoom | null>(null);
   const [rooms, setRooms] = useState<LiveRoom[] | null>(null);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(!!autoCreate);
   const [me, setMe] = useState<string>();
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
   const load = useCallback(async () => {
@@ -127,7 +135,7 @@ export function LiveScreen() {
         <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF3B30' }} />
         <Text style={s.h2}>Live <Text style={{ color: colors.primary }}>now</Text></Text>
         <View style={{ flex: 1 }} />
-        <Pressable onPress={() => setCreating(true)} style={[s.cat, { backgroundColor: '#FF3B30' }]}><Text style={s.catT}>● Go Live</Text></Pressable>
+        <Pressable onPress={() => setCreating(true)} style={[s.cat, s.goLive, { backgroundColor: '#FF3B30' }]}><Icon name="radio" size={14} /><Text style={s.catT}>Go Live</Text></Pressable>
       </View>
       <TextInput value={q} onChangeText={setQ} placeholder="Search live rooms…" placeholderTextColor="rgba(255,255,255,0.35)" style={s.search} />
       {rooms === null && !err ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} /> : featured ? (
@@ -181,7 +189,7 @@ export function LegacyLiveList() {
             </Pressable>
           ))}
         </ScrollView>
-        <Pressable onPress={() => setCreating(true)} style={[s.cat, { backgroundColor: '#E53935', marginRight: 10 }]}><Text style={s.catT}>● Go Live</Text></Pressable>
+        <Pressable onPress={() => setCreating(true)} style={[s.cat, s.goLive, { backgroundColor: '#E53935', marginRight: 10 }]}><Icon name="radio" size={14} /><Text style={s.catT}>Go Live</Text></Pressable>
       </View>
       {rooms === null && !err ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} /> : (
         <FlatList data={rooms ?? []} numColumns={2} keyExtractor={(r) => r.id} contentContainerStyle={{ padding: 8 }}
@@ -190,7 +198,7 @@ export function LegacyLiveList() {
           renderItem={({ item }) => (
             <Pressable style={s.card} onPress={() => setOpen(item)}>
               {item.cover_url ? <Image source={{ uri: item.cover_url }} style={s.poster} /> : <View style={[s.poster, { backgroundColor: '#222' }]} />}
-              <Text style={s.live}>● LIVE</Text>
+              <Text style={s.live}>LIVE</Text>
               <View style={s.cardMeta}><Text style={s.host} numberOfLines={1}>{hostName(item)}</Text><Text style={s.sub} numberOfLines={2}>{item.title}</Text></View>
             </Pressable>
           )} />
@@ -211,6 +219,7 @@ const s = StyleSheet.create({
   cats: { padding: 10, gap: 8 },
   cat: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.1)' },
   catT: { color: '#fff', fontWeight: '700' },
+  goLive: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   card: { flex: 1 / 2, margin: 4, borderRadius: 14, overflow: 'hidden', height: 240 },
   poster: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   live: { margin: 8, alignSelf: 'flex-start', backgroundColor: '#E53935', color: '#fff', fontSize: 11, fontWeight: '800', paddingHorizontal: 6, borderRadius: 4 },

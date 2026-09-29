@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BOOST_OPTIONS, GIFTS, boostPost, fetchSoundPosts, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
 import { colors } from '../../theme';
+import { Icon, type IconName } from '../../components/Icons';
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
@@ -27,7 +28,7 @@ export function GiftSheet({ recipient, roomId, onClose, onSent }: { recipient: s
   const g = GIFTS.find((x) => x.id === gift)!;
   const send = async () => {
     setBusy(true);
-    try { const r = await sendGift(recipient, gift, qty, roomId); setCoins(r.coins); onSent?.(`${g.icon} x${qty}`); Alert.alert('Gift sent', `${r.spent} coins`); onClose(); }
+    try { const r = await sendGift(recipient, gift, qty, roomId); setCoins(r.coins); onSent?.(`${g.name} x${qty}`); Alert.alert('Gift sent', `${r.spent} coins`); onClose(); }
     catch (e) { Alert.alert('Error', (e as Error).message); }
     setBusy(false);
   };
@@ -37,14 +38,14 @@ export function GiftSheet({ recipient, roomId, onClose, onSent }: { recipient: s
       <View style={s.row}>
         {GIFTS.map((x) => (
           <Pressable key={x.id} testID={`gift-${x.id}`} onPress={() => setGift(x.id)} style={[s.chip, gift === x.id && s.on]}>
-            <Text style={{ fontSize: 26 }}>{x.icon}</Text><Text style={[s.small, gift === x.id && { color: '#000' }]}>{x.price}</Text>
+            <Icon name={x.icon as IconName} size={26} color={gift === x.id ? '#000' : colors.primary} /><Text style={[s.small, gift === x.id && { color: '#000' }]}>{x.name}</Text><Text style={[s.small, gift === x.id && { color: '#000' }]}>{x.price}</Text>
           </Pressable>
         ))}
       </View>
       <View style={[s.row, { alignItems: 'center' }]}>
-        <Pressable style={s.step} onPress={() => setQty((q) => Math.max(1, q - 1))}><Text style={s.btnT}>−</Text></Pressable>
+        <Pressable style={s.step} onPress={() => setQty((q) => Math.max(1, q - 1))}><Icon name="minus" size={16} color="#000" /></Pressable>
         <Text style={s.text}>{qty}</Text>
-        <Pressable style={s.step} onPress={() => setQty((q) => Math.min(99, q + 1))}><Text style={s.btnT}>＋</Text></Pressable>
+        <Pressable style={s.step} onPress={() => setQty((q) => Math.min(99, q + 1))}><Icon name="plus" size={16} color="#000" /></Pressable>
         <Text style={s.muted}>Total: {g.price * qty}</Text>
       </View>
       <Pressable disabled={busy} style={s.btn} onPress={() => void send()}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>Send</Text>}</Pressable>
@@ -87,9 +88,9 @@ export function PostOptions({ post, isMine, onClose, onBoost, onSound }: { post:
     <Sheet title="Post options" onClose={onClose}>
       {!reporting ? (
         <View style={{ gap: 8 }}>
-          <Pressable style={s.item} onPress={onSound}><Text style={s.text}>🎵 Open sound</Text></Pressable>
-          {isMine && <Pressable style={s.item} onPress={onBoost}><Text style={s.text}>🚀 Boost</Text></Pressable>}
-          {!isMine && <Pressable style={s.item} onPress={() => setReporting(true)}><Text style={[s.text, { color: '#E53935' }]}>🚩 Report</Text></Pressable>}
+          <Pressable style={[s.item, s.irow]} onPress={onSound}><Icon name="music" size={18} color={colors.primary} /><Text style={s.text}>Open sound</Text></Pressable>
+          {isMine && <Pressable style={[s.item, s.irow]} onPress={onBoost}><Icon name="rocket" size={18} color={colors.primary} /><Text style={s.text}>Boost</Text></Pressable>}
+          {!isMine && <Pressable style={[s.item, s.irow]} onPress={() => setReporting(true)}><Icon name="flag" size={18} color="#E53935" /><Text style={[s.text, { color: '#E53935' }]}>Report</Text></Pressable>}
         </View>
       ) : (
         <View style={{ gap: 8 }}>
@@ -108,8 +109,8 @@ export function SoundScreen({ sound, onBack, onUser }: { sound: string; onBack: 
   useEffect(() => { fetchSoundPosts(sound).then(setPosts).catch((e: Error) => setErr(e.message)); }, [sound]);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background, padding: 14, gap: 10 }}>
-      <Pressable onPress={onBack}><Text style={{ color: colors.primary, fontWeight: '800' }}>‹ Back</Text></Pressable>
-      <Text style={[s.title, { textAlign: 'left' }]}>🎵 {sound}</Text>
+      <Pressable accessibilityLabel="Back" onPress={onBack} style={s.irow}><Icon name="back" size={20} color={colors.primary} /><Text style={{ color: colors.primary, fontWeight: '800' }}>Back</Text></Pressable>
+      <View style={s.irow}><Icon name="music" size={20} color={colors.primary} /><Text style={[s.title, { textAlign: 'left' }]}>{sound}</Text></View>
       <Text style={s.muted}>{posts ? `${posts.length} posts` : ''}</Text>
       {!posts && !err && <ActivityIndicator color={colors.primary} />}
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
@@ -137,6 +138,7 @@ const s = StyleSheet.create({
   step: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   btn: { backgroundColor: colors.primary, borderRadius: 99, padding: 13, alignItems: 'center' },
   btnT: { color: '#000', fontWeight: '900' },
+  irow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   item: { padding: 12, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)' },
   input: { backgroundColor: '#222', color: '#fff', borderRadius: 12, padding: 12 },
 });

@@ -1,6 +1,7 @@
 import { memo, useCallback, useState } from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, radius } from '../../theme';
+import { Icon } from '../../components/Icons';
 import { NOTE_COLORS, type Note, useNotes } from './useNotes';
 
 const NoteCard = memo(function NoteCard({
@@ -12,7 +13,7 @@ const NoteCard = memo(function NoteCard({
       <View style={s.cardFooter}>
         <Text style={s.date}>{new Date(note.at).toLocaleDateString()}</Text>
         <Pressable accessibilityLabel="Delete note" hitSlop={8} onPress={() => onDelete(note.id)}>
-          <Text style={s.trash}>🗑</Text>
+          <Icon name="trash" size={16} color="rgba(255,255,255,0.5)" />
         </Pressable>
       </View>
     </Pressable>
@@ -50,8 +51,8 @@ export function NotesScreen({ onBack }: { onBack: () => void }) {
     <View style={s.body}>
       {editingId !== null && (
         <View style={s.editBanner}>
-          <Text style={s.editText}>✎ Editing note</Text>
-          <Pressable onPress={reset}><Text style={s.editText}>✕</Text></Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Icon name="note" size={14} color={colors.primary} /><Text style={s.editText}>Editing note</Text></View>
+          <Pressable accessibilityLabel="Cancel editing" onPress={reset}><Icon name="x" size={16} color={colors.primary} /></Pressable>
         </View>
       )}
       <View style={s.toolbar}>
@@ -79,7 +80,7 @@ export function NotesScreen({ onBack }: { onBack: () => void }) {
   return (
     <View style={s.root}>
       <View style={s.top}>
-        <Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Text style={s.back}>←</Text></Pressable>
+        <Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={24} /></Pressable>
         <Text style={s.title}>Your note</Text>
       </View>
       <FlatList
