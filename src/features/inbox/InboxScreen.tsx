@@ -52,7 +52,7 @@ function Thread({ peer, onBack, onUser }: { peer: Peer; onBack: () => void; onUs
         </Pressable>
       </View>
       <State loading={msgs === null} error={error} empty={msgs?.length === 0 && 'Send a message to start the conversation.'} />
-      <FlatList data={msgs ?? []} keyExtractor={(m) => m.id} contentContainerStyle={{ padding: 12, gap: 8 }}
+      <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={msgs ?? []} keyExtractor={(m) => m.id} contentContainerStyle={{ padding: 12, gap: 8 }}
         renderItem={({ item }) => (
           <View style={[s.bubble, item.sender_id === me ? s.me : s.them]}>
             <Text style={{ color: item.sender_id === me ? '#000' : '#fff' }}>{item.body}</Text>
@@ -115,7 +115,7 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
             <Pressable onPress={startChat} style={s.send}><Icon name="plus" size={18} color="#000" /></Pressable>
           </View>
           <State loading={convos === null} error={error} empty={convos?.length === 0 && 'No messages yet.'} />
-          <FlatList data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (
+          <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (
             <Pressable style={s.row} onPress={() => setOpen(item.peer)}>
               <Avatar name={whoName(item.peer)} />
               <View style={{ flex: 1 }}><Text style={s.name}>{whoName(item.peer)}</Text><Text style={s.muted} numberOfLines={1}>{item.last.recipient_id === item.peer.id ? 'You: ' : ''}{item.last.body}</Text></View>
@@ -129,7 +129,7 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
       ) : (
         <>
           <State loading={notes === null} error={error} empty={notes?.length === 0 && 'No activity yet.'} />
-          <FlatList data={notes ?? []} keyExtractor={(n) => n.id} renderItem={({ item }) => (
+          <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={notes ?? []} keyExtractor={(n) => n.id} renderItem={({ item }) => (
             <View style={[s.row, !item.read && { backgroundColor: 'rgba(255,165,0,0.07)' }]}>
               <Avatar name={whoName(item.actor)} />
               <Text style={{ flex: 1, color: '#fff' }}><Text style={{ fontWeight: '800' }}>{whoName(item.actor)} </Text>{item.text}</Text>

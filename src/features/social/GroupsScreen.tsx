@@ -24,7 +24,7 @@ export function GroupsScreen({ onBack }: { onBack: () => void }) {
   };
 
   return (
-    <ScrollView contentContainerStyle={s.pad}>
+    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.pad}>
       <View style={s.head}><Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={22} /></Pressable><Text style={s.h}>Groups</Text><View style={{ width: 20 }} /></View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <TextInput value={name} onChangeText={setName} placeholder="Group name" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />

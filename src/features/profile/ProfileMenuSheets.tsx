@@ -30,7 +30,7 @@ function Panel({ title, sub, onClose, children }: { title: string; sub?: string;
     <Pressable style={s.bg} onPress={onClose}>
       <Pressable style={s.sheet} onPress={() => undefined}>
         <View style={s.grab} />
-        <ScrollView contentContainerStyle={{ gap: 8 }}>
+        <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           <Text style={s.h}>{title}</Text>
           {!!sub && <Text style={s.sub}>{sub}</Text>}
           {children}

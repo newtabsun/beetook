@@ -30,7 +30,7 @@ export function PhotoEditorScreen({ sources, initial, onDone, onCancel }: {
         {!playing && <Text style={s.paused}>▶</Text>}
       </Pressable>
       <Text style={s.name} numberOfLines={1}>#{themeId} · {current?.name}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={s.row}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={s.row}>
         {THEME105_CATS.map((c) => (
           <Pressable key={c} onPress={() => setCat(c)} style={[s.chip, cat === c && s.on]}>
             <Text style={[s.chipT, cat === c && s.onT]}>{catLabel(c)}</Text>

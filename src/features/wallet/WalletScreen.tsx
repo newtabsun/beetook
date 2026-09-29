@@ -16,7 +16,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   useEffect(() => { void load(); }, [load]);
 
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}
+    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 16, gap: 14 }}
       refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.primary} onRefresh={async () => { setRefreshing(true); await Promise.all([refresh(), load()]); setRefreshing(false); }} />}>
       <View style={s.head}><Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={24} /></Pressable><Text style={s.h}>Wallet</Text><View style={{ width: 20 }} /></View>
       <View style={s.card}>

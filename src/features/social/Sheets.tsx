@@ -114,7 +114,7 @@ export function SoundScreen({ sound, onBack, onUser }: { sound: string; onBack: 
       <Text style={s.muted}>{posts ? `${posts.length} posts` : ''}</Text>
       {!posts && !err && <ActivityIndicator color={colors.primary} />}
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
-      <FlatList data={posts ?? []} numColumns={3} keyExtractor={(p) => p.id} columnWrapperStyle={{ gap: 4 }} contentContainerStyle={{ gap: 4 }}
+      <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={posts ?? []} numColumns={3} keyExtractor={(p) => p.id} columnWrapperStyle={{ gap: 4 }} contentContainerStyle={{ gap: 4 }}
         ListEmptyComponent={posts ? <Text style={s.muted}>No published posts use this sound</Text> : null}
         renderItem={({ item }) => (
           <Pressable style={{ width: '32%' }} onPress={() => onUser(item.user_id)}>

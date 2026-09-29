@@ -101,7 +101,7 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
       <View style={[s.sheet, { gap: 10 }]}>
         <Text style={s.sheetT}>Go Live</Text>
         <TextInput value={title} onChangeText={setTitle} placeholder="Title" maxLength={120} placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
-        <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+        <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} horizontal contentContainerStyle={{ gap: 8 }}>
           {CATEGORIES.slice(1).map((c) => (
             <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}><Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text></Pressable>
           ))}
@@ -130,7 +130,7 @@ export function LiveScreen({ autoCreate }: { autoCreate?: boolean }) {
   const [featured, ...rest] = list;
   const Cover = ({ r }: { r: LiveRoom }) => r.cover_url ? <Image source={{ uri: r.cover_url }} style={s.poster} /> : <View style={[s.poster, { backgroundColor: '#222' }]} />;
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 56, paddingBottom: 110 }}>
+    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 56, paddingBottom: 110 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 20 }}>
         <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF3B30' }} />
         <Text style={s.h2}>Live <Text style={{ color: colors.primary }}>now</Text></Text>
@@ -182,7 +182,7 @@ export function LegacyLiveList() {
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={s.cats}>
+        <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={s.cats}>
           {CATEGORIES.map((c) => (
             <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}>
               <Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text>
@@ -192,7 +192,7 @@ export function LegacyLiveList() {
         <Pressable onPress={() => setCreating(true)} style={[s.cat, s.goLive, { backgroundColor: '#E53935', marginRight: 10 }]}><Icon name="radio" size={14} /><Text style={s.catT}>Go Live</Text></Pressable>
       </View>
       {rooms === null && !err ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} /> : (
-        <FlatList data={rooms ?? []} numColumns={2} keyExtractor={(r) => r.id} contentContainerStyle={{ padding: 8 }}
+        <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={rooms ?? []} numColumns={2} keyExtractor={(r) => r.id} contentContainerStyle={{ padding: 8 }}
           refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.primary} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
           ListEmptyComponent={<Text style={[s.sub, { textAlign: 'center', marginTop: 40 }]}>{err || 'No one is live right now'}</Text>}
           renderItem={({ item }) => (

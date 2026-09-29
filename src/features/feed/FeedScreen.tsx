@@ -28,7 +28,7 @@ function Comments({ post, onClose, onAdded }: { post: Post; onClose: () => void;
         <Text style={s.sheetT}>Comments</Text>
         {!list && !err && <ActivityIndicator color={colors.primary} />}
         {!!err && <Text style={s.err}>{err}</Text>}
-        <FlatList data={list ?? []} keyExtractor={(c) => c.id} style={{ maxHeight: 320 }}
+        <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={list ?? []} keyExtractor={(c) => c.id} style={{ maxHeight: 320 }}
           ListEmptyComponent={list ? <Text style={s.cUser}>No comments yet</Text> : null}
           renderItem={({ item: c }) => (
             <View style={s.cRow}><Text style={s.cUser}>@{c.author?.username ?? 'user'} · {new Date(c.created_at).toLocaleDateString()}</Text><Text style={s.cText}>{c.body}</Text></View>

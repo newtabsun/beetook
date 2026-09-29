@@ -83,7 +83,7 @@ export function NotesScreen({ onBack }: { onBack: () => void }) {
         <Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={24} /></Pressable>
         <Text style={s.title}>Your note</Text>
       </View>
-      <FlatList
+      <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false}
         data={notes}
         keyExtractor={(n) => String(n.id)}
         numColumns={2}

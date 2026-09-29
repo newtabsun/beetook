@@ -48,7 +48,7 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
   };
 
   return (
-    <ScrollView style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }}>
+    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }}>
       <Pressable onPress={onBack}><Text style={s.back}>Back</Text></Pressable>
       {!p && !err && <ActivityIndicator color={colors.primary} />}
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}

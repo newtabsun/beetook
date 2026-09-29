@@ -50,7 +50,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
 
   if (!post) {
     return (
-      <ScrollView contentContainerStyle={s.pad}>
+      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.pad}>
         <Header onClose={() => onClose()} title="New post" />
         <Pressable style={s.primary} onPress={() => pick('photos')}><Text style={s.primaryT}>Photos (slideshow)</Text></Pressable>
         <Pressable style={s.outline} onPress={() => pick('video')}><Text style={s.outlineT}>Video reel</Text></Pressable>
@@ -73,7 +73,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
   const saveDraft = () => run(async () => { await onDraft({ ...post, scheduleAt }); Alert.alert('Draft saved'); onClose(); });
 
   return (
-    <ScrollView contentContainerStyle={s.pad}>
+    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.pad}>
       <Header onClose={() => onClose()} title={post.kind === 'photos' ? 'Photo post' : 'Reel'} />
       <View style={s.steps}>
         {STEPS.map((l, i) => (
@@ -84,7 +84,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
         ))}
       </View>
       {step === 0 && (<>{preview}
-        {post.kind === 'photos' && <FlatList horizontal data={post.sources} keyExtractor={(u) => u} renderItem={({ item }) => <Image source={{ uri: item }} style={s.thumb} />} />}
+        {post.kind === 'photos' && <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} horizontal data={post.sources} keyExtractor={(u) => u} renderItem={({ item }) => <Image source={{ uri: item }} style={s.thumb} />} />}
         <Pressable style={s.outline} onPress={() => setEditing(true)}><Text style={s.outlineT}>{post.kind === 'photos' ? 'Theme & duration' : 'Trim / speed'}</Text></Pressable>
         <Pressable onPress={() => pick(post.kind)}><Text style={s.change}>Change {post.kind === 'photos' ? 'photos' : 'video'}</Text></Pressable></>)}
       {step === 1 && (<>

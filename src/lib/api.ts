@@ -222,7 +222,8 @@ export async function setGroupMembership(id: string, join: boolean) {
 export async function deleteGroup(id: string) { must(await supabase.from(T.groups).delete().eq('id', id)); }
 
 export const MARKET_CATS = ['Fashion', 'Electronics', 'Food', 'Services'] as const;
-export interface MarketItem { id: string; user_id: string; title: string; category: string; price_etb: number; description: string; seller?: string }
+export interface MarketItem { id: string; user_id: string; title: string; category: string; price_etb: number; description: string; photos: string[]; phone: string; address: string; delivery: boolean; auto_reply_on: boolean; auto_reply: string; status: string; seller?: string }
+export interface NewMarketItem { title: string; description: string; photos: string[]; priceEtb: number; phone: string; address: string; delivery: boolean; autoReplyOn: boolean; autoReply: string }
 export async function fetchMarket(category: string): Promise<MarketItem[]> {
   let q = supabase.from(T.market).select('*').order('created_at', { ascending: false }).limit(60);
   if (category !== 'All') q = q.eq('category', category);
@@ -230,9 +231,11 @@ export async function fetchMarket(category: string): Promise<MarketItem[]> {
   const people = await profilesById([...new Set(rows.map((r) => r.user_id))]);
   return rows.map((r) => ({ ...r, seller: whoName(people.get(r.user_id)) }));
 }
-export async function createMarketItem(title: string, category: string, price: number) {
-  const me = await uid();
-  must(await supabase.from(T.market).insert({ user_id: me, title: title.trim(), category, price_etb: Math.round(price) }));
+export async function createMarketItem(n: NewMarketItem) {
+  const me = await myId();
+  const photos = await Promise.all(n.photos.map((u) => uploadMedia(u, 'photo')));
+  must(await supabase.from(T.market).insert({ user_id: me, title: n.title.trim(), category: 'General', price_etb: Math.round(n.priceEtb), description: n.description,
+    photos, phone: n.phone, address: n.address, delivery: n.delivery, auto_reply_on: n.autoReplyOn, auto_reply: n.autoReply }));
 }
 export async function deleteMarketItem(id: string) { must(await supabase.from(T.market).delete().eq('id', id)); }
 

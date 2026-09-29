@@ -148,7 +148,7 @@ export function AuthScreen({ onBack, session }: { onBack?: () => void; session: 
   );
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: '#000' }} contentContainerStyle={st.root} keyboardShouldPersistTaps="handled">
+    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={{ flex: 1, backgroundColor: '#000' }} contentContainerStyle={st.root} keyboardShouldPersistTaps="handled">
       <View pointerEvents="none" style={st.glow} />
       <View style={st.brandRow}>
         <Image source={require('../../../assets/logo.png')} style={{ width: 36, height: 36 }} resizeMode="contain" />

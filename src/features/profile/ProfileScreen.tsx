@@ -79,7 +79,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <ScrollView contentContainerStyle={s.content}>
+      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.content}>
         <View style={s.bar}>
           <Pressable accessibilityLabel="Edit profile" style={s.hBtn} onPress={openEdit}><Icon name="pencil" size={16} color={O} /></Pressable>
           <Text style={s.barT}>{p?.username ? `@${p.username}` : 'Profile'}</Text>
@@ -147,7 +147,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
         <Pressable style={s.sheetBg} onPress={() => setMenu(false)}>
           <Pressable style={[s.sheet, { maxHeight: '80%' }]} onPress={() => undefined}>
             <View style={s.grab} />
-            <ScrollView contentContainerStyle={{ gap: 8 }}>
+            <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {([
               ['wallet', 'Wallet', coins === null ? 'Coins & history' : `${formatNum(coins)} coins`, () => onOpen('wallet')],
               ['trending', 'Analytics', 'Views, followers & top videos', () => setSheet('analytics')],
@@ -177,7 +177,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
         <View style={s.sheetBg}>
           <View style={[s.sheet, { maxHeight: '88%' }]}>
             <View style={s.grab} />
-            <ScrollView contentContainerStyle={{ gap: 10 }}>
+            <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
               <Text style={s.rowT}>Edit profile</Text>
               <View style={{ alignItems: 'center', gap: 8 }}>
                 <View style={s.avatar}>{draft.avatar_url ? <Image source={{ uri: draft.avatar_url }} style={StyleSheet.absoluteFill} /> : <Text style={s.avT}>{initials(draft.display_name || draft.username || '')}</Text>}</View>
