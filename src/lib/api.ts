@@ -5,12 +5,13 @@ import { BUCKET, RPC, supabase, T } from './supabase';
 
 export const PAGE = 8;
 
-export interface Profile { id: string; username: string | null; display_name: string | null; bio: string; avatar_url: string | null; links: Record<string, string> }
+export interface Profile { id: string; username: string | null; display_name: string | null; bio: string; avatar_url: string | null; links: Record<string, string>; followers_count?: number; following_count?: number; likes_count?: number; views_count?: number }
 export interface Post {
   id: string; user_id: string; kind: 'photos' | 'video'; media_urls: string[]; caption: string;
   status: 'draft' | 'scheduled' | 'published'; publish_at: string; edit: MediaEdit | null;
-  like_count: number; comment_count: number; save_count: number;
+  like_count: number; comment_count: number; save_count: number; view_count?: number; share_count?: number;
   author?: Pick<Profile, 'username' | 'display_name' | 'avatar_url'> | null;
+  sound_name?: string | null; boosted_until?: string | null;
   liked?: boolean; saved?: boolean;
 }
 export interface Comment { id: string; body: string; created_at: string; user_id: string; author?: { username: string | null } | null }
@@ -238,4 +239,65 @@ export async function deleteMarketItem(id: string) { must(await supabase.from(T.
 export interface Wager { id: number; pick: number; winner: number; stake: number; payout: number; created_at: string }
 export async function fetchWagers(): Promise<Wager[]> {
   return must(await supabase.from(T.wagers).select('*').order('created_at', { ascending: false }).limit(30)) as Wager[];
+}
+
+/** Profile (any user) + whether I follow them. Counts are server-maintained. */
+export async function fetchProfile(id: string): Promise<(Profile & { followed: boolean; isMe: boolean }) | null> {
+  const me = await uid();
+  const [p, f] = await Promise.all([
+    supabase.from(T.profiles).select('*').eq('id', id).maybeSingle(),
+    supabase.from(T.follows).select('following_id').eq('follower_id', me).eq('following_id', id).maybeSingle(),
+  ]);
+  const prof = must(p) as Profile | null;
+  return prof ? { ...prof, followed: !!f.data, isMe: id === me } : null;
+}
+export async function setFollow(id: string, on: boolean) {
+  const me = await uid();
+  if (on) {
+    const r = await supabase.from(T.follows).insert({ follower_id: me, following_id: id });
+    if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
+  } else must(await supabase.from(T.follows).delete().eq('follower_id', me).eq('following_id', id));
+}
+export async function recordView(postId: string) {
+  const me = await uid();
+  const r = await supabase.from(T.views).insert({ post_id: postId, user_id: me });
+  if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
+}
+export async function recordShare(postId: string) {
+  const me = await uid();
+  must(await supabase.from(T.shares).insert({ post_id: postId, user_id: me }));
+}
+/** Gift catalogue; prices are enforced again by the send_gift RPC. */
+export const GIFTS = [
+  { id: 'rose', icon: '🌹', price: 1 }, { id: 'heart', icon: '💖', price: 5 }, { id: 'coffee', icon: '☕', price: 10 },
+  { id: 'crown', icon: '👑', price: 99 }, { id: 'rocket', icon: '🚀', price: 500 },
+] as const;
+export async function sendGift(recipient: string, gift: string, qty: number, roomId?: string): Promise<{ coins: number; spent: number }> {
+  return must(await supabase.rpc(RPC.gift, { p_recipient: recipient, p_gift: gift, p_qty: qty, p_room: roomId ?? null })) as { coins: number; spent: number };
+}
+export const BOOST_OPTIONS = [6, 24, 72] as const;
+export async function boostPost(postId: string, hours: number): Promise<{ coins: number; boosted_until: string }> {
+  return must(await supabase.rpc(RPC.boost, { p_post: postId, p_hours: hours })) as { coins: number; boosted_until: string };
+}
+export async function reportPost(postId: string, reason: string) {
+  const me = await uid();
+  const r = await supabase.from(T.reports).insert({ post_id: postId, user_id: me, reason });
+  if (r.error?.code === '23505') throw new Error('ይህን ልጥፍ ቀድመው ሪፖርት አድርገዋል');
+  if (r.error) throw new Error(r.error.message);
+}
+export const soundOf = (p: Pick<Post, 'author'> & { sound_name?: string | null }) => p.sound_name || `Original sound · @${p.author?.username ?? 'user'}`;
+export async function fetchSoundPosts(sound: string): Promise<Post[]> {
+  const rows = must(await supabase.from(T.posts).select('*').eq('status', 'published').eq('sound_name', sound).order('publish_at', { ascending: false }).limit(60)) as Post[];
+  return attachAuthors(rows);
+}
+export interface LiveEvent { id: number; user_id: string; kind: 'sticker' | 'gift'; payload: string; created_at: string }
+export async function fetchLiveEvents(roomId: string): Promise<LiveEvent[]> {
+  return must(await supabase.from(T.liveEvents).select('*').eq('room_id', roomId).order('created_at', { ascending: false }).limit(30)) as LiveEvent[];
+}
+export async function sendSticker(roomId: string, sticker: string) {
+  const me = await uid();
+  must(await supabase.from(T.liveEvents).insert({ room_id: roomId, user_id: me, kind: 'sticker', payload: sticker }));
+}
+export async function fetchUserPosts(id: string): Promise<Post[]> {
+  return must(await supabase.from(T.posts).select('*').eq('user_id', id).eq('status', 'published').order('publish_at', { ascending: false }).limit(30)) as Post[];
 }

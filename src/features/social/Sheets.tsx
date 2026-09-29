@@ -1,0 +1,142 @@
+// Gift / Boost / Post-options sheets. Coin changes happen only in server RPCs.
+import { useEffect, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BOOST_OPTIONS, GIFTS, boostPost, fetchSoundPosts, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
+import { colors } from '../../theme';
+
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={s.backdrop} onPress={onClose} />
+      <View style={s.sheet}><Text style={s.title}>{title}</Text>{children}</View>
+    </Modal>
+  );
+}
+
+function useCoins() {
+  const [coins, setCoins] = useState<number | null>(null);
+  useEffect(() => { getWallet().then(setCoins).catch(() => setCoins(null)); }, []);
+  return [coins, setCoins] as const;
+}
+
+export function GiftSheet({ recipient, roomId, onClose, onSent }: { recipient: string; roomId?: string; onClose: () => void; onSent?: (label: string) => void }) {
+  const [coins, setCoins] = useCoins();
+  const [gift, setGift] = useState<string>(GIFTS[0].id);
+  const [qty, setQty] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const g = GIFTS.find((x) => x.id === gift)!;
+  const send = async () => {
+    setBusy(true);
+    try { const r = await sendGift(recipient, gift, qty, roomId); setCoins(r.coins); onSent?.(`${g.icon} x${qty}`); Alert.alert('ስጦታ ተልኳል', `${r.spent} coins`); onClose(); }
+    catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    setBusy(false);
+  };
+  return (
+    <Sheet title="ስጦታ ላክ" onClose={onClose}>
+      <Text style={s.muted}>ቀሪ፦ {coins ?? '…'} coins</Text>
+      <View style={s.row}>
+        {GIFTS.map((x) => (
+          <Pressable key={x.id} testID={`gift-${x.id}`} onPress={() => setGift(x.id)} style={[s.chip, gift === x.id && s.on]}>
+            <Text style={{ fontSize: 26 }}>{x.icon}</Text><Text style={[s.small, gift === x.id && { color: '#000' }]}>{x.price}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <View style={[s.row, { alignItems: 'center' }]}>
+        <Pressable style={s.step} onPress={() => setQty((q) => Math.max(1, q - 1))}><Text style={s.btnT}>−</Text></Pressable>
+        <Text style={s.text}>{qty}</Text>
+        <Pressable style={s.step} onPress={() => setQty((q) => Math.min(99, q + 1))}><Text style={s.btnT}>＋</Text></Pressable>
+        <Text style={s.muted}>ድምር፦ {g.price * qty}</Text>
+      </View>
+      <Pressable disabled={busy} style={s.btn} onPress={() => void send()}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>ላክ</Text>}</Pressable>
+    </Sheet>
+  );
+}
+
+export function BoostSheet({ post, onClose }: { post: Post; onClose: () => void }) {
+  const [coins, setCoins] = useCoins();
+  const [hours, setHours] = useState<number>(24);
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    try { const r = await boostPost(post.id, hours); setCoins(r.coins); Alert.alert('Boost ተጀምሯል', `እስከ ${new Date(r.boosted_until).toLocaleString()}`); onClose(); }
+    catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+    setBusy(false);
+  };
+  return (
+    <Sheet title="ልጥፍ Boost" onClose={onClose}>
+      <Text style={s.muted}>ቀሪ፦ {coins ?? '…'} coins · 10 coins/ሰዓት</Text>
+      <View style={s.row}>
+        {BOOST_OPTIONS.map((h) => (
+          <Pressable key={h} onPress={() => setHours(h)} style={[s.chip, hours === h && s.on]}><Text style={[s.text, hours === h && { color: '#000' }]}>{h}ሰ · {h * 10}</Text></Pressable>
+        ))}
+      </View>
+      <Pressable disabled={busy} style={s.btn} onPress={() => void go()}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>Boost</Text>}</Pressable>
+    </Sheet>
+  );
+}
+
+const REASONS = ['Spam', 'Harassment', 'Nudity', 'Violence', 'False information'];
+export function PostOptions({ post, isMine, onClose, onBoost, onSound }: { post: Post; isMine: boolean; onClose: () => void; onBoost: () => void; onSound: () => void }) {
+  const [reporting, setReporting] = useState(false);
+  const [other, setOther] = useState('');
+  const report = async (reason: string) => {
+    if (!reason.trim()) return;
+    try { await reportPost(post.id, reason.trim().slice(0, 200)); Alert.alert('ሪፖርት ተልኳል'); onClose(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+  };
+  return (
+    <Sheet title="የልጥፍ አማራጮች" onClose={onClose}>
+      {!reporting ? (
+        <View style={{ gap: 8 }}>
+          <Pressable style={s.item} onPress={onSound}><Text style={s.text}>🎵 Sound ክፈት</Text></Pressable>
+          {isMine && <Pressable style={s.item} onPress={onBoost}><Text style={s.text}>🚀 Boost</Text></Pressable>}
+          {!isMine && <Pressable style={s.item} onPress={() => setReporting(true)}><Text style={[s.text, { color: '#E53935' }]}>🚩 Report</Text></Pressable>}
+        </View>
+      ) : (
+        <View style={{ gap: 8 }}>
+          {REASONS.map((r) => <Pressable key={r} style={s.item} onPress={() => void report(r)}><Text style={s.text}>{r}</Text></Pressable>)}
+          <TextInput value={other} onChangeText={setOther} placeholder="ሌላ ምክንያት…" placeholderTextColor="#777" style={s.input} maxLength={200} />
+          <Pressable style={s.btn} onPress={() => void report(other)}><Text style={s.btnT}>ላክ</Text></Pressable>
+        </View>
+      )}
+    </Sheet>
+  );
+}
+
+export function SoundScreen({ sound, onBack, onUser }: { sound: string; onBack: () => void; onUser: (id: string) => void }) {
+  const [posts, setPosts] = useState<Post[] | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => { fetchSoundPosts(sound).then(setPosts).catch((e: Error) => setErr(e.message)); }, [sound]);
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.background, padding: 14, gap: 10 }}>
+      <Pressable onPress={onBack}><Text style={{ color: colors.primary, fontWeight: '800' }}>‹ ተመለስ</Text></Pressable>
+      <Text style={[s.title, { textAlign: 'left' }]}>🎵 {sound}</Text>
+      <Text style={s.muted}>{posts ? `${posts.length} ልጥፎች` : ''}</Text>
+      {!posts && !err && <ActivityIndicator color={colors.primary} />}
+      {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
+      <FlatList data={posts ?? []} numColumns={3} keyExtractor={(p) => p.id} columnWrapperStyle={{ gap: 4 }} contentContainerStyle={{ gap: 4 }}
+        ListEmptyComponent={posts ? <Text style={s.muted}>ይህን sound የሚጠቀም የታተመ ልጥፍ የለም</Text> : null}
+        renderItem={({ item }) => (
+          <Pressable style={{ width: '32%' }} onPress={() => onUser(item.user_id)}>
+            <Image source={{ uri: item.media_urls[0] }} style={{ width: '100%', aspectRatio: 9 / 16, backgroundColor: '#111' }} />
+          </Pressable>
+        )} />
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  sheet: { backgroundColor: '#161616', padding: 16, borderTopLeftRadius: 20, borderTopRightRadius: 20, gap: 12 },
+  title: { color: '#fff', fontWeight: '900', fontSize: 16, textAlign: 'center' },
+  muted: { color: 'rgba(255,255,255,0.6)', fontSize: 12 },
+  small: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  text: { color: '#fff', fontWeight: '700' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center' },
+  on: { backgroundColor: colors.primary },
+  step: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  btn: { backgroundColor: colors.primary, borderRadius: 99, padding: 13, alignItems: 'center' },
+  btnT: { color: '#000', fontWeight: '900' },
+  item: { padding: 12, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)' },
+  input: { backgroundColor: '#222', color: '#fff', borderRadius: 12, padding: 12 },
+});

@@ -1,7 +1,10 @@
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { createLiveRoom, endLiveRoom, fetchLiveRooms, type LiveRoom } from '../../lib/api';
+import { createLiveRoom, endLiveRoom, fetchLiveEvents, fetchLiveRooms, sendSticker, type LiveEvent, type LiveRoom } from '../../lib/api';
+import { GiftSheet } from '../social/Sheets';
+
+const STICKERS = ['🔥', '😂', '👏', '😍', '💯'];
 import { supabase } from '../../lib/supabase';
 import { colors } from '../../theme';
 import { CarRacingScreen } from '../games/CarRacingScreen';
@@ -17,6 +20,13 @@ const hostName = (r: LiveRoom) => r.host?.display_name || r.host?.username || 'H
 function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose: () => void }) {
   const [games, setGames] = useState(false);
   const [racing, setRacing] = useState(false);
+  const [gift, setGift] = useState(false);
+  const [events, setEvents] = useState<LiveEvent[]>([]);
+  const loadEv = useCallback(() => fetchLiveEvents(room.id).then(setEvents).catch(() => undefined), [room.id]);
+  useEffect(() => { void loadEv(); const t = setInterval(() => void loadEv(), 4000); return () => clearInterval(t); }, [loadEv]);
+  const sticker = async (st: string) => {
+    try { await sendSticker(room.id, st); await loadEv(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+  };
   if (racing) return <CarRacingScreen onClose={() => setRacing(false)} />;
   const end = async () => {
     try { await endLiveRoom(room.id); onClose(); } catch (e) { Alert.alert('ስህተት', (e as Error).message); }
@@ -31,6 +41,14 @@ function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose:
       </View>
       <Text style={s.roomTitle}>{room.title}</Text>
       <Text style={[s.sub, { margin: 14 }]}>የቪዲዮ ስርጭት አገልግሎት ገና አልተገናኘም።</Text>
+      <View style={s.events}>
+        {events.slice(0, 8).map((e) => <Text key={e.id} style={s.sub}>{e.kind === 'gift' ? '🎁 ' : ''}{e.payload}</Text>)}
+      </View>
+      <View style={s.stickers}>
+        {STICKERS.map((st) => <Pressable key={st} testID={`sticker-${st}`} onPress={() => void sticker(st)}><Text style={{ fontSize: 26 }}>{st}</Text></Pressable>)}
+        {!mine && <Pressable onPress={() => setGift(true)}><Text style={{ fontSize: 26 }}>🎁</Text></Pressable>}
+      </View>
+      {gift && <GiftSheet recipient={room.host_id} roomId={room.id} onClose={() => setGift(false)} onSent={() => void loadEv()} />}
       {mine && <Pressable onPress={() => void end()} style={s.endBtn}><Text style={s.endT}>Live አቁም</Text></Pressable>}
       <Pressable onPress={() => setGames(true)} style={s.gamesBtn}><Text style={s.gamesT}>🎮 Games</Text></Pressable>
       <Modal visible={games} transparent animationType="slide" onRequestClose={() => setGames(false)}>
@@ -150,6 +168,8 @@ const s = StyleSheet.create({
   gamesBtn: { position: 'absolute', bottom: 20, right: 16, backgroundColor: colors.primary, borderRadius: 99, paddingHorizontal: 18, paddingVertical: 10 },
   endBtn: { position: 'absolute', bottom: 20, left: 16, backgroundColor: '#E53935', borderRadius: 99, paddingHorizontal: 18, paddingVertical: 10 },
   endT: { color: '#fff', fontWeight: '900' },
+  events: { position: 'absolute', left: 14, bottom: 130, gap: 2 },
+  stickers: { position: 'absolute', left: 14, bottom: 72, flexDirection: 'row', gap: 10 },
   gamesT: { color: '#000', fontWeight: '900' },
   sheet: { backgroundColor: '#161616', padding: 16, borderTopLeftRadius: 20, borderTopRightRadius: 20 },
   sheetT: { color: '#fff', fontWeight: '800', textAlign: 'center', marginBottom: 12 },

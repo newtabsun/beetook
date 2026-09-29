@@ -13,7 +13,9 @@ import { InboxScreen } from './src/features/inbox/InboxScreen';
 import { WalletScreen } from './src/features/wallet/WalletScreen';
 import { GroupsScreen } from './src/features/social/GroupsScreen';
 import { MarketScreen } from './src/features/social/MarketScreen';
+import { UserProfileScreen } from './src/features/profile/UserProfileScreen';
 import { AuthScreen, useSession } from './src/features/auth/AuthScreen';
+import { SoundScreen } from './src/features/social/Sheets';
 
 type Tab = 'home' | 'live' | 'post' | 'inbox' | 'profile';
 const TABS: { id: Tab; label: string }[] = [
@@ -31,17 +33,21 @@ function Main({ userId }: { userId: string }) {
   const [sub, setSub] = useState<null | 'wallet' | 'groups' | 'market' | 'auth'>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [feedKey, setFeedKey] = useState(0);
+  const [viewUser, setViewUser] = useState<string | null>(null);
+  const [sound, setSound] = useState<string | null>(null);
   const posts = usePosts();
   const session = useSession();
 
   let body;
   const back = () => setSub(null);
-  if (sub === 'wallet') body = <WalletScreen onBack={back} />;
+  if (sound) body = <SoundScreen sound={sound} onBack={() => setSound(null)} onUser={(id) => { setSound(null); setViewUser(id); }} />;
+  else if (viewUser) body = <UserProfileScreen userId={viewUser} onBack={() => setViewUser(null)} />;
+  else if (sub === 'wallet') body = <WalletScreen onBack={back} />;
   else if (sub === 'groups') body = <GroupsScreen onBack={back} />;
   else if (sub === 'market') body = <MarketScreen onBack={back} />;
   else if (sub === 'auth') body = <AuthScreen onBack={back} session={session} />;
   else if (notesOpen) body = <NotesScreen onBack={() => setNotesOpen(false)} />;
-  else if (tab === 'home') body = <FeedScreen key={feedKey} />;
+  else if (tab === 'home') body = <FeedScreen key={feedKey} onUser={setViewUser} onSound={setSound} />;
   else if (tab === 'live') body = <LiveScreen />;
   else if (tab === 'post') body = (
     <PostFlowScreen drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
@@ -56,7 +62,7 @@ function Main({ userId }: { userId: string }) {
         {body}
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
       </View>
-      {!notesOpen && !sub && (
+      {!notesOpen && !sub && !viewUser && !sound && (
         <View style={s.tabs}>
           {TABS.map((t) => (
             <Pressable key={t.id} onPress={() => setTab(t.id)} style={s.tab}>

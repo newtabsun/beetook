@@ -1,0 +1,106 @@
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, type Post, type Profile } from '../../lib/api';
+import { colors, radius } from '../../theme';
+import { GiftSheet } from '../social/Sheets';
+
+type Full = Profile & { followed: boolean; isMe: boolean };
+
+export function Stats({ p }: { p: Profile }) {
+  const items = [['Followers', p.followers_count], ['Following', p.following_count], ['Likes', p.likes_count], ['Views', p.views_count]] as const;
+  return (
+    <View style={s.stats}>
+      {items.map(([l, n]) => (
+        <View key={l} style={s.stat}><Text style={s.statN}>{formatNum(n ?? 0)}</Text><Text style={s.muted}>{l}</Text></View>
+      ))}
+    </View>
+  );
+}
+
+export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: () => void }) {
+  const [p, setP] = useState<Full | null>(null);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const [msgOpen, setMsgOpen] = useState(false);
+  const [gift, setGift] = useState(false);
+
+  useEffect(() => {
+    Promise.all([fetchProfile(userId), fetchUserPosts(userId)])
+      .then(([a, b]) => { setP(a); setPosts(b); }).catch((e: Error) => setErr(e.message));
+  }, [userId]);
+
+  const toggle = async () => {
+    if (!p) return;
+    const on = !p.followed;
+    const d = on ? 1 : -1;
+    setP({ ...p, followed: on, followers_count: (p.followers_count ?? 0) + d });
+    try { await setFollow(p.id, on); } catch (e) {
+      setP((x) => x && { ...x, followed: !on, followers_count: (x.followers_count ?? 0) - d });
+      Alert.alert('ስህተት', (e as Error).message);
+    }
+  };
+  const send = async () => {
+    if (!msg.trim() || !p) return;
+    try { await sendMessage(p.id, msg); setMsg(''); setMsgOpen(false); Alert.alert('መልዕክት ተልኳል'); }
+    catch (e) { Alert.alert('ስህተት', (e as Error).message); }
+  };
+
+  return (
+    <ScrollView style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }}>
+      <Pressable onPress={onBack}><Text style={s.back}>‹ ተመለስ</Text></Pressable>
+      {!p && !err && <ActivityIndicator color={colors.primary} />}
+      {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
+      {p && (
+        <View style={s.card}>
+          {p.avatar_url ? <Image source={{ uri: p.avatar_url }} style={s.avatar} />
+            : <View style={[s.avatar, { backgroundColor: colors.primary }]}><Text style={s.avT}>{(p.display_name || p.username || '?')[0].toUpperCase()}</Text></View>}
+          <Text style={s.name}>{p.display_name || p.username}</Text>
+          <Text style={[s.muted, { textAlign: 'center' }]}>@{p.username}</Text>
+          <Stats p={p} />
+          {!!p.bio && <Text style={s.text}>{p.bio}</Text>}
+          {!p.isMe && (
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Pressable style={[p.followed ? s.outline : s.btn, { flex: 1 }]} onPress={() => void toggle()}>
+                <Text style={p.followed ? s.text : s.btnT}>{p.followed ? 'Following' : 'Follow'}</Text>
+              </Pressable>
+              <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setMsgOpen((v) => !v)}><Text style={s.text}>Message</Text></Pressable>
+              <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setGift(true)}><Text style={s.text}>🎁 Gift</Text></Pressable>
+            </View>
+          )}
+          {gift && <GiftSheet recipient={p.id} onClose={() => setGift(false)} />}
+          {msgOpen && (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput style={s.input} value={msg} onChangeText={setMsg} placeholder="መልዕክት…" placeholderTextColor="#777" />
+              <Pressable style={s.btn} onPress={() => void send()}><Text style={s.btnT}>ላክ</Text></Pressable>
+            </View>
+          )}
+        </View>
+      )}
+      <View style={s.grid}>
+        {posts.map((x) => <Image key={x.id} source={{ uri: x.media_urls[0] }} style={s.thumb} />)}
+        {p && !posts.length && <Text style={s.muted}>ልጥፍ የለም</Text>}
+      </View>
+    </ScrollView>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
+  back: { color: colors.primary, fontWeight: '800' },
+  card: { backgroundColor: colors.card, borderRadius: radius.md, padding: 16, gap: 10, borderWidth: 1, borderColor: colors.border },
+  avatar: { width: 84, height: 84, borderRadius: 42, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
+  avT: { color: '#000', fontSize: 32, fontWeight: '900' },
+  name: { color: colors.foreground, fontSize: 20, fontWeight: '900', textAlign: 'center' },
+  muted: { color: colors.mutedForeground, fontSize: 12 },
+  text: { color: colors.foreground, fontWeight: '600', textAlign: 'center' },
+  stats: { flexDirection: 'row', justifyContent: 'space-around' },
+  stat: { alignItems: 'center' },
+  statN: { color: colors.foreground, fontWeight: '900', fontSize: 17 },
+  btn: { backgroundColor: colors.primary, borderRadius: 99, padding: 12, alignItems: 'center' },
+  btnT: { color: '#000', fontWeight: '900' },
+  outline: { borderWidth: 1, borderColor: colors.border, borderRadius: 99, padding: 12, alignItems: 'center' },
+  input: { flex: 1, backgroundColor: '#1c1c1c', color: '#fff', borderRadius: 12, padding: 10 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  thumb: { width: '32%', aspectRatio: 9 / 16, backgroundColor: '#111' },
+});

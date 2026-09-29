@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, StyleS
 import { SocialIcon } from '../../components/SocialIcon';
 import { fetchMyProfile, updateProfile, uploadMedia, type Profile } from '../../lib/api';
 import { colors, radius } from '../../theme';
+import { Stats } from './UserProfileScreen';
 
 const SOCIALS = [
   { id: 'telegram', label: 'Telegram' }, { id: 'tiktok', label: 'TikTok' }, { id: 'facebook', label: 'Facebook' },
@@ -51,6 +52,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
           </Pressable>
           <Text style={s.name}>{p.display_name || p.username}</Text>
           <Text style={s.muted}>@{p.username}</Text>
+          <Stats p={p} />
           {!!p.bio && <Text style={s.itemText}>{p.bio}</Text>}
           <View style={s.grid}>
             {SOCIALS.filter((x) => p.links?.[x.id]).map((x) => (
