@@ -186,7 +186,7 @@ const s = StyleSheet.create({
   tabs: { position: 'absolute', left: 56, right: 56, top: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 4 },
   tab: { flexShrink: 0, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
   tabOn: { backgroundColor: '#FFA500' },
-  tabT: { color: 'rgba(255,255,255,0.8)', fontSize: 12, lineHeight: 16, fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.8)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 },
+  tabT: { color: '#fff', fontSize: 12, lineHeight: 16, fontWeight: '700' },
   tabTOn: { color: '#000', fontSize: 12, lineHeight: 16, fontWeight: '800' },
   search: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   follow: { position: 'absolute', bottom: -10, alignSelf: 'center', width: 20, height: 20, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
