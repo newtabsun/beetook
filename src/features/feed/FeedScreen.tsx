@@ -170,7 +170,10 @@ export function FeedScreen({ onUser, onSound }: { onUser: (id: string) => void; 
       )}
       {tab === 'Market' && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', paddingTop: 56 }]}><MarketScreen embedded onBack={() => setTab('For You')} /></View>}
       <View style={s.header}>
-        <Image source={require('../../../assets/logo.png')} style={s.logo} resizeMode="contain" accessibilityLabel="Bee Took logo" />
+        <View style={s.brand}>
+          <Image source={require('../../../assets/logo.png')} style={s.logo} resizeMode="contain" accessibilityLabel="Bee Took logo" />
+          <Text numberOfLines={1} style={s.brandT}>Bee <Text style={{ color: '#FFA500' }}>Took</Text></Text>
+        </View>
         <View style={s.tabs} pointerEvents="box-none">
           {TABS.map((x) => (
             <Pressable key={x} accessibilityRole="tab" accessibilityState={{ selected: tab === x }} onPress={() => setTab(x)} style={[s.tab, tab === x && s.tabOn]}>
@@ -191,12 +194,14 @@ const s = StyleSheet.create({
   retryT: { color: '#000', fontWeight: '900' },
   shade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.25)' },
   header: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
-  logo: { width: 32, height: 32 },
-  tabs: { position: 'absolute', left: 56, right: 56, top: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 4 },
-  tab: { flexShrink: 0, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  logo: { width: 28, height: 28 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  brandT: { color: '#fff', fontSize: 14, fontWeight: '900' },
+  tabs: { position: 'absolute', left: 124, right: 48, top: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', padding: 4 },
+  tab: { flexShrink: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 6 },
   tabOn: { backgroundColor: '#FFA500' },
-  tabT: { color: '#fff', fontSize: 12, lineHeight: 16, fontWeight: '700' },
-  tabTOn: { color: '#000', fontSize: 12, lineHeight: 16, fontWeight: '800' },
+  tabT: { color: '#fff', fontSize: 11.5, lineHeight: 16, fontWeight: '700' },
+  tabTOn: { color: '#000', fontSize: 11.5, lineHeight: 16, fontWeight: '800' },
   search: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   follow: { position: 'absolute', bottom: -10, alignSelf: 'center', width: 20, height: 20, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   disc: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#111', borderWidth: 6, borderColor: '#222', alignItems: 'center', justifyContent: 'center' },
