@@ -1,7 +1,6 @@
-import { Alert, Platform } from 'react-native';
+import { showToast } from '../components/DialogHost';
 
-/** Cross-platform message box (Alert.alert is a no-op on react-native-web). */
+/** In-app message card (never a browser/system dialog). */
 export function notify(title: string, message?: string) {
-  if (Platform.OS === 'web') window.alert(message ? `${title}\n\n${message}` : title);
-  else Alert.alert(title, message);
+  showToast(title, message);
 }

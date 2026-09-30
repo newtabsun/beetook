@@ -1,6 +1,9 @@
+import { SvgXml } from 'react-native-svg';
+import { GAME_SVG } from '../../assets/liveGames';
+import { AppModal } from '../../components/AppModal';
 // Live room (host + viewer) — mirrors app/frontend/src/components/LiveRoomView.tsx, backed by Supabase.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
 import {
   GIFTS, endLiveRoom, fetchFriends, fetchFollowing, fetchLiveEvents, fetchMiniProfiles, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
   fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
@@ -14,11 +17,7 @@ import { CarRacingScreen } from '../games/CarRacingScreen';
 
 const OR = colors.primary;
 const RED = '#FF3B30';
-const LIVE_GAMES: { name: string; icon: IconName }[] = [
-  { name: 'Front War', icon: 'flag' }, { name: 'Car Racing', icon: 'car' }, { name: 'Motor Racing', icon: 'rocket' },
-  { name: 'Marathon', icon: 'flame' }, { name: 'Boxing Match', icon: 'thumbs' }, { name: 'Shootout', icon: 'target' },
-  { name: 'Number Spin', icon: 'coin' }, { name: 'Fast Tap', icon: 'star' }, { name: 'Gift Bomb', icon: 'gift' },
-];
+const LIVE_GAMES = ['Front War:front-war', 'Car Racing:car-racing', 'Motor Racing:motor-racing', 'Marathon:marathon', 'Boxing Match:boxing-match', 'Shootout:shootout', 'Number Spin:number-spin', 'Fast Tap:fast-tap', 'Gift Bomb:gift-bomb'].map((x) => { const [name, key] = x.split(':'); return { name, key }; });
 const RANK = ['#FFD54A', '#CFD8DC', '#D08A4E'];
 const clip10 = (s: string) => { const c = Array.from(s); return c.length > 10 ? `${c.slice(0, 10).join('')}…` : s; };
 const nameOf = (p?: MiniProfile) => p?.display_name || p?.username || 'User';
@@ -40,10 +39,10 @@ function Action({ icon, label, badge, active, danger, fill, onPress }: { icon: I
 
 function BottomSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <AppModal onRequestClose={onClose}>
       <Pressable style={s.backdrop} onPress={onClose} />
       <View style={s.sheet}><View style={s.grab} /><ScrollView showsVerticalScrollIndicator={false}>{children}</ScrollView></View>
-    </Modal>
+    </AppModal>
   );
 }
 
@@ -196,7 +195,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const takeSeat = (idx: number) => { setSheet(null); void run(patchSeat(room.id, idx, { user_id: me, muted: false, cam_off: false }), `You took seat ${idx + 1}`); };
   const leaveSeat = () => { if (mySeat < 0) return; setSheet(null); void run(patchSeat(room.id, seats[mySeat].idx, { user_id: null, muted: false, cam_off: false }), 'You left the seat'); };
   const requestSeat = () => { if (isHost || onSeat || requested) return; void run(postLiveEvent(room.id, 'request', ''), 'Seat request sent to the host'); };
-  const setMyMic = (on: boolean) => { if (mySeat >= 0) void run(patchSeat(room.id, seats[mySeat].idx, { muted: !on }), on ? 'Microphone on' : 'Microphone muted'); };
+  const setMyMic = (on: boolean) => confirm(on ? 'Turn microphone on?' : 'Mute microphone?', on ? 'Others in the room will hear you.' : 'Others will not hear you until you unmute.', 'OK', () => { setSheet(null); applyMic(on); });
+  const applyMic = (on: boolean) => { if (mySeat >= 0) void run(patchSeat(room.id, seats[mySeat].idx, { muted: !on }), on ? 'Microphone on' : 'Microphone muted'); };
   const setMyCam = (on: boolean) => { if (mySeat >= 0) void run(patchSeat(room.id, seats[mySeat].idx, { cam_off: !on }), on ? 'Camera on' : 'Camera off'); };
   const toggleFollow = (u = room.host_id) => {
     if (u === me) return;
@@ -553,7 +553,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {LIVE_GAMES.map((g) => (
                   <Pressable key={g.name} onPress={() => (g.name === 'Car Racing' ? (setPanel(null), setRacing(true)) : notify(`${g.name} — Coming soon`))} style={s.game}>
-                    <View style={s.gameIc}><Icon name={g.icon} size={24} color={OR} /></View>
+                    <SvgXml xml={GAME_SVG[g.key]} width={44} height={44} />
                     <Text style={s.gameT}>{g.name}</Text>
                     <View style={[s.tag, g.name === 'Car Racing' ? { backgroundColor: RED } : { backgroundColor: 'rgba(255,165,0,0.2)' }]}><Text style={[s.tagT, g.name !== 'Car Racing' && { color: OR }]}>{g.name === 'Car Racing' ? 'Play' : 'Coming soon'}</Text></View>
                   </Pressable>

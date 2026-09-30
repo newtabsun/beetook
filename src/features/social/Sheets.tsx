@@ -1,16 +1,18 @@
+import { AppModal } from '../../components/AppModal';
+import { notify } from '../../lib/notify';
 // Gift / Boost / Post-options sheets. Coin changes happen only in server RPCs.
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BOOST_OPTIONS, GIFTS, boostPost, fetchSoundPosts, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
 import { colors } from '../../theme';
 import { Icon, type IconName } from '../../components/Icons';
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <AppModal onRequestClose={onClose}>
       <Pressable style={s.backdrop} onPress={onClose} />
       <View style={s.sheet}><Text style={s.title}>{title}</Text>{children}</View>
-    </Modal>
+    </AppModal>
   );
 }
 
@@ -28,8 +30,8 @@ export function GiftSheet({ recipient, roomId, onClose, onSent }: { recipient: s
   const g = GIFTS.find((x) => x.id === gift)!;
   const send = async () => {
     setBusy(true);
-    try { const r = await sendGift(recipient, gift, qty, roomId); setCoins(r.coins); onSent?.(`${g.name} x${qty}`); Alert.alert('Gift sent', `${r.spent} coins`); onClose(); }
-    catch (e) { Alert.alert('Error', (e as Error).message); }
+    try { const r = await sendGift(recipient, gift, qty, roomId); setCoins(r.coins); onSent?.(`${g.name} x${qty}`); notify('Gift sent', `${r.spent} coins`); onClose(); }
+    catch (e) { notify('Error', (e as Error).message); }
     setBusy(false);
   };
   return (
@@ -59,8 +61,8 @@ export function BoostSheet({ post, onClose }: { post: Post; onClose: () => void 
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
-    try { const r = await boostPost(post.id, hours); setCoins(r.coins); Alert.alert('Boost started', `until ${new Date(r.boosted_until).toLocaleString()}`); onClose(); }
-    catch (e) { Alert.alert('Error', (e as Error).message); }
+    try { const r = await boostPost(post.id, hours); setCoins(r.coins); notify('Boost started', `until ${new Date(r.boosted_until).toLocaleString()}`); onClose(); }
+    catch (e) { notify('Error', (e as Error).message); }
     setBusy(false);
   };
   return (
@@ -82,7 +84,7 @@ export function PostOptions({ post, isMine, onClose, onBoost, onSound }: { post:
   const [other, setOther] = useState('');
   const report = async (reason: string) => {
     if (!reason.trim()) return;
-    try { await reportPost(post.id, reason.trim().slice(0, 200)); Alert.alert('Report sent'); onClose(); } catch (e) { Alert.alert('Error', (e as Error).message); }
+    try { await reportPost(post.id, reason.trim().slice(0, 200)); notify('Report sent'); onClose(); } catch (e) { notify('Error', (e as Error).message); }
   };
   return (
     <Sheet title="Post options" onClose={onClose}>

@@ -1,12 +1,13 @@
+import { notify } from '../../lib/notify';
 // Wallet: server-owned balance + wager history. Recharge/withdraw are not enabled (no payment provider).
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { fetchWagers, type Wager } from '../../lib/api';
 import { formatCoins, useWallet } from '../../lib/wallet';
 import { colors } from '../../theme';
 import { Icon } from '../../components/Icons';
 
-const notReady = () => Alert.alert('Payments not available yet', 'Recharge/withdraw will work once a payment provider is connected.');
+const notReady = () => notify('Payments not available yet', 'Recharge/withdraw will work once a payment provider is connected.');
 
 export function WalletScreen({ onBack }: { onBack: () => void }) {
   const { coins, refresh, error } = useWallet();

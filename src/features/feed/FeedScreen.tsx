@@ -1,5 +1,7 @@
+import { AppModal } from '../../components/AppModal';
+import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, Dimensions, Share, FlatList, Image, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Dimensions, Share, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { addComment, fetchComments, fetchFeed, formatNum, recordShare, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, PostOptions } from '../social/Sheets';
@@ -18,11 +20,11 @@ function Comments({ post, onClose, onAdded }: { post: Post; onClose: () => void;
   const send = async () => {
     if (!text.trim()) return;
     setBusy(true);
-    try { await addComment(post.id, text); setText(''); onAdded(); await load(); } catch (e) { Alert.alert('Error', (e as Error).message); }
+    try { await addComment(post.id, text); setText(''); onAdded(); await load(); } catch (e) { notify('Error', (e as Error).message); }
     setBusy(false);
   };
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <AppModal onRequestClose={onClose}>
       <Pressable style={s.backdrop} onPress={onClose} />
       <View style={s.sheet}>
         <Text style={s.sheetT}>Comments</Text>
@@ -38,7 +40,7 @@ function Comments({ post, onClose, onAdded }: { post: Post; onClose: () => void;
           <Pressable disabled={busy} onPress={() => void send()}><Text style={s.send}>{busy ? '…' : 'Send'}</Text></Pressable>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 
@@ -56,7 +58,7 @@ const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; h
   useEffect(() => { recordView(p.id).catch(() => undefined); }, [p.id]);
   const share = async () => {
     try { await Share.share({ message: `${p.caption}\n${p.media_urls[0] ?? ''}` }); setShares((n) => n + 1); await recordShare(p.id); }
-    catch (e) { setShares((n) => n - 1); Alert.alert('Error', (e as Error).message); }
+    catch (e) { setShares((n) => n - 1); notify('Error', (e as Error).message); }
   };
   const [liked, setLiked] = useState(!!p.liked);
   const [saved, setSaved] = useState(!!p.saved);
@@ -72,13 +74,13 @@ const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; h
     const setN = kind === 'like' ? setLikes : setSaves;
     setOn(on); setN((n) => n + (on ? 1 : -1));
     try { await toggleReaction(kind, p.id, on); } catch (e) {
-      setOn(!on); setN((n) => n + (on ? -1 : 1)); Alert.alert('Error', (e as Error).message);
+      setOn(!on); setN((n) => n + (on ? -1 : 1)); notify('Error', (e as Error).message);
     }
   };
   const [followed, setFollowed] = useState(false);
   const follow = async () => {
     setFollowed(true);
-    try { await setFollow(p.user_id, true); } catch (e) { setFollowed(false); Alert.alert('Error', (e as Error).message); }
+    try { await setFollow(p.user_id, true); } catch (e) { setFollowed(false); notify('Error', (e as Error).message); }
   };
   const name = p.author?.display_name || p.author?.username || 'user';
   return (
@@ -176,7 +178,7 @@ export function FeedScreen({ onUser, onSound }: { onUser: (id: string) => void; 
             </Pressable>
           ))}
         </View>
-        <Pressable accessibilityLabel="Search" style={s.search} onPress={() => Alert.alert('Search', 'Search is coming in the next build')}><Icon name="search" size={20} /></Pressable>
+        <Pressable accessibilityLabel="Search" style={s.search} onPress={() => notify('Search', 'Search is coming in the next build')}><Icon name="search" size={20} /></Pressable>
       </View>
     </View>
   );

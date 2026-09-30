@@ -1,7 +1,8 @@
+import { notify } from '../../lib/notify';
 // Profile — mirrors app/frontend/src/pages/Profile.tsx, backed by Supabase profile/posts data.
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SocialIcon } from '../../components/SocialIcon';
 import { Icon, type IconName } from '../../components/Icons';
 import { fetchMyPosts, fetchMyProfile, fetchReactedPosts, formatNum, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
@@ -21,7 +22,7 @@ export function ActionButtons({ buttons, onEmpty }: { buttons: ActionButton[]; o
         const has = !!b.value.trim();
         return (
           <Pressable key={b.id} accessibilityLabel={richToPlain(b.title) || (phone ? 'Phone' : 'Link')} style={[s.action, !has && { opacity: 0.5 }]}
-            onPress={() => (has ? void Linking.openURL(phone ? telHref(b.value) : linkHref(b.value)).catch(() => Alert.alert('Could not open link')) : onEmpty?.())}>
+            onPress={() => (has ? void Linking.openURL(phone ? telHref(b.value) : linkHref(b.value)).catch(() => notify('Could not open link')) : onEmpty?.())}>
             <Icon name={phone ? 'phone' as IconName : 'link'} size={16} color={O} />
             {richToPlain(b.title) ? <RichTextView html={b.title} style={s.actionT} numberOfLines={1} /> : <Text style={s.actionT}>{phone ? 'Phone' : 'Link'}</Text>}
           </Pressable>
@@ -85,13 +86,13 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
     if (r.canceled) return;
     setBusy(true);
     try { const url = await uploadMedia(r.assets[0].uri, 'photo'); setDraft((d) => d && { ...d, avatar_url: url }); }
-    catch (e) { Alert.alert('Error', (e as Error).message); }
+    catch (e) { notify('Error', (e as Error).message); }
     setBusy(false);
   };
   const save = async () => {
     if (!draft || !ds) return;
     const username = richToPlain(ds.usernameHtml).replace(/^@+/, '').toLowerCase();
-    if (!/^[a-z0-9_.]{3,30}$/.test(username)) return Alert.alert('Username must be 3-30 characters (a-z, 0-9, _ .)');
+    if (!/^[a-z0-9_.]{3,30}$/.test(username)) return notify('Username must be 3-30 characters (a-z, 0-9, _ .)');
     const displayName = richToPlain(ds.nameHtml);
     const st: ProfileStyle = {
       ...ds,
@@ -102,7 +103,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
     try {
       const patch = { username, display_name: displayName || null, bio: richToPlain(ds.bioHtml).slice(0, 300), links: writeStyle(draft.links ?? {}, st), avatar_url: draft.avatar_url };
       await updateProfile(patch); setP({ ...draft, ...patch }); setEditing(false);
-    } catch (e) { Alert.alert('Error', (e as Error).message.includes('duplicate') ? 'This username is taken' : (e as Error).message); }
+    } catch (e) { notify('Error', (e as Error).message.includes('duplicate') ? 'This username is taken' : (e as Error).message); }
     setBusy(false);
   };
   const openEdit = () => { if (p) { setDraft({ ...p, links: { ...(p.links ?? {}) } }); setDs(readStyle(p)); setEditing(true); } };

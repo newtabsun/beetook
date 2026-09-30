@@ -1,3 +1,4 @@
+import { DialogHost } from './src/components/DialogHost';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -119,6 +120,7 @@ export default function App() {
       <SafeAreaView style={s.root}>
         <StatusBar style="light" />
         {session.session ? <Main key={session.session.user.id} userId={session.session.user.id} /> : <AuthScreen session={session} />}
+        <DialogHost />
       </SafeAreaView>
     </SafeAreaProvider>
   );

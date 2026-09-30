@@ -1,7 +1,7 @@
 // Port of Shell.tsx PostSteps: Edit → Details → Review, draft save, schedule, simulated posting.
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { PhotoEditorScreen } from '../editor/PhotoEditorScreen';
 import { PostMedia } from '../editor/PostMedia';
 import { VideoEditorScreen } from '../editor/VideoEditorScreen';
@@ -40,7 +40,7 @@ export function PostFlowScreen({ mode = 'upload', drafts, onPost, onDraft, onDel
   const pick = async (kind: PostDraft['kind'], camera = false) => {
     if (camera) {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!perm.granted) { Alert.alert('Camera access is needed to record'); return; }
+      if (!perm.granted) { notify('Camera access is needed to record'); return; }
     }
     const r = camera
       ? await ImagePicker.launchCameraAsync({ mediaTypes: ['videos'], videoMaxDuration: 600, quality: 0.8 })
@@ -89,7 +89,7 @@ export function PostFlowScreen({ mode = 'upload', drafts, onPost, onDraft, onDel
   const captionOk = post.caption.trim().length > 0 && !schedErr;
   const scheduleAt = parseSchedule(opts.scheduleAt) ?? undefined;
   const preview = <PostMedia kind={post.kind} sources={post.sources} edit={post.edit} width={width - 32} height={step === 2 ? 220 : 360} />;
-  const saveDraft = () => run(async () => { await onDraft({ ...post, scheduleAt }); Alert.alert('Draft saved'); onClose(); });
+  const saveDraft = () => run(async () => { await onDraft({ ...post, scheduleAt }); notify('Draft saved'); onClose(); });
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.pad}>

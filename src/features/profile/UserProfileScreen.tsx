@@ -1,5 +1,6 @@
+import { notify } from '../../lib/notify';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, type Post, type Profile } from '../../lib/api';
 import { colors, radius } from '../../theme';
 import { GiftSheet } from '../social/Sheets';
@@ -42,13 +43,13 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
     setP({ ...p, followed: on, followers_count: (p.followers_count ?? 0) + d });
     try { await setFollow(p.id, on); } catch (e) {
       setP((x) => x && { ...x, followed: !on, followers_count: (x.followers_count ?? 0) - d });
-      Alert.alert('Error', (e as Error).message);
+      notify('Error', (e as Error).message);
     }
   };
   const send = async () => {
     if (!msg.trim() || !p) return;
-    try { await sendMessage(p.id, msg); setMsg(''); setMsgOpen(false); Alert.alert('Message sent'); }
-    catch (e) { Alert.alert('Error', (e as Error).message); }
+    try { await sendMessage(p.id, msg); setMsg(''); setMsgOpen(false); notify('Message sent'); }
+    catch (e) { notify('Error', (e as Error).message); }
   };
 
   return (

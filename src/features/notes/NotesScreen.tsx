@@ -1,5 +1,6 @@
+import { notify } from '../../lib/notify';
 import { memo, useCallback, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, radius } from '../../theme';
 import { Icon } from '../../components/Icons';
 import { NOTE_COLORS, type Note, useNotes } from './useNotes';
@@ -33,7 +34,7 @@ export function NotesScreen({ onBack }: { onBack: () => void }) {
   }, []);
 
   const save = () => {
-    if (!text.trim()) return Alert.alert('Write a note');
+    if (!text.trim()) return notify('Write a note');
     upsert({ text: text.trim(), color, bold, underline }, editingId);
     reset();
   };

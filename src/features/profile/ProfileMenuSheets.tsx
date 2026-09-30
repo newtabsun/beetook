@@ -1,6 +1,7 @@
+import { notify } from '../../lib/notify';
 // Profile menu sheets — mirror the web Profile menu (Analytics, VIP, Settings, Help, About, Share, Rank, Follow us).
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
 import { fetchMyPosts, formatNum, type Post, type Profile } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
@@ -23,7 +24,7 @@ const OFFICIAL = [
 
 export type MenuSheet = 'analytics' | 'vip' | 'settings' | 'help' | 'about' | 'rank' | 'follow';
 
-const open = (url: string) => void Linking.openURL(url).catch(() => Alert.alert('Could not open link'));
+const open = (url: string) => void Linking.openURL(url).catch(() => notify('Could not open link'));
 
 function Panel({ title, sub, onClose, children }: { title: string; sub?: string; onClose: () => void; children: ReactNode }) {
   return (
@@ -99,16 +100,16 @@ export function ProfileMenuSheet({ kind, me, onClose }: { kind: MenuSheet; me: P
     case 'rank': return <Panel title="Rank" sub="Top users by followers." onClose={onClose}><Rank meId={me?.id} /></Panel>;
     case 'vip': return (
       <Panel title="VIP" sub="VIP gives a gold ring, a badge next to your name and free profile edits." onClose={onClose}>
-        <Row icon="crown" label="Not active" hint="VIP purchase opens once payments are enabled" onPress={() => Alert.alert('VIP', 'VIP purchase opens once payments are enabled.')} />
+        <Row icon="crown" label="Not active" hint="VIP purchase opens once payments are enabled" onPress={() => notify('VIP', 'VIP purchase opens once payments are enabled.')} />
       </Panel>);
     case 'settings': return (
       <Panel title="Settings & privacy" onClose={onClose}>
         <Row icon="lock" label="Change password" hint="We email you a reset link" onPress={async () => {
           const { data } = await supabase.auth.getUser();
           const email = data.user?.email;
-          if (!email) return Alert.alert('No email on this account');
+          if (!email) return notify('No email on this account');
           const { error } = await supabase.auth.resetPasswordForEmail(email);
-          Alert.alert(error ? 'Error' : 'Check your email', error ? error.message : `Reset link sent to ${email}`);
+          notify(error ? 'Error' : 'Check your email', error ? error.message : `Reset link sent to ${email}`);
         }} />
         <Row icon="shield" label="Privacy policy" onPress={() => open(PRIVACY)} />
         <Row icon="logout" label="Log out" onPress={logout} />

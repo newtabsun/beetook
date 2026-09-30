@@ -114,7 +114,7 @@ await step('viewer request seat → host accepts', async () => {
 });
 await viewer.screenshot({ path: `${OUT}/mob_live_viewer.png` });
 await step('viewer mic mute → host sees', async () => {
-  await lbl(viewer, 'Mute microphone').click(); await host.waitForTimeout(4500);
+  await lbl(viewer, 'Mute microphone').click(); await viewer.waitForTimeout(600); await viewer.getByText('OK', { exact: true }).last().click(); await host.waitForTimeout(4500);
   return (await host.locator('[aria-label$=" seat"]').count()) >= 2;
 });
 await step('viewer leave seat', async () => {
@@ -144,6 +144,6 @@ await step('host End → summary', async () => {
   return see(host, /Live ended/, 10000);
 });
 await host.screenshot({ path: `/tmp/pw/summary.png` });
-await step('ended room removed from list', async () => { await viewer.waitForTimeout(3000); await viewer.reload({ waitUntil: 'networkidle' }); await viewer.waitForTimeout(2000); await viewer.getByText('Live', { exact: true }).last().click(); await viewer.waitForTimeout(2500); return !(await viewer.locator('[data-testid="live-featured"] img').count()) > 0; });
+await step('ended room removed from list', async () => { await viewer.waitForTimeout(3000); await viewer.reload({ waitUntil: 'networkidle' }); await viewer.waitForTimeout(2000); await viewer.getByText('Live', { exact: true }).last().click(); await viewer.waitForTimeout(2500); return (await viewer.getByText('E2E parity live').count()) === 0; });
 console.log('RESULTS', JSON.stringify(results));
 await b.close();
