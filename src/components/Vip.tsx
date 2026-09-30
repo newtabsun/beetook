@@ -1,7 +1,7 @@
 // VIP RGB ring + badge — mirrors web UserAvatar `.vip-ring` (conic RGB, 2.4s spin) and VipExtras VipBadge.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Animated, Easing, Image, StyleSheet, Text, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Stop, Circle, Rect } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Stop, Circle } from 'react-native-svg';
 import { supabase } from '../lib/supabase';
 import { Icon } from './Icons';
 
@@ -53,7 +53,7 @@ function Ring({ size }: { size: number }) {
   const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
   const r = size / 2;
   return (
-    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transform: [{ rotate }], shadowColor: '#fff', shadowOpacity: 0.35, shadowRadius: 8 }]}>
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: r, overflow: 'hidden', transform: [{ rotate }] }]}>
       <Svg width={size} height={size}>
         <Defs>
           <LinearGradient id="vipg" x1="0" y1="0" x2="1" y2="1">
@@ -74,7 +74,7 @@ export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip }: {
   const inner = size - pad * 2;
   const letter = (name ?? '').replace(/<[^>]+>/g, '').trim().charAt(0).toUpperCase() || '?';
   return (
-    <View testID={on ? 'vip-ring' : undefined} style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+    <View testID={on ? 'vip-ring' : undefined} style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
       {on && <Ring size={size} />}
       <View style={{ width: inner, height: inner, borderRadius: inner / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: uri ? '#0A0A0B' : color }}>
         {uri ? <Image source={{ uri }} style={{ width: inner, height: inner }} /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: Math.max(10, inner * 0.4) }}>{letter}</Text>}
@@ -83,22 +83,17 @@ export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip }: {
   );
 }
 
-/** Gold gradient pill "👑 VIP" — same as web VipBadge. */
+/** Crown icon + "VIP" text after the username — no box. */
 export function VipBadge(): ReactNode {
   return (
     <View testID="vip-badge" style={b.wrap}>
-      <Svg style={StyleSheet.absoluteFill}>
-        <Defs><LinearGradient id="vipb" x1="0" y1="0" x2="1" y2="0"><Stop offset="0" stopColor="#FFD700" /><Stop offset="1" stopColor="#FF8A00" /></LinearGradient></Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill="url(#vipb)" />
-      </Svg>
-      <Icon name="crown" size={12} color="#000" />
+      <Icon name="crown" size={13} color="#FFC400" />
       <Text style={b.t}>VIP</Text>
     </View>
   );
 }
 
 const b = StyleSheet.create({
-  wrap: { flexDirection: 'row', alignItems: 'center', gap: 2, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, backgroundColor: '#FFC400', overflow: 'hidden', alignSelf: 'center',
-    shadowColor: '#FFBE00', shadowOpacity: 0.5, shadowRadius: 10 },
-  t: { color: '#000', fontSize: 10, fontWeight: '800' },
+  wrap: { flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'center' },
+  t: { color: '#FFC400', fontSize: 11, fontWeight: '800' },
 });
