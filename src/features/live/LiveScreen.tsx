@@ -85,6 +85,8 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
   const [cat, setCat] = useState('Talk');
   const [cover, setCover] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'video' | 'audio'>('video');
+  const [layout, setLayout] = useState<'fullscreen' | 'seats' | 'seats2'>('fullscreen');
   const pick = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     if (!r.canceled) setCover(r.assets[0].uri);
@@ -92,7 +94,7 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
   const go = async () => {
     if (!title.trim()) return Alert.alert('Enter a title');
     setBusy(true);
-    try { onCreated(await createLiveRoom(title, cat, cover)); } catch (e) { Alert.alert('Error', (e as Error).message); }
+    try { onCreated(await createLiveRoom(title, cat, cover, mode, layout)); } catch (e) { Alert.alert('Error', (e as Error).message); }
     setBusy(false);
   };
   return (
@@ -106,6 +108,22 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
             <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}><Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text></Pressable>
           ))}
         </ScrollView>
+        <Text style={s.link}>Stream type</Text>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {([['video', 'Video', 'video'], ['audio', 'Audio', 'mic']] as const).map(([k, l, ic]) => (
+            <Pressable key={k} onPress={() => setMode(k)} style={[s.cat, { flex: 1, flexDirection: 'row', gap: 6, justifyContent: 'center' }, mode === k && { backgroundColor: colors.primary }]}>
+              <Icon name={ic} size={16} color={mode === k ? '#000' : '#fff'} /><Text style={[s.catT, mode === k && { color: '#000' }]}>{l}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={s.link}>Layout</Text>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {([['fullscreen', 'Full screen'], ['seats', '4 seats'], ['seats2', '9 seats']] as const).map(([k, l]) => (
+            <Pressable key={k} onPress={() => setLayout(k)} style={[s.cat, { flex: 1, alignItems: 'center' }, layout === k && { backgroundColor: colors.primary }]}>
+              <Text style={[s.catT, layout === k && { color: '#000' }]}>{l}</Text>
+            </Pressable>
+          ))}
+        </View>
         <Pressable onPress={() => void pick()}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Icon name={cover ? 'check' : 'image'} size={18} color={colors.primary} /><Text style={s.link}>{cover ? 'Cover selected' : 'Cover image (optional)'}</Text></View></Pressable>
         <Pressable disabled={busy} onPress={() => void go()} style={s.primary}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.gamesT}>Start</Text>}</Pressable>
       </View>

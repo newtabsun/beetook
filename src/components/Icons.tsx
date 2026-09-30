@@ -53,6 +53,11 @@ const PATHS = {
   sparkles: ['M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z'],
   car: ['M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2', 'M9 17h6'],
   target: [],
+  download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm7 10 5 5 5-5', 'M12 15V3'],
+  pin: ['M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z'],
+  mic: ['M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z', 'M19 10v2a7 7 0 0 1-14 0v-2', 'M12 19v3'],
+  clock: ['M12 6v6l4 2'],
+  wand: ['m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72Z', 'm14 7 3 3', 'M5 6v4', 'M19 14v4', 'M10 2v2', 'M7 8H3', 'M21 16h-4', 'M11 3H9'],
   scissors: ['M20 4 8.12 15.88', 'M14.47 14.48 20 20', 'M8.12 8.12 12 12'],
 } satisfies Record<string, string[]>;
 
@@ -82,6 +87,8 @@ export function Icon({ name, size = 24, color = '#fff', fill = 'none', strokeWid
       {name === 'gamepad' && (<><Rect x={2} y={6} width={20} height={12} rx={2} {...o} /><Circle cx={15} cy={13} r={1} fill={color} /><Circle cx={18} cy={11} r={1} fill={color} /></>)}
       {name === 'car' && (<><Circle cx={7} cy={17} r={2} {...o} /><Circle cx={17} cy={17} r={2} {...o} /></>)}
       {name === 'target' && [10, 6, 2].map((r) => <Circle key={r} cx={12} cy={12} r={r} {...o} />)}
+      {name === 'pin' && <Circle cx={12} cy={10} r={3} {...o} />}
+      {name === 'clock' && <Circle cx={12} cy={12} r={10} {...o} />}
       {name === 'scissors' && (<><Circle cx={6} cy={6} r={3} {...o} /><Circle cx={6} cy={18} r={3} {...o} /></>)}
     </Svg>
   );

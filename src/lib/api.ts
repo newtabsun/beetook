@@ -12,6 +12,8 @@ export interface Post {
   like_count: number; comment_count: number; save_count: number; view_count?: number; share_count?: number;
   author?: Pick<Profile, 'username' | 'display_name' | 'avatar_url'> | null;
   sound_name?: string | null; boosted_until?: string | null;
+  caption_html?: string; thumbnail_url?: string | null; privacy?: 'everyone' | 'friends' | 'only_me';
+  allow_download?: boolean; allow_comments?: boolean; allow_duet?: boolean; age_restricted?: boolean; location?: string;
   liked?: boolean; saved?: boolean;
 }
 export interface Comment { id: string; body: string; created_at: string; user_id: string; author?: { username: string | null } | null }
@@ -93,15 +95,23 @@ export async function uploadMedia(uri: string, kind: 'photo' | 'video'): Promise
   return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 }
 
-export interface PostInput { id?: string; kind: Post['kind']; sources: string[]; caption: string; edit?: MediaEdit; scheduleAt?: number }
+export interface PostSettings {
+  thumbnail: string | null; privacy: 'everyone' | 'friends' | 'only_me'; download: boolean; comments: boolean;
+  duet: boolean; ageRestricted: boolean; location: string;
+}
+export interface PostInput { id?: string; kind: Post['kind']; sources: string[]; caption: string; captionHtml: string; edit?: MediaEdit; scheduleAt?: number; settings: PostSettings }
 
-/** Save as draft or publish/schedule. Uploads media first. */
+/** Save as draft or publish/schedule. Uploads media (and custom thumbnail) first. */
 export async function savePost(p: PostInput, mode: 'draft' | 'publish'): Promise<'draft' | 'scheduled' | 'posted'> {
   const me = await uid();
   const media_urls = await Promise.all(p.sources.map((s) => uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video')));
+  const thumbnail_url = p.settings.thumbnail ? await uploadMedia(p.settings.thumbnail, 'photo') : null;
   const scheduled = mode === 'publish' && !!p.scheduleAt && p.scheduleAt > Date.now();
+  const st = p.settings;
   const row = {
-    user_id: me, kind: p.kind, media_urls, caption: p.caption.trim(), edit: p.edit ?? null,
+    user_id: me, kind: p.kind, media_urls, caption: p.caption.trim(), caption_html: p.captionHtml, edit: p.edit ?? null,
+    thumbnail_url, privacy: st.privacy, allow_download: st.download, allow_comments: st.comments, allow_duet: st.duet,
+    age_restricted: st.ageRestricted, location: st.location.trim(),
     status: mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'published',
     publish_at: new Date(scheduled ? p.scheduleAt! : Date.now()).toISOString(),
   };
@@ -132,10 +142,10 @@ export async function fetchLiveRooms(category: string): Promise<LiveRoom[]> {
   const withA = await attachAuthors(rows.map((r) => ({ ...r, user_id: r.host_id })));
   return withA.map((r) => ({ ...r, host: r.author }));
 }
-export async function createLiveRoom(title: string, category: string, cover?: string): Promise<LiveRoom> {
+export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' = 'fullscreen'): Promise<LiveRoom> {
   const me = await uid();
   const cover_url = cover ? await uploadMedia(cover, 'photo') : null;
-  return must(await supabase.from(T.live).insert({ host_id: me, title: title.trim(), category, cover_url }).select().single()) as LiveRoom;
+  return must(await supabase.from(T.live).insert({ host_id: me, title: title.trim(), category, cover_url, mode, layout }).select().single()) as LiveRoom;
 }
 export async function endLiveRoom(id: string) { must(await supabase.from(T.live).update({ is_live: false }).eq('id', id)); }
 

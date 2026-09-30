@@ -7,12 +7,17 @@ import { PostMedia } from '../editor/PostMedia';
 import { VideoEditorScreen } from '../editor/VideoEditorScreen';
 import { colors } from '../../theme';
 import type { PostDraft } from './usePosts';
+import { Icon } from '../../components/Icons';
+import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
+import { DEFAULT_PUBLISH_OPTIONS, parseSchedule, PostOptionsPanel, scheduleError } from './PostOptions';
 
 const STEPS = ['Edit', 'Details', 'Review'] as const;
-const SCHEDULES = [{ label: 'Now', min: 0 }, { label: '+1h', min: 60 }, { label: '+1 day', min: 1440 }];
 
 
-export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose }: {
+export type PostMode = 'upload' | 'record' | 'photo';
+
+export function PostFlowScreen({ mode = 'upload', drafts, onPost, onDraft, onDeleteDraft, onClose }: {
+  mode?: PostMode;
   drafts: PostDraft[];
   onPost: (p: PostDraft) => Promise<'scheduled' | 'posted'>;
   onDraft: (p: PostDraft) => Promise<void>;
@@ -27,14 +32,19 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
     setBusy(false);
   };
   const [step, setStep] = useState(0);
-  const [sched, setSched] = useState(0);
   const [editing, setEditing] = useState(false);
   const { width } = useWindowDimensions();
 
-  const pick = async (kind: PostDraft['kind']) => {
-    const r = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: kind === 'photos' ? ['images'] : ['videos'], allowsMultipleSelection: kind === 'photos', selectionLimit: 10, quality: 0.8,
-    });
+  const pick = async (kind: PostDraft['kind'], camera = false) => {
+    if (camera) {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) { Alert.alert('Camera access is needed to record'); return; }
+    }
+    const r = camera
+      ? await ImagePicker.launchCameraAsync({ mediaTypes: ['videos'], videoMaxDuration: 600, quality: 0.8 })
+      : await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: kind === 'photos' ? ['images'] : ['videos'], allowsMultipleSelection: kind === 'photos', selectionLimit: 35, quality: 0.8,
+      });
     if (r.canceled) return;
     setPost({ id: `p${Date.now()}`, kind, sources: r.assets.map((a) => a.uri), caption: post?.caption ?? '' });
     setStep(0);
@@ -49,13 +59,18 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
   }
 
   if (!post) {
+    const isPhoto = mode === 'photo';
+    const kindDrafts = drafts.filter((d) => (isPhoto ? d.kind === 'photos' : d.kind !== 'photos'));
     return (
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.pad}>
-        <Header onClose={() => onClose()} title="New post" />
-        <Pressable style={s.primary} onPress={() => pick('photos')}><Text style={s.primaryT}>Photos (slideshow)</Text></Pressable>
-        <Pressable style={s.outline} onPress={() => pick('video')}><Text style={s.outlineT}>Video reel</Text></Pressable>
-        <Text style={s.section}>Drafts ({drafts.length})</Text>
-        {drafts.map((d) => (
+        <Header onClose={() => onClose()} title={isPhoto ? 'Photo post' : mode === 'record' ? 'New reel' : 'Upload video'} />
+        <Pressable style={s.drop} onPress={() => void pick(isPhoto ? 'photos' : 'video', mode === 'record')}>
+          <View style={s.dropIc}><Icon name={isPhoto ? 'image' : mode === 'record' ? 'camera' : 'video'} size={32} color="#000" /></View>
+          <Text style={s.dropT}>{isPhoto ? 'Select photos' : mode === 'record' ? 'Record a video' : 'Select a video'}</Text>
+          <Text style={s.muted}>{isPhoto ? 'Up to 35 photos · swipeable carousel' : 'MP4 or MOV · up to 10 minutes · 4K'}</Text>
+        </Pressable>
+        {kindDrafts.length > 0 && <Text style={s.section}>Drafts ({kindDrafts.length})</Text>}
+        {kindDrafts.map((d) => (
           <View key={d.id} style={s.draft}>
             <Image source={{ uri: d.sources[0] }} style={s.thumb} />
             <Text style={s.draftT} numberOfLines={2}>{d.caption || '(no caption)'}</Text>
@@ -67,8 +82,10 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
     );
   }
 
-  const captionOk = post.caption.trim().length > 0;
-  const scheduleAt = SCHEDULES[sched].min ? Date.now() + SCHEDULES[sched].min * 60000 : undefined;
+  const opts = post.options ?? DEFAULT_PUBLISH_OPTIONS;
+  const schedErr = scheduleError(opts);
+  const captionOk = post.caption.trim().length > 0 && !schedErr;
+  const scheduleAt = parseSchedule(opts.scheduleAt) ?? undefined;
   const preview = <PostMedia kind={post.kind} sources={post.sources} edit={post.edit} width={width - 32} height={step === 2 ? 220 : 360} />;
   const saveDraft = () => run(async () => { await onDraft({ ...post, scheduleAt }); Alert.alert('Draft saved'); onClose(); });
 
@@ -78,7 +95,7 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
       <View style={s.steps}>
         {STEPS.map((l, i) => (
           <View key={l} style={s.stepRow}>
-            <View style={[s.dot, i <= step && { backgroundColor: colors.primary }]}><Text style={[s.dotT, i <= step && { color: '#000' }]}>{i < step ? 'Done' : i + 1}</Text></View>
+            <View style={[s.dot, i <= step && { backgroundColor: colors.primary }]}>{i < step ? <Icon name="check" size={13} color="#000" strokeWidth={3} /> : <Text style={[s.dotT, i <= step && { color: '#000' }]}>{i + 1}</Text>}</View>
             <Text style={[s.stepL, i === step && { color: '#fff' }]}>{l}</Text>
           </View>
         ))}
@@ -88,20 +105,14 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
         <Pressable style={s.outline} onPress={() => setEditing(true)}><Text style={s.outlineT}>{post.kind === 'photos' ? 'Theme & duration' : 'Trim / speed'}</Text></Pressable>
         <Pressable onPress={() => pick(post.kind)}><Text style={s.change}>Change {post.kind === 'photos' ? 'photos' : 'video'}</Text></Pressable></>)}
       {step === 1 && (<>
-        <TextInput value={post.caption} onChangeText={(caption) => setPost({ ...post, caption })} placeholder="Write a caption… #tags"
-          placeholderTextColor="rgba(255,255,255,0.4)" multiline style={s.input} />
-        <Text style={s.section}>Schedule</Text>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          {SCHEDULES.map((o, i) => (
-            <Pressable key={o.label} onPress={() => setSched(i)} style={[s.chip, sched === i && { backgroundColor: colors.primary }]}>
-              <Text style={[s.chipT, sched === i && { color: '#000' }]}>{o.label}</Text>
-            </Pressable>
-          ))}
-        </View>
-        {!captionOk && <Text style={s.muted}>Add a caption to continue.</Text>}</>)}
+        <RichTextInput label="Caption" multiline value={post.captionHtml ?? post.caption} placeholder="Write a caption… #tags"
+          onChange={(h) => setPost({ ...post, captionHtml: h, caption: richToPlain(h) })} />
+        <PostOptionsPanel value={opts} onChange={(o) => setPost({ ...post, options: o })} captionHtml={post.captionHtml ?? post.caption}
+          images={post.kind === 'photos' ? post.sources : undefined} />
+        {!post.caption.trim() && <Text style={s.muted}>Add a caption to continue.</Text>}</>)}
       {step === 2 && (<>{preview}
         <View style={s.review}>
-          <Text style={s.muted}>CAPTION</Text><Text style={{ color: '#fff' }} numberOfLines={3}>{post.caption}</Text>
+          <Text style={s.muted}>CAPTION</Text><RichTextView html={post.captionHtml ?? post.caption} style={{ color: '#fff' }} numberOfLines={3} />
           <Text style={s.muted}>{post.kind === 'photos' ? `${post.sources.length} photo(s)` : 'Original reel'} · {scheduleAt ? `scheduled ${new Date(scheduleAt).toLocaleString()}` : 'posts now'}</Text>
         </View>
         <Pressable disabled={!captionOk || busy} style={[s.primary, (!captionOk || busy) && { opacity: 0.4 }]} onPress={() => void run(async () => {
@@ -119,14 +130,22 @@ export function PostFlowScreen({ drafts, onPost, onDraft, onDeleteDraft, onClose
 
 function Header({ title, onClose }: { title: string; onClose: () => void }) {
   return (
-    <View style={s.head}><Text style={s.title}>{title}</Text><Pressable onPress={onClose} hitSlop={10}><Text style={s.title}>Close</Text></Pressable></View>
+    <View style={s.head}>
+      <Pressable accessibilityLabel="Close" onPress={onClose} hitSlop={10} style={s.close}><Icon name="x" size={16} /></Pressable>
+      <Text style={s.title}>{title}</Text>
+      <View style={{ width: 32 }} />
+    </View>
   );
 }
 
 const s = StyleSheet.create({
   pad: { padding: 16, gap: 12 },
-  head: { flexDirection: 'row', justifyContent: 'space-between' },
-  title: { color: '#fff', fontWeight: '900', fontSize: 18 },
+  head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 4 },
+  title: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  close: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
+  drop: { height: 380, borderRadius: 24, borderWidth: 2, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.2)', backgroundColor: 'rgba(255,255,255,0.03)', alignItems: 'center', justifyContent: 'center', gap: 12 },
+  dropIc: { width: 64, height: 64, borderRadius: 16, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  dropT: { color: '#fff', fontWeight: '900', fontSize: 16 },
   primary: { backgroundColor: colors.primary, borderRadius: 99, padding: 13, alignItems: 'center' },
   primaryT: { color: '#000', fontWeight: '900' },
   outline: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', borderRadius: 99, padding: 13, alignItems: 'center' },
