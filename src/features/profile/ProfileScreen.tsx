@@ -9,6 +9,33 @@ import { colors } from '../../theme';
 import { getWallet } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
 import { APP_VERSION, ProfileMenuSheet, shareProfile, type MenuSheet } from './ProfileMenuSheets';
+import { MarqueeRich, RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
+import { linkHref, readStyle, telHref, writeStyle, type ActionButton, type ProfileStyle } from '../../lib/profileStyle';
+
+export function ActionButtons({ buttons, onEmpty }: { buttons: ActionButton[]; onEmpty?: () => void }) {
+  return (
+    <View style={s.actions}>
+      {buttons.map((b) => {
+        const phone = b.type === 'phone';
+        const has = !!b.value.trim();
+        return (
+          <Pressable key={b.id} accessibilityLabel={richToPlain(b.title) || (phone ? 'Phone' : 'Link')} style={[s.action, !has && { opacity: 0.5 }]}
+            onPress={() => (has ? void Linking.openURL(phone ? telHref(b.value) : linkHref(b.value)).catch(() => Alert.alert('Could not open link')) : onEmpty?.())}>
+            <Icon name={phone ? 'phone' as IconName : 'link'} size={16} color={O} />
+            {richToPlain(b.title) ? <RichTextView html={b.title} style={s.actionT} numberOfLines={1} /> : <Text style={s.actionT}>{phone ? 'Phone' : 'Link'}</Text>}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function ProfileBio({ st }: { st: ProfileStyle }) {
+  if (!richToPlain(st.bioHtml)) return null;
+  return st.bioMarquee
+    ? <View style={{ marginTop: 16 }}><MarqueeRich html={st.bioHtml} style={s.bioM} /></View>
+    : <RichTextView html={st.bioHtml} style={s.bio} />;
+}
 
 type PTab = 'videos' | 'private' | 'saved' | 'liked';
 type Dest = 'wallet' | 'groups' | 'market' | 'auth';
@@ -40,6 +67,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [coins, setCoins] = useState<number | null>(null);
   useEffect(() => { if (menu) getWallet().then(setCoins).catch(() => setCoins(null)); }, [menu]);
   const [draft, setDraft] = useState<Profile | null>(null);
+  const [ds, setDs] = useState<ProfileStyle | null>(null);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<PTab>('videos');
   const [posts, setPosts] = useState<Post[] | null>(null);
@@ -60,57 +88,56 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
     setBusy(false);
   };
   const save = async () => {
-    if (!draft) return;
-    const username = (draft.username ?? '').trim().replace(/^@+/, '').toLowerCase();
+    if (!draft || !ds) return;
+    const username = richToPlain(ds.usernameHtml).replace(/^@+/, '').toLowerCase();
     if (!/^[a-z0-9_.]{3,30}$/.test(username)) return Alert.alert('Username must be 3-30 characters (a-z, 0-9, _ .)');
+    const displayName = richToPlain(ds.nameHtml);
+    const st: ProfileStyle = {
+      ...ds,
+      nameHtml: displayName ? ds.nameHtml : '',
+      actionButtons: ds.actionButtons.map((b) => ({ ...b, title: richToPlain(b.title) ? b.title : '', value: b.value.trim() })),
+    };
     setBusy(true);
     try {
-      const patch = { username, display_name: draft.display_name?.trim() || null, bio: draft.bio.slice(0, 300), links: draft.links, avatar_url: draft.avatar_url };
+      const patch = { username, display_name: displayName || null, bio: richToPlain(ds.bioHtml).slice(0, 300), links: writeStyle(draft.links ?? {}, st), avatar_url: draft.avatar_url };
       await updateProfile(patch); setP({ ...draft, ...patch }); setEditing(false);
     } catch (e) { Alert.alert('Error', (e as Error).message.includes('duplicate') ? 'This username is taken' : (e as Error).message); }
     setBusy(false);
   };
-  const openEdit = () => { if (p) { setDraft({ ...p, links: { ...(p.links ?? {}) } }); setEditing(true); } };
+  const openEdit = () => { if (p) { setDraft({ ...p, links: { ...(p.links ?? {}) } }); setDs(readStyle(p)); setEditing(true); } };
+  const st = p ? readStyle(p) : null;
+  const upBtn = (i: number, patch: Partial<ActionButton>) => setDs((d) => d && { ...d, actionButtons: d.actionButtons.map((b, j) => (j === i ? { ...b, ...patch } : b)) });
   const go = (fn: () => void) => { setMenu(false); fn(); };
 
   const name = p ? p.display_name || p.username || '' : '';
   const stats = p ? [['Following', p.following_count], ['Followers', p.followers_count], ['Likes', p.likes_count], ['Views', p.views_count]] as const : [];
-  const links = p ? SOCIALS.filter((x) => p.links?.[x.id]) : [];
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.content}>
         <View style={s.bar}>
           <Pressable accessibilityLabel="Edit profile" style={s.hBtn} onPress={openEdit}><Icon name="pencil" size={16} color={O} /></Pressable>
-          <Text style={s.barT}>{p?.username ? `@${p.username}` : 'Profile'}</Text>
+          {st ? <Text style={s.barT}>@<RichTextView html={st.usernameHtml} /></Text> : <Text style={s.barT}>Profile</Text>}
           <Pressable accessibilityLabel="Menu" style={s.hBtn} onPress={() => setMenu(true)}><Icon name="menu" size={16} color={O} /></Pressable>
         </View>
         {!p && !err && <ActivityIndicator color={O} />}
         {!!err && <Text style={{ color: '#E53935', textAlign: 'center' }}>{err}</Text>}
-        {p && (
+        {p && st && (
           <>
             <View style={{ alignItems: 'center' }}>
               <View style={s.avatar}>
                 {p.avatar_url ? <Image source={{ uri: p.avatar_url }} style={StyleSheet.absoluteFill} /> : <Text style={s.avT}>{initials(name)}</Text>}
               </View>
-              <Text style={s.name}>{name}</Text>
-              <Text style={s.handle}>@{p.username}</Text>
+              <RichTextView html={st.nameHtml || name} style={s.name} />
+              <Text style={s.handle}>@<RichTextView html={st.usernameHtml} /></Text>
               <View style={s.stats}>
                 {stats.map(([l, n], i) => (
                   <View key={l} style={[s.stat, i > 0 && s.statDiv]}><Text style={s.statN}>{formatNum(n ?? 0)}</Text><Text style={s.statL}>{l}</Text></View>
                 ))}
               </View>
             </View>
-            <View style={s.actions}>
-              {links.length ? links.slice(0, 3).map((x) => (
-                <Pressable key={x.id} style={s.action} onPress={() => void Linking.openURL(p.links[x.id]).catch(() => Alert.alert('Could not open link'))}>
-                  <SocialIcon id={x.id} label={x.label} /><Text style={s.actionT}>{x.label}</Text>
-                </Pressable>
-              )) : (
-                <Pressable style={s.action} onPress={openEdit}><Icon name="link" size={16} color={O} /><Text style={s.actionT}>Add links</Text></Pressable>
-              )}
-            </View>
-            {!!p.bio && <Text style={s.bio}>{p.bio}</Text>}
+            <ActionButtons buttons={st.actionButtons} onEmpty={openEdit} />
+            <ProfileBio st={st} />
             <View style={s.tabs}>
               {PTABS.map(([id, l, ic]) => {
                 const on = tab === id;
@@ -173,22 +200,43 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
       )}
       {sheet && <ProfileMenuSheet kind={sheet} me={p} onClose={() => setSheet(null)} />}
 
-      {editing && draft && (
+      {editing && draft && ds && (
         <View style={s.sheetBg}>
           <View style={[s.sheet, { maxHeight: '88%' }]}>
             <View style={s.grab} />
             <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
-              <Text style={s.rowT}>Edit profile</Text>
-              <View style={{ alignItems: 'center', gap: 8 }}>
-                <View style={s.avatar}>{draft.avatar_url ? <Image source={{ uri: draft.avatar_url }} style={StyleSheet.absoluteFill} /> : <Text style={s.avT}>{initials(draft.display_name || draft.username || '')}</Text>}</View>
-                <Pressable style={s.primary} disabled={busy} onPress={() => void pickAvatar()}><Icon name="camera" size={16} color="#000" /><Text style={s.primaryT}>Choose from gallery</Text></Pressable>
+              <Text style={[s.rowT, { fontSize: 15, fontWeight: '800' }]}>Edit profile</Text>
+              <Text style={s.help}>Update your photo, name and username, then customize the 3 buttons on your profile.</Text>
+              <Section t="1 · Profile photo" />
+              <View style={[s.box, { alignItems: 'center', gap: 8 }]}>
+                <View style={[s.avatar, { width: 112, height: 112, borderRadius: 56 }]}>{draft.avatar_url ? <Image source={{ uri: draft.avatar_url }} style={StyleSheet.absoluteFill} /> : <Text style={s.avT}>{initials(richToPlain(ds.nameHtml) || draft.username || '')}</Text>}</View>
+                <Text style={s.rowH}>Live preview</Text>
+                <View style={{ flexDirection: 'row', gap: 8, alignSelf: 'stretch' }}>
+                  <Pressable style={[s.primary, { flex: 1 }]} disabled={busy} onPress={() => void pickAvatar()}><Icon name="camera" size={16} color="#000" /><Text style={s.primaryT}>{busy ? 'Loading…' : 'Choose from gallery'}</Text></Pressable>
+                  {!!draft.avatar_url && <Pressable accessibilityLabel="Remove photo" style={s.outline} onPress={() => setDraft({ ...draft, avatar_url: null })}><Icon name={'trash' as IconName} size={16} color="rgba(255,255,255,0.7)" /></Pressable>}
+                </View>
               </View>
-              <TextInput style={s.input} value={draft.display_name ?? ''} onChangeText={(v) => setDraft({ ...draft, display_name: v })} placeholder="Name" placeholderTextColor="#777" />
-              <TextInput style={s.input} value={draft.username ?? ''} onChangeText={(v) => setDraft({ ...draft, username: v })} placeholder="username" autoCapitalize="none" placeholderTextColor="#777" />
-              <TextInput style={[s.input, { minHeight: 70 }]} multiline value={draft.bio} onChangeText={(v) => setDraft({ ...draft, bio: v })} placeholder="Bio" maxLength={300} placeholderTextColor="#777" />
-              {SOCIALS.map((x) => (
-                <TextInput key={x.id} style={s.input} autoCapitalize="none" value={draft.links[x.id] ?? ''} placeholder={`${x.label} link (https://…)`} placeholderTextColor="#777"
-                  onChangeText={(v) => setDraft({ ...draft, links: { ...draft.links, [x.id]: v.trim() } })} />
+              <Section t="2 · Name and username" />
+              <Text style={s.lbl}>Name</Text>
+              <RichTextInput label="Name" value={ds.nameHtml} onChange={(h) => setDs({ ...ds, nameHtml: h })} placeholder="Your display name" />
+              <Text style={s.lbl}>Username (@)</Text>
+              <RichTextInput label="Username" value={ds.usernameHtml} onChange={(h) => setDs({ ...ds, usernameHtml: h })} placeholder="username" />
+              <Text style={s.lbl}>Bio</Text>
+              <RichTextInput label="Bio" multiline value={ds.bioHtml} onChange={(h) => setDs({ ...ds, bioHtml: h })} placeholder="Tell people about yourself" />
+              <Pressable accessibilityRole="switch" accessibilityState={{ checked: ds.bioMarquee }} style={[s.box, { flexDirection: 'row', alignItems: 'center' }]} onPress={() => setDs({ ...ds, bioMarquee: !ds.bioMarquee })}>
+                <View style={{ flex: 1 }}><Text style={[s.rowT, { fontSize: 12 }]}>Scrolling bio</Text><Text style={s.rowH}>Bio moves right → left for everyone</Text></View>
+                <View style={[s.sw, ds.bioMarquee && { backgroundColor: O }]}><View style={[s.knob, ds.bioMarquee && { transform: [{ translateX: 20 }] }]} /></View>
+              </Pressable>
+              <Section t="3 · Action buttons" />
+              <Text style={s.help}>Phone buttons open the dialer, link buttons open the web page.</Text>
+              {ds.actionButtons.map((b, i) => (
+                <View key={b.id} style={[s.box, { gap: 6 }]}>
+                  <Text style={s.lbl}>{`Button ${i + 1} title`}</Text>
+                  <RichTextInput label={`Button ${i + 1} title`} value={b.title} onChange={(h) => upBtn(i, { title: h })} placeholder={i === 0 ? 'Phone' : 'Link'} />
+                  <Text style={s.lbl}>{b.type === 'phone' ? `Button ${i + 1} phone number` : `Button ${i + 1} web link`}</Text>
+                  <TextInput style={s.input} value={b.value} autoCapitalize="none" keyboardType={b.type === 'phone' ? 'phone-pad' : 'url'}
+                    placeholder={b.type === 'phone' ? '0911223344' : 'https://t.me/yourname'} placeholderTextColor="rgba(255,255,255,0.35)" onChangeText={(v) => upBtn(i, { value: v })} />
+                </View>
               ))}
             </ScrollView>
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
@@ -202,7 +250,17 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   );
 }
 
+function Section({ t }: { t: string }) {
+  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 }}><Text style={{ color: O, fontSize: 13, fontWeight: '800' }}>{t}</Text><View style={{ flex: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.1)' }} /></View>;
+}
+
 const s = StyleSheet.create({
+  help: { color: 'rgba(255,255,255,0.5)', fontSize: 12, lineHeight: 18 },
+  lbl: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '700' },
+  box: { borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.02)', padding: 12 },
+  sw: { width: 44, height: 24, borderRadius: 12, padding: 2, backgroundColor: 'rgba(255,255,255,0.2)' },
+  knob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' },
+  bioM: { color: 'rgba(255,255,255,0.85)', fontSize: 13, lineHeight: 20 },
   content: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 110 },
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 },
   hBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },

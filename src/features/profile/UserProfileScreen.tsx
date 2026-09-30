@@ -4,6 +4,9 @@ import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, type P
 import { colors, radius } from '../../theme';
 import { GiftSheet } from '../social/Sheets';
 import { Icon } from '../../components/Icons';
+import { RichTextView } from '../../components/RichText';
+import { readStyle } from '../../lib/profileStyle';
+import { ActionButtons, ProfileBio } from './ProfileScreen';
 
 type Full = Profile & { followed: boolean; isMe: boolean };
 
@@ -56,10 +59,11 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
         <View style={s.card}>
           {p.avatar_url ? <Image source={{ uri: p.avatar_url }} style={s.avatar} />
             : <View style={[s.avatar, { backgroundColor: colors.primary }]}><Text style={s.avT}>{(p.display_name || p.username || '?')[0].toUpperCase()}</Text></View>}
-          <Text style={s.name}>{p.display_name || p.username}</Text>
-          <Text style={[s.muted, { textAlign: 'center' }]}>@{p.username}</Text>
+          <RichTextView html={readStyle(p).nameHtml || p.display_name || p.username} style={s.name} />
+          <Text style={[s.muted, { textAlign: 'center' }]}>@<RichTextView html={readStyle(p).usernameHtml} /></Text>
           <Stats p={p} />
-          {!!p.bio && <Text style={s.text}>{p.bio}</Text>}
+          <ActionButtons buttons={readStyle(p).actionButtons} />
+          <ProfileBio st={readStyle(p)} />
           {!p.isMe && (
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <Pressable style={[p.followed ? s.outline : s.btn, { flex: 1 }]} onPress={() => void toggle()}>
