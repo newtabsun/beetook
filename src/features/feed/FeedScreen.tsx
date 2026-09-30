@@ -1,8 +1,9 @@
 import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Dimensions, Share, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { addComment, fetchComments, fetchFeed, formatNum, recordShare, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
+import { ShareSheet, OwnerSheet } from './VideoSheets';
+import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { addComment, fetchComments, fetchFeed, formatNum, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, PostOptions } from '../social/Sheets';
 import { colors } from '../../theme';
@@ -51,15 +52,16 @@ function Rail({ children, label, onPress, a11y, testID }: { children: ReactNode;
 const TABS = ['Following', 'For You', 'Market'] as const;
 type FeedTab = typeof TABS[number];
 
-const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; height: number; onUser: (id: string) => void; onSound: (s: string) => void; me?: string }) {
+export const Card = memo(function Card({ p: initial, height, onUser, onSound, me, onDuet, onRemoved }: { p: Post; height: number; onUser: (id: string) => void; onSound: (s: string) => void; me?: string; onDuet?: () => void; onRemoved?: (id: string) => void }) {
+  const [p, setP] = useState(initial);
   const [opts, setOpts] = useState(false);
+  const [owner, setOwner] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [boost, setBoost] = useState(false);
   const [shares, setShares] = useState(p.share_count ?? 0);
+  const [gone, setGone] = useState(false);
   useEffect(() => { recordView(p.id).catch(() => undefined); }, [p.id]);
-  const share = async () => {
-    try { await Share.share({ message: `${p.caption}\n${p.media_urls[0] ?? ''}` }); setShares((n) => n + 1); await recordShare(p.id); }
-    catch (e) { setShares((n) => n - 1); notify('Error', (e as Error).message); }
-  };
+  const mine = p.user_id === me;
   const [liked, setLiked] = useState(!!p.liked);
   const [saved, setSaved] = useState(!!p.saved);
   const [likes, setLikes] = useState(p.like_count);
@@ -83,6 +85,7 @@ const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; h
     try { await setFollow(p.user_id, true); } catch (e) { setFollowed(false); notify('Error', (e as Error).message); }
   };
   const name = p.author?.display_name || p.author?.username || 'user';
+  if (gone) return <View style={{ height, alignItems: 'center', justifyContent: 'center' }}><Text style={s.endT}>Video deleted</Text></View>;
   return (
     <View style={{ height }}>
       {p.kind === 'photos'
@@ -99,10 +102,12 @@ const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; h
           )}
         </View>
         <Rail label={formatNum(likes)} a11y="Like" onPress={() => void react('like')}><Icon name="heart" size={30} color={liked ? '#FF2D55' : '#fff'} fill={liked ? '#FF2D55' : 'none'} /></Rail>
-        <Rail label={formatNum(comments)} a11y="Comments" onPress={() => setOpen(true)}><Icon name="comment" size={30} fill="rgba(255,255,255,0.1)" /></Rail>
+        <Rail label={formatNum(comments)} a11y="Comments" onPress={() => (p.allow_comments === false && !mine ? notify('Comments are turned off for this video') : setOpen(true))}><Icon name="comment" size={30} fill="rgba(255,255,255,0.1)" /></Rail>
         <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={30} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
-        <Rail label={formatNum(shares)} a11y="Share" onPress={() => void share()}><Icon name="share" size={30} strokeWidth={2.5} flip /></Rail>
-        <Rail label="" a11y="More options" testID="post-options" onPress={() => setOpts(true)}><Icon name="more" size={28} /></Rail>
+        <Rail label={formatNum(shares)} a11y="Share" onPress={() => setShareOpen(true)}><Icon name="share" size={30} strokeWidth={2.5} flip /></Rail>
+        {mine
+          ? <Pressable accessibilityLabel="Video options" testID="owner-options" onPress={() => setOwner(true)} style={s.moreBtn}><Icon name="more" size={20} /></Pressable>
+          : <Rail label="" a11y="More options" testID="post-options" onPress={() => setOpts(true)}><Icon name="more" size={28} /></Rail>}
         <Pressable accessibilityLabel="Open sound" onPress={() => onSound(soundOf(p))} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
       </View>
       <View style={s.meta}>
@@ -113,11 +118,13 @@ const Card = memo(function Card({ p, height, onUser, onSound, me }: { p: Post; h
       {open && <Comments post={p} onClose={() => setOpen(false)} onAdded={() => setComments((n) => n + 1)} />}
       {opts && <PostOptions post={p} isMine={p.user_id === me} onClose={() => setOpts(false)} onBoost={() => { setOpts(false); setBoost(true); }} onSound={() => { setOpts(false); onSound(soundOf(p)); }} />}
       {boost && <BoostSheet post={p} onClose={() => setBoost(false)} />}
+      {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} onBoost={mine ? () => setBoost(true) : undefined} onDuet={onDuet} />}
+      {owner && <OwnerSheet post={p} onClose={() => setOwner(false)} onChange={setP} onDeleted={() => { setGone(true); onRemoved?.(p.id); }} />}
     </View>
   );
 });
 
-export function FeedScreen({ onUser, onSound }: { onUser: (id: string) => void; onSound: (s: string) => void }) {
+export function FeedScreen({ onUser, onSound, onDuet }: { onUser: (id: string) => void; onSound: (s: string) => void; onDuet?: () => void }) {
   const [me, setMe] = useState<string>();
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
   const [h, setH] = useState(0);
@@ -154,7 +161,7 @@ export function FeedScreen({ onUser, onSound }: { onUser: (id: string) => void; 
           <View style={s.center}><Text style={s.err}>{err}</Text><Pressable style={s.retry} onPress={() => { setLoading(true); void load(true).finally(() => setLoading(false)); }}><Text style={s.retryT}>Try again</Text></Pressable></View>
         ) : h > 0 && (
           <FlatList data={shown} keyExtractor={(v) => v.id} pagingEnabled showsVerticalScrollIndicator={false}
-            renderItem={({ item }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} />}
+            renderItem={({ item }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} onDuet={onDuet} />}
             getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
             windowSize={3} initialNumToRender={2} maxToRenderPerBatch={2} removeClippedSubviews
             onEndReachedThreshold={1.5} onEndReached={() => { if (more && !refreshing) void load(false); }}
@@ -215,6 +222,7 @@ const s = StyleSheet.create({
   avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   avatarT: { color: '#000', fontWeight: '900', fontSize: 18 },
   act: { alignItems: 'center', gap: 2 },
+  moreBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
   actI: { fontSize: 28 },
   actN: { color: '#fff', fontSize: 12, fontWeight: '700' },
   meta: { position: 'absolute', left: 12, right: 80, bottom: 18, gap: 4 },

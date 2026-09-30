@@ -14,7 +14,7 @@ export interface Post {
   sound_name?: string | null; boosted_until?: string | null;
   caption_html?: string; thumbnail_url?: string | null; privacy?: 'everyone' | 'friends' | 'only_me';
   allow_download?: boolean; allow_comments?: boolean; allow_duet?: boolean; age_restricted?: boolean; location?: string;
-  liked?: boolean; saved?: boolean;
+  liked?: boolean; saved?: boolean; pinned?: boolean;
 }
 export interface Comment { id: string; body: string; created_at: string; user_id: string; author?: { username: string | null } | null }
 export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2'; host?: { display_name: string | null; username: string | null } | null }
@@ -44,14 +44,24 @@ async function attachAuthors<X extends { user_id: string }>(rows: X[]): Promise<
   return rows.map((r) => ({ ...r, author: map.get(r.user_id) ?? null }));
 }
 
+export async function attachPostAuthors(rows: Post[]): Promise<Post[]> { return attachAuthors(rows); }
+
 /** Feed page (cursor = publish_at of last item). */
 export async function fetchFeed(before?: string): Promise<Post[]> {
-  let q = supabase.from(T.posts).select('*').in('status', ['published', 'scheduled'])
-    .lte('publish_at', new Date().toISOString()).order('publish_at', { ascending: false }).limit(PAGE);
-  if (before) q = q.lt('publish_at', before);
-  const rows = must(await q) as Post[];
-  const withAuthors = await attachAuthors(rows);
   const { data: { session } } = await supabase.auth.getSession();
+  const me = session?.user.id;
+  let q = supabase.from(T.posts).select('*').in('status', ['published', 'scheduled'])
+    .lte('publish_at', new Date().toISOString()).order('publish_at', { ascending: false }).limit(PAGE)
+    .or(`privacy.is.null,privacy.neq.only_me${me ? `,user_id.eq.${me}` : ''}`);
+  if (before) q = q.lt('publish_at', before);
+  let rows = must(await q) as Post[];
+  // "Friends/Followers" posts are shown only to the author's followers.
+  const friendsOnly = [...new Set(rows.filter((r) => r.privacy === 'friends' && r.user_id !== me).map((r) => r.user_id))];
+  if (friendsOnly.length) {
+    const ok = new Set(me ? await fetchFollowing(friendsOnly) : []);
+    rows = rows.filter((r) => r.privacy !== 'friends' || r.user_id === me || ok.has(r.user_id));
+  }
+  const withAuthors = await attachAuthors(rows);
   if (!session || !rows.length) return withAuthors;
   const ids = rows.map((r) => r.id);
   const [likes, saves] = await Promise.all([
@@ -131,7 +141,27 @@ export async function fetchMyPosts(status: Post['status']): Promise<Post[]> {
   const me = await uid();
   return must(await supabase.from(T.posts).select('*').eq('user_id', me).eq('status', status).order('created_at', { ascending: false }).limit(50)) as Post[];
 }
-export async function deletePost(id: string) { must(await supabase.from(T.posts).delete().eq('id', id)); }
+export async function deletePost(id: string) {
+  const rows = must(await supabase.from(T.posts).delete().eq('id', id).select('id')) as { id: string }[];
+  if (!rows.length) throw new Error('Only the owner can delete this video');
+}
+export const MAX_PINS = 3;
+export type PostPatch = Partial<Pick<Post, 'caption' | 'caption_html' | 'privacy' | 'allow_comments' | 'allow_download' | 'allow_duet' | 'pinned'>>;
+/** Owner-only edit; RLS rejects others (0 rows updated → error). */
+export async function updatePostFields(id: string, patch: PostPatch) {
+  const me = await uid();
+  const rows = must(await supabase.from(T.posts).update(patch).eq('id', id).eq('user_id', me).select('id')) as { id: string }[];
+  if (!rows.length) throw new Error('Only the owner can edit this video');
+}
+export async function setPinned(id: string, on: boolean) {
+  if (on) {
+    const me = await uid();
+    const { count, error } = await supabase.from(T.posts).select('id', { count: 'exact', head: true }).eq('user_id', me).eq('pinned', true);
+    if (error) throw new Error(error.message);
+    if ((count ?? 0) >= MAX_PINS) throw new Error(`You can pin up to ${MAX_PINS} videos`);
+  }
+  await updatePostFields(id, { pinned: on });
+}
 
 export async function fetchMyProfile(): Promise<Profile | null> {
   const me = await uid();
@@ -371,7 +401,8 @@ export async function recordView(postId: string) {
 }
 export async function recordShare(postId: string) {
   const me = await uid();
-  must(await supabase.from(T.shares).insert({ post_id: postId, user_id: me }));
+  const r = await supabase.from(T.shares).insert({ post_id: postId, user_id: me });
+  if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
 }
 /** Gift catalogue; prices are enforced again by the send_gift RPC. */
 export const GIFTS = [

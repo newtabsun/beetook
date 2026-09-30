@@ -12,6 +12,7 @@ import { supabase } from '../../lib/supabase';
 import { APP_VERSION, type MenuSheet } from './ProfileMenuSheets';
 import { MarqueeRich, RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { PublicId } from '../../components/PublicId';
+import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 import { linkHref, readStyle, telHref, writeStyle, type ActionButton, type ProfileStyle } from '../../lib/profileStyle';
 
 export function ActionButtons({ buttons, onEmpty }: { buttons: ActionButton[]; onEmpty?: () => void }) {
@@ -72,12 +73,13 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<PTab>('videos');
   const [posts, setPosts] = useState<Post[] | null>(null);
+  const [playAt, setPlayAt] = useState<number | null>(null);
 
   useEffect(() => { fetchMyProfile().then(setP).catch((e: Error) => setErr(e.message)); }, []);
   useEffect(() => {
     setPosts(null);
     const q = tab === 'videos' ? fetchMyPosts('published') : tab === 'private' ? fetchMyPosts('draft') : fetchReactedPosts(tab === 'liked' ? 'like' : 'save');
-    q.then(setPosts).catch(() => setPosts([]));
+    q.then((r) => setPosts(tab === 'videos' ? [...r].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)) : r)).catch(() => setPosts([]));
   }, [tab]);
 
   const pickAvatar = async () => {
@@ -159,17 +161,22 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
               </View>
             ) : (
               <View style={s.pgrid}>
-                {posts.map((x) => (
-                  <View key={x.id} style={s.cell}>
+                {posts.map((x, i) => (
+                  <Pressable key={x.id} style={s.cell} accessibilityLabel="Open video" onPress={() => setPlayAt(i)}>
                     {x.media_urls[0] ? <Image source={{ uri: x.media_urls[0] }} style={StyleSheet.absoluteFill} /> : null}
                     <View style={s.cellV}><Icon name="play" size={11} color="#fff" fill="#fff" /><Text style={s.cellT}>{formatNum(x.view_count ?? 0)}</Text></View>
-                  </View>
+                    {x.pinned && <View style={[s.cellV, { top: 4, bottom: undefined, backgroundColor: O, borderRadius: 4, paddingHorizontal: 4 }]}><Text style={[s.cellT, { color: '#000' }]}>Pinned</Text></View>}
+                  </Pressable>
                 ))}
               </View>
             )}
           </>
         )}
       </ScrollView>
+      {playAt !== null && posts && posts.length > 0 && (
+        <FullscreenPlayer posts={posts} index={playAt} onClose={() => setPlayAt(null)}
+          onRemoved={(id) => setPosts((l) => l && l.filter((x) => x.id !== id))} />
+      )}
 
       {menu && (
         <Pressable style={s.sheetBg} onPress={() => setMenu(false)}>
