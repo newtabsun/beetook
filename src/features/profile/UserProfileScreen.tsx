@@ -62,14 +62,14 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
     <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Pressable onPress={onBack}><Text style={s.back}>Back</Text></Pressable>
-        {p ? <View style={{ flex: 1, alignItems: 'center', marginRight: 40 }}><RichTextView html={readStyle(p).nameHtml || p.display_name || p.username} style={s.name} numberOfLines={1} /></View> : null}
+        {p ? <View style={{ flex: 1, alignItems: 'center', marginRight: 40 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><RichTextView html={readStyle(p).nameHtml || p.display_name || p.username} style={s.name} numberOfLines={1} /><VipTag id={p.id} /></View></View> : null}
       </View>
       {!p && !err && <ActivityIndicator color={colors.primary} />}
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
       {p && (
         <View style={s.card}>
           <View style={{ alignSelf: 'center' }}><VipAvatar userId={p.id} uri={p.avatar_url} name={p.display_name || p.username} size={84} color={colors.primary} /></View>
-          <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6 }}><Text style={[s.name, { textAlign: 'center' }]}>@<RichTextView html={readStyle(p).usernameHtml} style={s.name} /></Text><VipTag id={p.id} /></View>
+          <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6 }}><Text style={[s.name, { textAlign: 'center' }]}>@<RichTextView html={readStyle(p).usernameHtml} style={s.name} /></Text></View>
           <PublicId p={p} />
           <Stats p={p} />
           <ActionButtons buttons={readStyle(p).actionButtons} />

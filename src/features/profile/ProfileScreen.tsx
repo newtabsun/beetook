@@ -122,7 +122,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.content}>
         <View style={s.bar}>
           <Pressable accessibilityLabel="Edit profile" style={s.hBtn} onPress={openEdit}><Icon name="pencil" size={16} color={O} /></Pressable>
-          {st ? <RichTextView html={st.nameHtml || name} style={s.barT} numberOfLines={1} /> : <Text style={s.barT}>Profile</Text>}
+          {st ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}><RichTextView html={st.nameHtml || name} style={s.barT} numberOfLines={1} />{vip && <VipBadge />}</View> : <Text style={s.barT}>Profile</Text>}
           <Pressable accessibilityLabel="Menu" style={s.hBtn} onPress={() => setMenu(true)}><Icon name="menu" size={16} color={O} /></Pressable>
         </View>
         {!p && !err && <ActivityIndicator color={O} />}
@@ -131,7 +131,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
           <>
             <View style={{ alignItems: 'center' }}>
               <VipAvatar userId={p.id} uri={p.avatar_url} name={initials(name)} size={96} />
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.name}>@<RichTextView html={st.usernameHtml} style={s.name} /></Text>{vip && <VipBadge />}</View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.name}>@<RichTextView html={st.usernameHtml} style={s.name} /></Text></View>
               <PublicId p={p} />
               <View style={s.stats}>
                 {stats.map(([l, n], i) => (

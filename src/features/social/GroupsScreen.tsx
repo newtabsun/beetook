@@ -1,6 +1,6 @@
 // Groups parity with legacy web GroupsView: tabs, VIP create with photo/description/fees, paid join,
 // realtime chat with photo + voice media, owner earnings and settings. Fees are charged server-side.
-import { VipAvatar } from '../../components/Vip';
+import { VipAvatar, VipTag } from '../../components/Vip';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -203,7 +203,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
                 <View key={m.id} style={{ flexDirection: 'row', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 8 }}>
                   {!mine && <VipAvatar userId={m.user_id} uri={m.author?.avatar_url} name={who} size={s.mAv.width as number} color={A} />}
                   <View style={mine ? s.bMine : s.bOther}>
-                    {!mine && <Text style={s.author}>{who}</Text>}
+                    {!mine && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.author}>{who}</Text><VipTag id={m.user_id} /></View>}
                     {m.kind === 'photo' && !!m.media && <Image source={{ uri: m.media }} style={s.mImg} accessibilityLabel="Shared photo" />}
                     {m.kind === 'voice' && !!m.media && <VoiceNote uri={m.media} mine={mine} />}
                     {!!m.body && <Text style={{ color: mine ? '#000' : '#fff', fontSize: 14 }}>{m.body}</Text>}

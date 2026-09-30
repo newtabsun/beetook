@@ -1,5 +1,5 @@
 import { SvgXml } from 'react-native-svg';
-import { VipAvatar } from '../../components/Vip';
+import { VipAvatar, VipTag } from '../../components/Vip';
 import { GAME_SVG } from '../../assets/liveGames';
 import { AppModal } from '../../components/AppModal';
 // Live room (host + viewer) — mirrors app/frontend/src/components/LiveRoomView.tsx, backed by Supabase.
@@ -452,7 +452,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         <View style={s.hostPill}>
           <Avatar p={host} size={36} />
           <View style={{ flexShrink: 1 }}>
-            <Text style={s.hostN} numberOfLines={1}>{hostName}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={[s.hostN, { flexShrink: 1 }]} numberOfLines={1}>{hostName}</Text><VipTag id={host?.id} /></View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Icon name="heart" size={11} color={RED} fill={RED} /><Text style={s.rowS}>{formatNum(likes)} · {formatNum(followers)}</Text>
             </View>
@@ -491,7 +491,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         <View style={{ marginTop: 40, alignItems: 'center' }}>
           <View style={s.bigAv}><Avatar p={host} size={112} /></View>
           {seats[0]?.muted && <View style={[s.dot, { width: 28, height: 28, borderRadius: 14, top: 84, left: '58%', backgroundColor: RED }]}><Icon name="micOff" size={16} /></View>}
-          <Text style={[s.hostN, { marginTop: 12, fontSize: 14 }]}>{hostName}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 }}><Text style={[s.hostN, { fontSize: 14 }]}>{hostName}</Text><VipTag id={host?.id} /></View>
         </View>
       ) : null}
       {!seated && (state?.fs_split
@@ -513,7 +513,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         {comments ? messages.map((m) => (
           <View key={m.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
             <Avatar p={people[m.user_id]} size={24} />
-            <View style={[s.chatName, m.user_id === me && { backgroundColor: OR }]}><Text style={[s.chatNameT, m.user_id === me && { color: '#000' }]}>{m.user_id === me ? 'you' : people[m.user_id]?.username ?? 'user'}</Text></View>
+            <View style={[s.chatName, m.user_id === me && { backgroundColor: OR }]}><Text style={[s.chatNameT, m.user_id === me && { color: '#000' }]}>{m.user_id === me ? 'you' : people[m.user_id]?.username ?? 'user'}</Text></View><VipTag id={m.user_id} />
             <View style={{ flex: 1 }}><RichTextView html={m.payload} style={s.chatT} /></View>
           </View>
         )) : <Text style={s.rowS}>Comments are turned off.</Text>}

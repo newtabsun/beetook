@@ -1,4 +1,4 @@
-import { VipAvatar, VipBadge, useIsVip } from '../../components/Vip';
+import { VipAvatar, VipBadge, VipTag, useIsVip } from '../../components/Vip';
 import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
@@ -113,7 +113,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         <Pressable accessibilityLabel="Open sound" onPress={() => onSound(soundOf(p))} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
       </View>
       <View style={s.meta}>
-        <Text style={s.user} onPress={() => onUser(p.user_id)}>@{p.author?.username ?? 'user'}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.user} onPress={() => onUser(p.user_id)}>@{p.author?.username ?? 'user'}</Text><VipTag id={p.user_id} /></View>
         <Text style={s.cap}>{p.caption}</Text>
         <Pressable style={s.soundRow} onPress={() => onSound(soundOf(p))}><Icon name="music" size={13} /><Text style={s.soundT} numberOfLines={1}>{soundOf(p)}</Text></Pressable>
       </View>

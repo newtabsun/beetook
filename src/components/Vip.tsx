@@ -83,17 +83,22 @@ export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip }: {
   );
 }
 
-/** Crown icon + "VIP" text after the username — no box. */
+/** Orange pill: black crown + black "VIP", placed beside the display name. */
 export function VipBadge(): ReactNode {
   return (
     <View testID="vip-badge" style={b.wrap}>
-      <Icon name="crown" size={13} color="#FFC400" />
+      <Icon name="crown" size={12} color="#000" />
       <Text style={b.t}>VIP</Text>
     </View>
   );
 }
 
 const b = StyleSheet.create({
-  wrap: { flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'center' },
-  t: { color: '#FFC400', fontSize: 11, fontWeight: '800' },
+  wrap: { flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'center', backgroundColor: '#FF8C00', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
+  t: { color: '#000', fontSize: 11, fontWeight: '800' },
 });
+
+/** Shared: shows the orange VIP label only when user `id` is VIP (batched vip_ids). */
+export function VipTag({ id }: { id?: string | null }): ReactNode {
+  return useIsVip(id) ? <VipBadge /> : null;
+}

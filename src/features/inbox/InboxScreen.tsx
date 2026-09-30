@@ -1,5 +1,5 @@
 // Inbox: Messages + Activity tabs backed by Supabase (messages, notifications).
-import { VipAvatar } from '../../components/Vip';
+import { VipAvatar, VipTag } from '../../components/Vip';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -49,7 +49,7 @@ function Thread({ peer, onBack, onUser }: { peer: Peer; onBack: () => void; onUs
         <Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={22} /></Pressable>
         <Pressable onPress={() => onUser?.(peer.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Avatar name={whoName(peer)} id={peer.id} />
-          <View><Text style={s.name}>{whoName(peer)}</Text>{!!peer.username && <Text style={s.muted}>@{peer.username}</Text>}</View>
+          <View><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.name}>{whoName(peer)}</Text><VipTag id={peer.id} /></View>{!!peer.username && <Text style={s.muted}>@{peer.username}</Text>}</View>
         </Pressable>
       </View>
       <State loading={msgs === null} error={error} empty={msgs?.length === 0 && 'Send a message to start the conversation.'} />
@@ -106,7 +106,7 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
           <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (
             <Pressable style={s.row} onPress={() => setOpen(item.peer)}>
               <Avatar name={whoName(item.peer)} id={item.peer.id} />
-              <View style={{ flex: 1 }}><Text style={s.name}>{whoName(item.peer)}</Text><Text style={s.muted} numberOfLines={1}>{item.last.recipient_id === item.peer.id ? 'You: ' : ''}{item.last.body}</Text></View>
+              <View style={{ flex: 1 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.name} numberOfLines={1}>{whoName(item.peer)}</Text><VipTag id={item.peer.id} /></View><Text style={s.muted} numberOfLines={1}>{item.last.recipient_id === item.peer.id ? 'You: ' : ''}{item.last.body}</Text></View>
               <View style={{ alignItems: 'flex-end', gap: 4 }}>
                 <Text style={s.muted}>{ago(item.last.created_at)}</Text>
                 {item.unread > 0 && <Text style={s.badge}>{item.unread}</Text>}
