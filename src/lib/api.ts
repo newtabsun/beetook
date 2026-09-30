@@ -310,9 +310,83 @@ export async function fetchSoundPosts(sound: string): Promise<Post[]> {
   const rows = must(await supabase.from(T.posts).select('*').eq('status', 'published').eq('sound_name', sound).order('publish_at', { ascending: false }).limit(60)) as Post[];
   return attachAuthors(rows);
 }
-export interface LiveEvent { id: number; user_id: string; kind: 'sticker' | 'gift'; payload: string; created_at: string }
+export type LiveEventKind = 'sticker' | 'gift' | 'comment' | 'like' | 'request' | 'decline' | 'kick' | 'invite' | 'share';
+export interface LiveEvent { id: number; user_id: string; kind: LiveEventKind; payload: string; created_at: string }
 export async function fetchLiveEvents(roomId: string): Promise<LiveEvent[]> {
-  return must(await supabase.from(T.liveEvents).select('*').eq('room_id', roomId).order('created_at', { ascending: false }).limit(30)) as LiveEvent[];
+  return must(await supabase.from(T.liveEvents).select('*').eq('room_id', roomId).order('created_at', { ascending: false }).limit(200)) as LiveEvent[];
+}
+export async function postLiveEvent(roomId: string, kind: LiveEventKind, payload: string) {
+  const me = await uid();
+  must(await supabase.from(T.liveEvents).insert({ room_id: roomId, user_id: me, kind, payload: payload.slice(0, 2000) }));
+}
+export interface LiveSeat { room_id: string; idx: number; user_id: string | null; muted: boolean; cam_off: boolean; locked: boolean }
+export interface LiveViewer { room_id: string; user_id: string; joined_at: string; last_seen: string; kicked: boolean }
+export interface LiveRoomState {
+  allow_comments: boolean; allow_gifts: boolean; auto_accept: boolean; fs_split: boolean; paused: boolean;
+  peak_viewers: number; is_live: boolean; stickers: { id: number; text: string; x: number; y: number }[];
+}
+export type MiniProfile = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'>;
+export async function fetchRoomState(roomId: string): Promise<LiveRoomState> {
+  return must(await supabase.from(T.live).select('allow_comments,allow_gifts,auto_accept,fs_split,paused,peak_viewers,is_live,stickers').eq('id', roomId).single()) as LiveRoomState;
+}
+export async function updateRoom(roomId: string, patch: Partial<LiveRoomState>) {
+  must(await supabase.from(T.live).update(patch).eq('id', roomId));
+}
+export async function fetchSeats(roomId: string): Promise<LiveSeat[]> {
+  return must(await supabase.from(T.liveSeats).select('*').eq('room_id', roomId).order('idx')) as LiveSeat[];
+}
+export async function patchSeat(roomId: string, idx: number, patch: Partial<Pick<LiveSeat, 'user_id' | 'muted' | 'cam_off' | 'locked'>>) {
+  must(await supabase.from(T.liveSeats).update(patch).eq('room_id', roomId).eq('idx', idx));
+}
+/** Host takes seat 0 and creates the 9 guest seats. */
+export async function initSeats(roomId: string) {
+  const me = await uid();
+  const rows = Array.from({ length: 10 }, (_, idx) => ({ room_id: roomId, idx, user_id: idx === 0 ? me : null }));
+  must(await supabase.from(T.liveSeats).upsert(rows, { onConflict: 'room_id,idx', ignoreDuplicates: true }));
+}
+export async function heartbeatViewer(roomId: string): Promise<boolean> {
+  const me = await uid();
+  const cur = (await supabase.from(T.liveViewers).select('kicked').eq('room_id', roomId).eq('user_id', me).maybeSingle()).data as { kicked: boolean } | null;
+  if (cur?.kicked) return false;
+  if (cur) must(await supabase.from(T.liveViewers).update({ last_seen: new Date().toISOString() }).eq('room_id', roomId).eq('user_id', me));
+  else must(await supabase.from(T.liveViewers).insert({ room_id: roomId, user_id: me }));
+  return true;
+}
+export async function leaveViewer(roomId: string) {
+  const me = await uid();
+  await supabase.from(T.liveViewers).delete().eq('room_id', roomId).eq('user_id', me);
+}
+export async function fetchViewers(roomId: string): Promise<LiveViewer[]> {
+  const since = new Date(Date.now() - 45_000).toISOString();
+  return must(await supabase.from(T.liveViewers).select('*').eq('room_id', roomId).eq('kicked', false).gte('last_seen', since)) as LiveViewer[];
+}
+export async function kickViewer(roomId: string, userId: string) {
+  must(await supabase.from(T.liveViewers).upsert({ room_id: roomId, user_id: userId, kicked: true }, { onConflict: 'room_id,user_id' }));
+}
+export async function fetchRoomGifts(roomId: string): Promise<{ sender_id: string; recipient_id: string; coins: number; qty: number }[]> {
+  return must(await supabase.from(T.gifts).select('sender_id,recipient_id,coins,qty').eq('room_id', roomId)) as { sender_id: string; recipient_id: string; coins: number; qty: number }[];
+}
+export async function fetchMiniProfiles(ids: string[]): Promise<Record<string, MiniProfile>> {
+  const u = [...new Set(ids.filter(Boolean))];
+  if (!u.length) return {};
+  const rows = must(await supabase.from(T.profiles).select('id,username,display_name,avatar_url').in('id', u)) as MiniProfile[];
+  return Object.fromEntries(rows.map((r) => [r.id, r]));
+}
+export async function fetchFollowing(ids: string[]): Promise<string[]> {
+  const me = await uid();
+  if (!ids.length) return [];
+  return (must(await supabase.from(T.follows).select('following_id').eq('follower_id', me).in('following_id', ids)) as { following_id: string }[]).map((r) => r.following_id);
+}
+export async function fetchFriends(): Promise<MiniProfile[]> {
+  const me = await uid();
+  const ids = (must(await supabase.from(T.follows).select('following_id').eq('follower_id', me).limit(30)) as { following_id: string }[]).map((r) => r.following_id);
+  return Object.values(await fetchMiniProfiles(ids));
+}
+export async function fetchLiveCounts(roomIds: string[]): Promise<Record<string, number>> {
+  if (!roomIds.length) return {};
+  const since = new Date(Date.now() - 45_000).toISOString();
+  const rows = must(await supabase.from(T.liveViewers).select('room_id').in('room_id', roomIds).eq('kicked', false).gte('last_seen', since)) as { room_id: string }[];
+  return rows.reduce<Record<string, number>>((m, r) => ({ ...m, [r.room_id]: (m[r.room_id] ?? 0) + 1 }), {});
 }
 export async function sendSticker(roomId: string, sticker: string) {
   const me = await uid();

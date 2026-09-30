@@ -4,6 +4,7 @@ const pw = createRequire('/tmp/pw/package.json')('playwright');
 const steps = JSON.parse(process.argv[2] || '[]');
 const b = await pw.chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+if (process.env.VIP) await ctx.addInitScript(() => localStorage.setItem('beetook_vip', JSON.stringify({ expiresAt: Date.now() + 864e5 })));
 const pg = await ctx.newPage();
 pg.on('pageerror', (e) => console.log('PAGEERR', e.message));
 await pg.goto(process.env.URL || 'http://127.0.0.1:5199/', { waitUntil: 'networkidle' });

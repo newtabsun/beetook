@@ -1,0 +1,730 @@
+// Live room (host + viewer) — mirrors app/frontend/src/components/LiveRoomView.tsx, backed by Supabase.
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
+import {
+  GIFTS, endLiveRoom, fetchFriends, fetchFollowing, fetchLiveEvents, fetchMiniProfiles, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
+  fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
+  type LiveEvent, type LiveRoom, type LiveRoomState, type LiveSeat, type LiveViewer, type MiniProfile,
+} from '../../lib/api';
+import { notify } from '../../lib/notify';
+import { Icon, type IconName } from '../../components/Icons';
+import { RichTextInput, RichTextView } from '../../components/RichText';
+import { colors } from '../../theme';
+import { CarRacingScreen } from '../games/CarRacingScreen';
+
+const OR = colors.primary;
+const RED = '#FF3B30';
+const LIVE_GAMES: { name: string; icon: IconName }[] = [
+  { name: 'Front War', icon: 'flag' }, { name: 'Car Racing', icon: 'car' }, { name: 'Motor Racing', icon: 'rocket' },
+  { name: 'Marathon', icon: 'flame' }, { name: 'Boxing Match', icon: 'thumbs' }, { name: 'Shootout', icon: 'target' },
+  { name: 'Number Spin', icon: 'coin' }, { name: 'Fast Tap', icon: 'star' }, { name: 'Gift Bomb', icon: 'gift' },
+];
+const RANK = ['#FFD54A', '#CFD8DC', '#D08A4E'];
+const clip10 = (s: string) => { const c = Array.from(s); return c.length > 10 ? `${c.slice(0, 10).join('')}…` : s; };
+const nameOf = (p?: MiniProfile) => p?.display_name || p?.username || 'User';
+const handleOf = (p?: MiniProfile) => `@${p?.username || 'user'}`;
+
+type Sheet =
+  | { kind: 'seat'; index: number } | { kind: 'gift'; index: number } | { kind: 'viewers' } | { kind: 'invite'; index: number }
+  | { kind: 'confirm'; title: string; body: string; action: string; run: () => void } | { kind: 'more' };
+type Panel = null | 'gift' | 'guest' | 'game' | 'settings' | 'share';
+
+function Action({ icon, label, badge, active, danger, fill, onPress }: { icon: IconName; label: string; badge?: number; active?: boolean; danger?: boolean; fill?: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityLabel={label} onPress={onPress} style={[s.act, danger ? s.actDanger : active ? s.actOn : null]}>
+      <Icon name={icon} size={19} color={danger ? '#FF6B5E' : active ? OR : fill ?? '#fff'} fill={fill ?? 'none'} />
+      {badge ? <View style={s.badge}><Text style={s.badgeT}>{badge}</Text></View> : null}
+    </Pressable>
+  );
+}
+
+function BottomSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={s.backdrop} onPress={onClose} />
+      <View style={s.sheet}><View style={s.grab} /><ScrollView showsVerticalScrollIndicator={false}>{children}</ScrollView></View>
+    </Modal>
+  );
+}
+
+function Item({ icon, label, danger, onPress }: { icon: IconName; label: string; danger?: boolean; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={s.item}>
+      <View style={[s.itemIc, danger && { backgroundColor: 'rgba(255,59,48,0.15)' }]}><Icon name={icon} size={16} color={danger ? '#FF6B5E' : '#fff'} /></View>
+      <Text style={[s.itemT, danger && { color: '#FF6B5E' }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function Toggle({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable accessibilityLabel={label} onPress={onPress} style={s.tog}>
+      <Text style={s.togT}>{label}</Text>
+      <View style={[s.sw, on && { backgroundColor: OR }]}><View style={[s.knob, on && { transform: [{ translateX: 16 }] }]} /></View>
+    </Pressable>
+  );
+}
+
+const Avatar = ({ p, size, name }: { p?: MiniProfile; size: number; name?: string }) => p?.avatar_url
+  ? <Image source={{ uri: p.avatar_url }} style={{ width: size, height: size, borderRadius: size / 2 }} />
+  : <View style={[s.avBox, { width: size, height: size, borderRadius: size / 2 }]}><Text style={[s.avT, { fontSize: size * 0.4 }]}>{(name ?? nameOf(p)).charAt(0).toUpperCase()}</Text></View>;
+
+export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
+  const [me, setMe] = useState('');
+  const isHost = !!me && me === room.host_id;
+  const seated = room.layout === 'seats' || room.layout === 'seats2';
+  const mode = room.mode ?? 'video';
+
+  const [state, setState] = useState<LiveRoomState | null>(null);
+  const [seats, setSeats] = useState<LiveSeat[]>([]);
+  const [events, setEvents] = useState<LiveEvent[]>([]);
+  const [viewers, setViewers] = useState<LiveViewer[]>([]);
+  const [gifts, setGifts] = useState<{ sender_id: string; recipient_id: string; coins: number; qty: number }[]>([]);
+  const [people, setPeople] = useState<Record<string, MiniProfile>>({});
+  const [followers, setFollowers] = useState(0);
+  const [followed, setFollowed] = useState<string[]>([]);
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [composer, setComposer] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [giftQty, setGiftQty] = useState(1);
+  const [hearts, setHearts] = useState<{ id: number; x: number; y: number }[]>([]);
+  const [liked, setLiked] = useState(false);
+  const [racing, setRacing] = useState(false);
+  const [summary, setSummary] = useState<null | { secs: number }>(null);
+  const [friends, setFriends] = useState<MiniProfile[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [stickerText, setStickerText] = useState('');
+  const [moveFrom, setMoveFrom] = useState<number | null>(null);
+  const [giftFx, setGiftFx] = useState<{ idx: number; key: number } | null>(null);
+  const [kbd] = useState(0);
+  const seenInvite = useRef<number>(0);
+  const startedAt = useRef(new Date(room.created_at).getTime());
+
+  const load = useCallback(async () => {
+    const [st, se, ev, vw, gf] = await Promise.all([fetchRoomState(room.id), fetchSeats(room.id), fetchLiveEvents(room.id), fetchViewers(room.id), fetchRoomGifts(room.id)]);
+    setState(st); setSeats(se); setEvents(ev); setViewers(vw); setGifts(gf);
+    const ids = [room.host_id, ...se.map((x) => x.user_id ?? ''), ...ev.map((e) => e.user_id), ...vw.map((v) => v.user_id), ...gf.map((g) => g.sender_id)];
+    setPeople(await fetchMiniProfiles(ids));
+    return { st, se, vw };
+  }, [room.id, room.host_id]);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const id = await myId(); if (!alive) return; setMe(id);
+      if (id === room.host_id) await initSeats(room.id).catch(() => undefined);
+      await heartbeatViewer(room.id).catch(() => undefined);
+      const p = await fetchProfile(room.host_id).catch(() => null);
+      if (p) setFollowers(p.followers_count ?? 0);
+      setFollowed(await fetchFollowing([room.host_id]).catch(() => []));
+      await load().catch((e) => notify('Live', (e as Error).message));
+    })();
+    const t = setInterval(() => {
+      void heartbeatViewer(room.id).then((ok) => {
+        if (!ok) { notify('Removed', 'The host removed you from this live.'); onClose(); }
+      }).catch(() => undefined);
+      void load().catch(() => undefined);
+    }, 3000);
+    return () => { alive = false; clearInterval(t); void leaveViewer(room.id).catch(() => undefined); };
+  }, [room.id, room.host_id, load, onClose]);
+
+  const count = Math.max(viewers.length, 1);
+  useEffect(() => {
+    if (isHost && state && count > state.peak_viewers) void updateRoom(room.id, { peak_viewers: count }).catch(() => undefined);
+  }, [isHost, state, count, room.id]);
+
+  // Viewer: room ended by host → summary.
+  useEffect(() => { if (!isHost && state && !state.is_live && !summary) setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) }); }, [isHost, state, summary]);
+
+  const mySeat = seats.findIndex((x) => x.user_id === me && !!me);
+  const onSeat = mySeat >= 0;
+  const hasMic = isHost || onSeat;
+  const micOn = onSeat ? !seats[mySeat].muted : true;
+  const camOn = onSeat ? !seats[mySeat].cam_off : true;
+  const comments = state?.allow_comments ?? true;
+  const giftsOn = state?.allow_gifts ?? true;
+  const paused = state?.paused ?? false;
+  const likes = events.filter((e) => e.kind === 'like').length;
+  const messages = useMemo(() => events.filter((e) => e.kind === 'comment').slice(0, 40).reverse(), [events]);
+  const received = useMemo(() => gifts.reduce<Record<string, number>>((m, g) => ({ ...m, [g.recipient_id]: (m[g.recipient_id] ?? 0) + Number(g.coins) }), {}), [gifts]);
+  const giftsBy = useMemo(() => gifts.reduce<Record<string, number>>((m, g) => ({ ...m, [g.sender_id]: (m[g.sender_id] ?? 0) + Number(g.coins) }), {}), [gifts]);
+  const [giftBanner, setGiftBanner] = useState<string | null>(null);
+  const seenGifts = useRef<number | null>(null);
+  useEffect(() => {
+    if (seenGifts.current === null) { seenGifts.current = gifts.length; return; }
+    if (gifts.length <= seenGifts.current) return;
+    const fresh = gifts.slice(seenGifts.current); seenGifts.current = gifts.length;
+    const last = fresh[fresh.length - 1];
+    if (last.sender_id === me) return;
+    const seatIdx = seats.find((q) => q.user_id === last.recipient_id)?.idx ?? -1;
+    const key = Date.now();
+    if (seatIdx >= 0) { setGiftFx({ idx: seatIdx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
+    setGiftBanner(`🎁 ${nameOf(people[last.sender_id])} sent ${formatNum(Number(last.coins))} coins`);
+    setTimeout(() => setGiftBanner(null), 2500);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [gifts.length]);
+  const decided = new Set(events.filter((e) => e.kind === 'decline').map((e) => e.payload));
+  const seatedIds = new Set(seats.map((x) => x.user_id).filter(Boolean) as string[]);
+  const requests = [...new Set(events.filter((e) => e.kind === 'request').map((e) => e.user_id))].filter((u) => !decided.has(u) && !seatedIds.has(u) && viewers.some((v) => v.user_id === u));
+  const requested = events.some((e) => e.kind === 'request' && e.user_id === me);
+  const following = followed.includes(room.host_id);
+  const host = people[room.host_id];
+  const hostName = nameOf(host);
+
+  const run = (p: Promise<unknown>, ok?: string) => p.then(() => { if (ok) notify(ok); return load(); }).catch((e) => notify('Error', (e as Error).message));
+  const freeSeat = () => seats.findIndex((x) => x.idx > 0 && (seated || x.idx <= 8) && !x.user_id && !x.locked);
+  const confirm = (title: string, body: string, action: string, fn: () => void) => setSheet({ kind: 'confirm', title, body, action, run: fn });
+
+  const accept = (u: string) => {
+    const i = freeSeat();
+    if (i < 0) return notify('No free seat — unlock or free a seat first');
+    void run(patchSeat(room.id, seats[i].idx, { user_id: u, muted: false, cam_off: false }), `${nameOf(people[u])} joined seat ${seats[i].idx + 1}`);
+  };
+  // Host auto-accept.
+  useEffect(() => { if (isHost && state?.auto_accept && requests.length) accept(requests[0]); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, state?.auto_accept, requests.join()]);
+  // Viewer: host invitation → confirm.
+  useEffect(() => {
+    const inv = events.find((e) => e.kind === 'invite' && e.payload.startsWith(`${me}:`) && e.id > seenInvite.current);
+    if (!inv || onSeat || !me) return;
+    seenInvite.current = inv.id;
+    const idx = Number(inv.payload.split(':')[1]);
+    confirm('Seat invitation', `The host invited you to seat ${idx + 1}.`, 'Take seat', () => { setSheet(null); takeSeat(idx); });
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [events, me, onSeat]);
+
+  const takeSeat = (idx: number) => { setSheet(null); void run(patchSeat(room.id, idx, { user_id: me, muted: false, cam_off: false }), `You took seat ${idx + 1}`); };
+  const leaveSeat = () => { if (mySeat < 0) return; setSheet(null); void run(patchSeat(room.id, seats[mySeat].idx, { user_id: null, muted: false, cam_off: false }), 'You left the seat'); };
+  const requestSeat = () => { if (isHost || onSeat || requested) return; void run(postLiveEvent(room.id, 'request', ''), 'Seat request sent to the host'); };
+  const setMyMic = (on: boolean) => { if (mySeat >= 0) void run(patchSeat(room.id, seats[mySeat].idx, { muted: !on }), on ? 'Microphone on' : 'Microphone muted'); };
+  const setMyCam = (on: boolean) => { if (mySeat >= 0) void run(patchSeat(room.id, seats[mySeat].idx, { cam_off: !on }), on ? 'Camera on' : 'Camera off'); };
+  const toggleFollow = (u = room.host_id) => {
+    if (u === me) return;
+    const on = !followed.includes(u);
+    setFollowed((l) => (on ? [...l, u] : l.filter((x) => x !== u)));
+    if (u === room.host_id) setFollowers((n) => n + (on ? 1 : -1));
+    setFollow(u, on).then(() => notify(on ? `Following ${handleOf(people[u])}` : `Unfollowed ${handleOf(people[u])}`)).catch((e) => notify('Error', (e as Error).message));
+  };
+  const send = () => {
+    if (!draft.replace(/<[^>]+>/g, '').trim()) return;
+    const d = draft; setDraft('');
+    void run(postLiveEvent(room.id, 'comment', d));
+  };
+  const like = (x: number, y: number) => {
+    const id = Date.now() + Math.random();
+    setHearts((h) => [...h.slice(-14), { id, x, y }]);
+    setTimeout(() => setHearts((h) => h.filter((q) => q.id !== id)), 1100);
+    void postLiveEvent(room.id, 'like', '').then(load).catch(() => undefined);
+  };
+  const tapLike = (e: GestureResponderEvent) => like(e.nativeEvent.locationX, e.nativeEvent.locationY);
+  const doGift = (target: string, gid: string, idx: number) => {
+    if (target === me) return notify("You can't send a gift to yourself");
+    sendGift(target, gid, giftQty, room.id).then((r) => {
+      const g = GIFTS.find((x) => x.id === gid)!;
+      notify(`${g.name} ×${giftQty} sent to ${handleOf(people[target])} · ${r.spent} coins`);
+      if (idx >= 0) { const key = Date.now(); setGiftFx({ idx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
+      setGiftQty(1); return load();
+    }).catch((e) => notify('Gift failed', (e as Error).message));
+  };
+  const endLive = async () => {
+    setSheet(null); setPanel(null);
+    try {
+      await updateRoom(room.id, { peak_viewers: Math.max(state?.peak_viewers ?? 0, count) });
+      await endLiveRoom(room.id);
+      setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) });
+    } catch (e) { notify('Error', (e as Error).message); }
+  };
+  const leave = () => { if (onSeat) void patchSeat(room.id, seats[mySeat].idx, { user_id: null }).catch(() => undefined); onClose(); };
+  const setRoom = (patch: Partial<LiveRoomState>, msg?: string) => void run(updateRoom(room.id, patch), msg);
+
+  const onSeatTap = (idx: number) => {
+    const x = seats.find((q) => q.idx === idx); if (!x) return;
+    if (isHost && moveFrom !== null) {
+      if (moveFrom !== idx && idx !== 0) {
+        const a = seats.find((q) => q.idx === moveFrom)!;
+        void Promise.all([patchSeat(room.id, idx, { user_id: a.user_id, muted: a.muted, cam_off: a.cam_off }), patchSeat(room.id, moveFrom, { user_id: x.user_id, muted: x.muted, cam_off: x.cam_off })]).then(load);
+      }
+      return setMoveFrom(null);
+    }
+    if (isHost || x.user_id || (!x.locked && !onSeat) || x.user_id === me) return setSheet({ kind: 'seat', index: idx });
+    if (x.locked) notify('This seat is locked by the host');
+  };
+
+  const seatEl = (idx: number, o: { big?: boolean; tall?: boolean } = {}) => {
+    const x = seats.find((q) => q.idx === idx);
+    if (!x) return <View key={idx} style={[s.seat, o.tall ? { flex: 1 } : { aspectRatio: 1 }]} />;
+    const u = x.user_id ? people[x.user_id] : undefined;
+    const isMe = x.user_id === me;
+    return (
+      <Pressable key={idx} testID={`seat-${idx}`} accessibilityLabel={x.user_id ? `${nameOf(u)} seat` : x.locked ? 'Locked seat' : 'Empty seat'}
+        onPress={() => onSeatTap(idx)} onLongPress={() => isHost && idx > 0 && x.user_id && (setMoveFrom(idx), notify('Tap another seat to move this guest'))}
+        style={[s.seat, o.tall ? { flex: 1 } : { aspectRatio: 1 }, x.user_id ? s.seatOn : s.seatEmpty, moveFrom === idx && { borderColor: '#34D399', borderWidth: 2 }]}>
+        {x.user_id ? (
+          <>
+            <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
+            <View style={[s.pill, { position: 'absolute', right: 4, top: 20 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
+            {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
+            <View>
+              <Avatar p={u} size={o.big ? 56 : 36} />
+              {x.muted && <View style={[s.dot, { right: -2, backgroundColor: RED }]}><Icon name="micOff" size={10} /></View>}
+              {mode === 'video' && x.cam_off && <View style={[s.dot, { left: -2, backgroundColor: 'rgba(255,255,255,0.8)' }]}><Icon name="videoOff" size={10} color="#000" /></View>}
+            </View>
+            <View style={s.seatFoot}>
+              <View style={[s.pill, { flexShrink: 1 }]}><Text numberOfLines={1} style={[s.pillT, { fontSize: o.big ? 11 : 9 }]}>{nameOf(u)}</Text></View>
+              {!isMe && (
+                <Pressable accessibilityLabel={`Follow ${nameOf(u)}`} onPress={() => toggleFollow(x.user_id!)} style={[s.fBtn, followed.includes(x.user_id) && { backgroundColor: 'rgba(255,255,255,0.25)' }]}>
+                  <Icon name={followed.includes(x.user_id) ? 'check' : 'plus'} size={10} color={followed.includes(x.user_id) ? '#fff' : '#000'} strokeWidth={3} />
+                </Pressable>
+              )}
+            </View>
+            {giftFx?.idx === idx && <Text style={s.fx}>🎁</Text>}
+          </>
+        ) : x.locked ? (
+          <View style={[s.circle, { width: o.big ? 48 : 32, height: o.big ? 48 : 32, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Icon name="lock" size={o.big ? 20 : 14} color="rgba(255,255,255,0.5)" /></View>
+        ) : (
+          <View style={[s.circle, { width: o.big ? 48 : 32, height: o.big ? 48 : 32, borderWidth: 1, borderColor: 'rgba(255,165,0,0.6)', backgroundColor: 'rgba(255,165,0,0.15)' }]}><Icon name="plus" size={o.big ? 24 : 16} color={OR} strokeWidth={2.6} /></View>
+        )}
+      </Pressable>
+    );
+  };
+
+  const renderSheet = () => {
+    if (!sheet) return null;
+    const close = () => setSheet(null);
+    if (sheet.kind === 'confirm') return (
+      <BottomSheet onClose={close}>
+        <Text style={s.h}>{sheet.title}</Text><Text style={s.muted}>{sheet.body}</Text>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 20 }}>
+          <Pressable onPress={close} style={[s.btn, { backgroundColor: 'rgba(255,255,255,0.1)' }]}><Text style={s.btnW}>Cancel</Text></Pressable>
+          <Pressable onPress={sheet.run} style={[s.btn, { backgroundColor: RED }]}><Text style={s.btnW}>{sheet.action}</Text></Pressable>
+        </View>
+      </BottomSheet>
+    );
+    if (sheet.kind === 'invite') {
+      const list = viewers.map((v) => v.user_id).filter((u) => u !== me && !seatedIds.has(u));
+      return (
+        <BottomSheet onClose={close}>
+          <Text style={[s.h, { fontSize: 14, marginBottom: 8 }]}>Invite to seat {sheet.index + 1}</Text>
+          {list.length === 0 && <Text style={[s.muted, { textAlign: 'center', paddingVertical: 16 }]}>Everyone is already seated.</Text>}
+          {list.map((u) => (
+            <View key={u} style={s.row}>
+              <Avatar p={people[u]} size={36} />
+              <View style={{ flex: 1 }}><Text style={s.rowT}>{nameOf(people[u])}</Text><Text style={s.rowS}>{handleOf(people[u])}</Text></View>
+              <Pressable onPress={() => { const i = sheet.index; close(); void run(postLiveEvent(room.id, 'invite', `${u}:${i}`), `Invitation sent to ${nameOf(people[u])}`); }} style={s.smallBtn}><Text style={s.smallBtnT}>Invite</Text></Pressable>
+            </View>
+          ))}
+        </BottomSheet>
+      );
+    }
+    if (sheet.kind === 'gift') {
+      const t = seats.find((q) => q.idx === sheet.index)?.user_id; if (!t) return null;
+      return (
+        <BottomSheet onClose={close}>
+          <Text style={[s.h, { fontSize: 14 }]}>Send a gift</Text>
+          <Text style={[s.rowS, { marginBottom: 12 }]}>To <Text style={{ color: OR, fontWeight: '800' }}>{handleOf(people[t])}</Text></Text>
+          <GiftGrid onPick={(g) => { doGift(t, g, sheet.index); close(); }} />
+          <Qty v={giftQty} set={setGiftQty} />
+        </BottomSheet>
+      );
+    }
+    if (sheet.kind === 'viewers') {
+      const rows = viewers.map((v) => ({ id: v.user_id, g: giftsBy[v.user_id] ?? 0, s: (Date.now() - new Date(v.joined_at).getTime()) / 1000 }))
+        .filter((r) => r.id !== room.host_id).sort((a, b) => b.g - a.g || b.s - a.s);
+      return (
+        <BottomSheet onClose={close}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}><Text style={[s.h, { fontSize: 14 }]}>Top viewers</Text><Text style={s.rowS}>Gifts first, then watch time</Text></View>
+          {rows.length === 0 && <Text style={[s.muted, { textAlign: 'center', paddingVertical: 16 }]}>No viewers yet.</Text>}
+          {rows.map((r, i) => (
+            <View key={r.id} style={[s.row, r.id === me && { backgroundColor: 'rgba(255,165,0,0.1)' }]}>
+              <View style={[s.rank, { backgroundColor: i < 3 ? RANK[i] : i < 10 ? 'rgba(255,255,255,0.1)' : 'transparent' }]}><Text style={[s.rankT, { color: i < 3 ? '#000' : '#fff' }]}>{i === 0 ? '👑 ' : ''}{i < 10 ? `Top ${i + 1}` : `#${i + 1}`}</Text></View>
+              <Avatar p={people[r.id]} size={36} />
+              <View style={{ flex: 1 }}><Text style={s.rowT} numberOfLines={1}>{clip10(nameOf(people[r.id]))}</Text><Text style={s.rowS} numberOfLines={1}>{clip10(handleOf(people[r.id]))}</Text></View>
+              <View style={{ alignItems: 'flex-end' }}><Text style={[s.rowS, { color: OR, fontWeight: '800' }]}>🪙 {formatNum(r.g)}</Text><Text style={s.rowS}>⏱ {Math.floor(r.s / 60)} min</Text></View>
+              {r.id !== me && <Pressable onPress={() => toggleFollow(r.id)} style={[s.smallBtn, followed.includes(r.id) && { backgroundColor: 'rgba(255,255,255,0.15)' }]}><Text style={[s.smallBtnT, followed.includes(r.id) && { color: '#fff' }]}>{followed.includes(r.id) ? 'Following' : 'Follow'}</Text></Pressable>}
+            </View>
+          ))}
+        </BottomSheet>
+      );
+    }
+    if (sheet.kind === 'more') return (
+      <BottomSheet onClose={close}>
+        <Item icon="send" label="Share live" onPress={() => { close(); openShare(); }} />
+        {isHost && <Item icon="settings" label="Live settings" onPress={() => { close(); setPanel('settings'); }} />}
+        {isHost
+          ? <Item icon="logout" danger label="End live" onPress={() => confirm('End this live?', 'Everyone in the room will be disconnected.', 'End live', () => void endLive())} />
+          : <Item icon="logout" danger label="Leave live" onPress={() => confirm('Leave this live?', onSeat ? 'You will also leave your seat.' : 'You can come back anytime.', 'Leave', leave)} />}
+      </BottomSheet>
+    );
+    const idx = sheet.index;
+    const x = seats.find((q) => q.idx === idx); if (!x) return null;
+    const u = x.user_id ?? undefined;
+    const header = (
+      <View style={[s.row, { marginBottom: 6 }]}>
+        {u ? <Avatar p={people[u]} size={48} /> : <View style={[s.avBox, { width: 48, height: 48, borderRadius: 24 }]}><Icon name="armchair" size={20} color="#000" /></View>}
+        <View style={{ flex: 1 }}>
+          <Text style={s.h}>{u ? nameOf(people[u]) : `Seat ${idx + 1}`}</Text>
+          <Text style={s.rowS}>{u ? `${handleOf(people[u])} · seat ${idx + 1} · ${x.muted ? 'muted' : 'mic on'}` : x.locked ? 'Locked' : 'Empty seat'}</Text>
+        </View>
+      </View>
+    );
+    const giftItem = u && u !== me ? <Item icon="gift" label={`Send gift to ${handleOf(people[u])}`} onPress={() => setSheet({ kind: 'gift', index: idx })} /> : null;
+    if (u === me) return (
+      <BottomSheet onClose={close}>
+        {header}
+        <Item icon={micOn ? 'micOff' : 'mic'} label={micOn ? 'Mute my mic' : 'Unmute my mic'} onPress={() => { setMyMic(!micOn); close(); }} />
+        {mode === 'video' && <Item icon={camOn ? 'videoOff' : 'video'} label={camOn ? 'Turn camera off' : 'Turn camera on'} onPress={() => { setMyCam(!camOn); close(); }} />}
+        {!isHost && <Item icon="arrowDown" label="Leave seat" onPress={leaveSeat} />}
+        {isHost
+          ? <Item icon="logout" danger label="End live" onPress={() => confirm('End this live?', 'Everyone in the room will be disconnected.', 'End live', () => void endLive())} />
+          : <Item icon="logout" danger label="Leave live" onPress={() => confirm('Leave this live?', 'You will also leave your seat.', 'Leave', leave)} />}
+      </BottomSheet>
+    );
+    if (!isHost && !u) return (
+      <BottomSheet onClose={close}>
+        {header}
+        <Item icon="armchair" label="Take this seat" onPress={() => takeSeat(idx)} />
+        <Item icon="userPlus" label={requested ? 'Request already sent' : 'Request a seat from host'} onPress={() => { requestSeat(); close(); }} />
+      </BottomSheet>
+    );
+    if (!isHost && u) return <BottomSheet onClose={close}>{header}{giftItem}</BottomSheet>;
+    if (!u) return (
+      <BottomSheet onClose={close}>
+        {header}
+        {!x.locked && <Item icon="userPlus" label="Invite someone" onPress={() => setSheet({ kind: 'invite', index: idx })} />}
+        <Item icon={x.locked ? 'unlock' : 'lock'} label={x.locked ? 'Unlock seat' : 'Lock seat'} onPress={() => { close(); void run(patchSeat(room.id, idx, { locked: !x.locked }), x.locked ? `Seat ${idx + 1} unlocked` : `Seat ${idx + 1} locked`); }} />
+      </BottomSheet>
+    );
+    const n = nameOf(people[u]);
+    return (
+      <BottomSheet onClose={close}>
+        {header}{giftItem}
+        <Item icon={x.muted ? 'mic' : 'micOff'} label={x.muted ? 'Unmute' : 'Mute'} onPress={() => { close(); void run(patchSeat(room.id, idx, { muted: !x.muted }), x.muted ? `${n} unmuted` : `${n} muted`); }} />
+        <Item icon="userMinus" label="Remove from seat" onPress={() => { close(); void run(patchSeat(room.id, idx, { user_id: null, muted: false }), `${n} moved to audience`); }} />
+        <Item icon="lock" label="Remove & lock seat" onPress={() => { close(); void run(patchSeat(room.id, idx, { user_id: null, muted: false, locked: true }), `Seat ${idx + 1} locked`); }} />
+        <Item icon="ban" danger label="Kick from live" onPress={() => confirm(`Kick ${n}?`, 'They will be removed from the live and cannot rejoin this session.', 'Kick', () => {
+          setSheet(null);
+          void run(Promise.all([patchSeat(room.id, idx, { user_id: null, muted: false }), kickViewer(room.id, u), postLiveEvent(room.id, 'kick', u)]), `${n} was removed from the live`);
+        })} />
+      </BottomSheet>
+    );
+  };
+
+  const openShare = () => { setPanel('share'); void fetchFriends().then(setFriends).catch(() => setFriends([])); };
+
+  if (racing) return <CarRacingScreen onClose={() => setRacing(false)} />;
+  if (summary) {
+    const peak = Math.max(state?.peak_viewers ?? 0, count, 1);
+    return (
+      <View style={[s.root, { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }]}>
+        <Text style={{ fontSize: 36 }}>🐝</Text>
+        <Text style={[s.h, { fontSize: 20, marginTop: 8 }]}>Live ended</Text>
+        <Text style={s.muted}>Duration {Math.floor(summary.secs / 60)}m {String(summary.secs % 60).padStart(2, '0')}s</Text>
+        <View style={s.stats}>
+          {[['Peak viewers', formatNum(peak)], ['Likes', formatNum(likes)], ['Gifts', formatNum(gifts.reduce((a, g) => a + g.qty, 0))], ['Guests on seats', String(seats.filter((q) => q.idx > 0 && q.user_id).length)]].map(([k, v]) => (
+            <View key={k} style={s.stat}><Text style={s.statV}>{v}</Text><Text style={s.rowS}>{k}</Text></View>
+          ))}
+        </View>
+        <Pressable onPress={onClose} style={[s.btn, { backgroundColor: OR, alignSelf: 'stretch', flex: 0, height: 48, marginTop: 24 }]}><Text style={[s.btnW, { color: '#000' }]}>Done</Text></Pressable>
+      </View>
+    );
+  }
+
+  const fsGuests = !seated ? seats.filter((q) => q.idx >= 1 && q.idx <= 8 && q.user_id).map((q) => q.idx) : [];
+  const col = (ids: number[], side: 'left' | 'right') => ids.length ? (
+    <ScrollView style={[s.fsCol, side === 'right' ? { right: 4 } : { left: 4 }]} contentContainerStyle={{ gap: 4 }} showsVerticalScrollIndicator={false}>{ids.map((i) => seatEl(i))}</ScrollView>
+  ) : null;
+
+  return (
+    <View style={s.root}>
+      {room.cover_url && mode === 'video' && !seated ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
+      <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike}>
+        {hearts.map((h) => <Text key={h.id} style={[s.heart, { left: h.x - 12, top: h.y - 12 }]}>❤️</Text>)}
+      </Pressable>
+      {(state?.stickers ?? []).map((st) => (
+        <Pressable key={st.id} onLongPress={() => isHost && setRoom({ stickers: (state?.stickers ?? []).filter((q) => q.id !== st.id) })} style={[s.sticker, { left: `${st.x}%`, top: `${st.y}%` }]}>
+          <Text style={s.stickerT}>{st.text}</Text>
+        </Pressable>
+      ))}
+
+      {/* top bar */}
+      <View style={s.top}>
+        <View style={s.hostPill}>
+          <Avatar p={host} size={36} />
+          <View style={{ flexShrink: 1 }}>
+            <Text style={s.hostN} numberOfLines={1}>{hostName}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Icon name="heart" size={11} color={RED} fill={RED} /><Text style={s.rowS}>{formatNum(likes)} · {formatNum(followers)}</Text>
+            </View>
+          </View>
+          {!isHost && me ? (
+            <Pressable onPress={() => toggleFollow()} style={[s.follow, following && { backgroundColor: 'transparent', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' }]}>
+              <Text style={[s.followT, following && { color: '#fff' }]}>{following ? 'Following' : 'Follow'}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <Pressable accessibilityLabel="Top viewers" onPress={() => setSheet({ kind: 'viewers' })} style={s.viewers}><Icon name="users" size={14} color={OR} /><Text style={s.viewersT}>{formatNum(count)}</Text></Pressable>
+          {isHost
+            ? <Pressable onPress={() => confirm('End this live?', 'Everyone in the room will be disconnected.', 'End live', () => void endLive())} style={s.end}><Text style={s.endT}>End Live</Text></Pressable>
+            : <Pressable accessibilityLabel="Leave live" onPress={() => (onSeat ? confirm('Leave this live?', 'You will also leave your seat.', 'Leave', leave) : leave())} style={s.xBtn}><Icon name="x" size={18} /></Pressable>}
+        </View>
+      </View>
+
+      {/* stage */}
+      {seated ? (
+        <View style={{ marginTop: 12, paddingHorizontal: 4 }}>
+          {room.layout === 'seats' ? (
+            <View style={{ gap: 4 }}>
+              <View style={{ flexDirection: 'row', gap: 4 }}>{[0, 1].map((i) => <View key={i} style={{ flex: 1 }}>{seatEl(i, { big: true })}</View>)}</View>
+              {[[2, 3, 4, 5], [6, 7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', gap: 4 }}>{r.map((i) => <View key={i} style={{ flex: 1 }}>{seatEl(i)}</View>)}</View>)}
+            </View>
+          ) : (
+            <View style={{ flexDirection: 'row', gap: 4 }}>
+              <View style={{ flex: 2 }}>{seatEl(0, { big: true, tall: true })}</View>
+              <View style={{ flex: 2, gap: 4 }}>{[[1, 2], [3, 4], [5, 6], [7, 8]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', gap: 4 }}>{r.map((i) => <View key={i} style={{ flex: 1 }}>{seatEl(i)}</View>)}</View>)}</View>
+            </View>
+          )}
+          <Text style={s.hint}>{isHost ? 'Tap a seat to manage · tap yours to mute · long-press a guest to move' : onSeat ? 'Tap your seat for mic options' : 'Tap + to join a seat'}</Text>
+        </View>
+      ) : mode === 'audio' ? (
+        <View style={{ marginTop: 40, alignItems: 'center' }}>
+          <View style={s.bigAv}><Avatar p={host} size={112} /></View>
+          {seats[0]?.muted && <View style={[s.dot, { width: 28, height: 28, borderRadius: 14, top: 84, left: '58%', backgroundColor: RED }]}><Icon name="micOff" size={16} /></View>}
+          <Text style={[s.hostN, { marginTop: 12, fontSize: 14 }]}>{hostName}</Text>
+        </View>
+      ) : null}
+      {!seated && (state?.fs_split
+        ? <>{col(fsGuests.filter((_, k) => k % 2 === 1), 'left')}{col(fsGuests.filter((_, k) => k % 2 === 0), 'right')}</>
+        : col(fsGuests, 'right'))}
+
+      {paused && (
+        <View style={s.pause}>
+          <Text style={{ fontSize: 48 }}>☕</Text>
+          <Text style={[s.h, { fontSize: 18, marginTop: 12 }]}>Taking a short break</Text>
+          <Text style={s.rowS}>The live will resume soon · audio is muted</Text>
+          {isHost && <Pressable onPress={() => setRoom({ paused: false }, 'Live resumed')} style={[s.smallBtn, { marginTop: 20, paddingHorizontal: 24, paddingVertical: 10 }]}><Text style={s.smallBtnT}>Resume live</Text></Pressable>}
+        </View>
+      )}
+
+      <View style={{ flex: 1 }} pointerEvents="box-none" />
+      {/* chat feed */}
+      <ScrollView style={s.chat} contentContainerStyle={{ gap: 8, paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
+        {comments ? messages.map((m) => (
+          <View key={m.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+            <Avatar p={people[m.user_id]} size={24} />
+            <View style={[s.chatName, m.user_id === me && { backgroundColor: OR }]}><Text style={[s.chatNameT, m.user_id === me && { color: '#000' }]}>{m.user_id === me ? 'you' : people[m.user_id]?.username ?? 'user'}</Text></View>
+            <View style={{ flex: 1 }}><RichTextView html={m.payload} style={s.chatT} /></View>
+          </View>
+        )) : <Text style={s.rowS}>Comments are turned off.</Text>}
+      </ScrollView>
+
+      {giftBanner && <View testID="gift-banner" style={{ position: 'absolute', top: 90, alignSelf: 'center', backgroundColor: 'rgba(255,165,0,0.9)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6, zIndex: 50 }}><Text style={{ color: '#000', fontWeight: '800', fontSize: 12 }}>{giftBanner}</Text></View>}
+      {/* panels */}
+      {panel && (
+        <View style={s.panel}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+            <Text style={s.panelH}>{{ gift: 'Gift box', guest: isHost ? 'Seat requests' : 'Join a seat', game: 'Live games', settings: 'Live settings', share: 'Share live' }[panel]}</Text>
+            <Pressable accessibilityLabel="Close panel" onPress={() => setPanel(null)}><Icon name="x" size={16} color="rgba(255,255,255,0.5)" /></Pressable>
+          </View>
+          <ScrollView style={{ maxHeight: 300 }} showsVerticalScrollIndicator={false}>
+            {panel === 'gift' && <><GiftGrid onPick={(g) => doGift(room.host_id, g, seated ? 0 : -1)} /><Qty v={giftQty} set={setGiftQty} /></>}
+            {panel === 'guest' && (isHost ? (
+              <View style={{ gap: 8 }}>
+                {requests.length === 0 && <Text style={[s.rowS, { textAlign: 'center', paddingVertical: 12 }]}>No pending requests.</Text>}
+                {requests.map((u) => (
+                  <View key={u} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Avatar p={people[u]} size={32} />
+                    <View style={{ flex: 1 }}><Text style={s.rowT}>{nameOf(people[u])}</Text><Text style={s.rowS}>{handleOf(people[u])}</Text></View>
+                    <Pressable accessibilityLabel={`Accept ${nameOf(people[u])}`} onPress={() => accept(u)} style={[s.circle, { width: 32, height: 32, backgroundColor: '#34D399' }]}><Icon name="check" size={16} color="#000" /></Pressable>
+                    <Pressable accessibilityLabel={`Decline ${nameOf(people[u])}`} onPress={() => void run(postLiveEvent(room.id, 'decline', u), `Declined ${nameOf(people[u])}`)} style={[s.circle, { width: 32, height: 32, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Icon name="x" size={16} /></Pressable>
+                  </View>
+                ))}
+              </View>
+            ) : onSeat ? (
+              <Pressable onPress={leaveSeat} style={[s.btn, { flex: 0, height: 40, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Text style={s.btnW}>Leave my seat</Text></Pressable>
+            ) : (
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Pressable onPress={() => { const i = freeSeat(); if (!seated || i < 0) return notify('No free seat right now'); takeSeat(seats[i].idx); setPanel(null); }} style={[s.btn, { height: 40, backgroundColor: OR }]}><Text style={[s.btnW, { color: '#000' }]}>Take a free seat</Text></Pressable>
+                <Pressable disabled={requested} onPress={requestSeat} style={[s.btn, { height: 40, backgroundColor: 'rgba(255,255,255,0.1)', opacity: requested ? 0.4 : 1 }]}><Text style={s.btnW}>{requested ? 'Request sent' : 'Ask the host'}</Text></Pressable>
+              </View>
+            ))}
+            {panel === 'game' && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {LIVE_GAMES.map((g) => (
+                  <Pressable key={g.name} onPress={() => (g.name === 'Car Racing' ? (setPanel(null), setRacing(true)) : notify(`${g.name} — Coming soon`))} style={s.game}>
+                    <View style={s.gameIc}><Icon name={g.icon} size={24} color={OR} /></View>
+                    <Text style={s.gameT}>{g.name}</Text>
+                    <View style={[s.tag, g.name === 'Car Racing' ? { backgroundColor: RED } : { backgroundColor: 'rgba(255,165,0,0.2)' }]}><Text style={[s.tagT, g.name !== 'Car Racing' && { color: OR }]}>{g.name === 'Car Racing' ? 'Play' : 'Coming soon'}</Text></View>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            {panel === 'settings' && state && (
+              <View style={{ gap: 8 }}>
+                <Toggle label="Allow comments" on={comments} onPress={() => setRoom({ allow_comments: !comments })} />
+                <Toggle label="Allow gifts" on={giftsOn} onPress={() => setRoom({ allow_gifts: !giftsOn })} />
+                <Toggle label="Auto-accept guest requests" on={state.auto_accept} onPress={() => setRoom({ auto_accept: !state.auto_accept })} />
+                {!seated && <Toggle label="Guest seats on both sides" on={state.fs_split} onPress={() => setRoom({ fs_split: !state.fs_split })} />}
+                <Toggle label="Pause live (break cover, audio muted)" on={paused} onPress={() => setRoom({ paused: !paused }, paused ? 'Live resumed' : 'Live paused — audio muted')} />
+                <Pressable onPress={() => void run(Promise.all(seats.filter((q) => q.idx > 0 && q.user_id).map((q) => patchSeat(room.id, q.idx, { muted: true }))), 'All guests muted')} style={s.tog}>
+                  <Text style={s.togT}>Mute all guests</Text><Icon name="micOff" size={16} color="rgba(255,255,255,0.6)" />
+                </Pressable>
+                <Text style={[s.rowS, { fontWeight: '800', marginTop: 4 }]}>Text stickers</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TextInput value={stickerText} onChangeText={setStickerText} placeholder="Sticker text" maxLength={30} placeholderTextColor="rgba(255,255,255,0.4)" style={s.stIn} />
+                  <Pressable onPress={() => { if (!stickerText.trim()) return; setRoom({ stickers: [...state.stickers, { id: Date.now(), text: stickerText.trim(), x: 30 + Math.random() * 30, y: 40 }] }); setStickerText(''); }} style={s.smallBtn}><Text style={s.smallBtnT}>Add</Text></Pressable>
+                </View>
+              </View>
+            )}
+            {panel === 'share' && (
+              <View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 8 }}>
+                  {friends.length === 0 && <Text style={s.rowS}>Follow people to share with them.</Text>}
+                  {friends.map((f) => {
+                    const on = picked.includes(f.id);
+                    return (
+                      <Pressable key={f.id} onPress={() => setPicked((p) => (on ? p.filter((i) => i !== f.id) : [...p, f.id]))} style={{ width: 56, alignItems: 'center' }}>
+                        <View><Avatar p={f} size={56} />{on && <View style={[s.dot, { right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: OR }]}><Icon name="check" size={12} color="#000" /></View>}</View>
+                        <Text numberOfLines={1} style={[s.rowS, { marginTop: 4 }]}>{nameOf(f).split(' ')[0]}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <Pressable disabled={!picked.length} onPress={() => { const n = picked.length; void run(Promise.all(picked.map((u) => postLiveEvent(room.id, 'share', u))), `Live shared with ${n} friend(s)`); setPicked([]); setPanel(null); }} style={[s.btn, { flex: 0, height: 40, backgroundColor: OR, opacity: picked.length ? 1 : 0.4 }]}>
+                  <Text style={[s.btnW, { color: '#000' }]}>Send {picked.length ? `(${picked.length})` : ''}</Text>
+                </Pressable>
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      )}
+
+      {/* bottom bar */}
+      <View style={[s.bottom, { paddingBottom: 16 + kbd }]}>
+        {composer && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+            <View style={{ flex: 1 }}><RichTextInput value={draft} onChange={setDraft} placeholder={isHost ? 'Say something to your viewers…' : 'Say something nice…'} /></View>
+            <Pressable accessibilityLabel="Send comment" onPress={send} style={[s.circle, { width: 44, height: 44, backgroundColor: OR }]}><Icon name="send" size={18} color="#000" /></Pressable>
+          </View>
+        )}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <Action icon="comment" label="Comments" active={composer} onPress={() => { if (!comments) return notify('Comments are turned off'); setComposer((c) => !c); setPanel(null); }} />
+          {hasMic && <Action icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mute microphone' : 'Unmute microphone'} danger={!micOn} onPress={() => (onSeat ? setMyMic(!micOn) : notify('Microphone'))} />}
+          {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
+          <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />
+          <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />
+          {!isHost && <Action icon="heart" label={liked ? 'Unlike' : 'Like'} fill={liked ? '#FF2D55' : undefined} onPress={() => { setLiked((l) => !l); if (!liked) like(180, 320); }} />}
+          <Action icon="more" label="More" onPress={() => setSheet({ kind: 'more' })} />
+        </View>
+        {!giftsOn && <Text style={[s.hint, { marginTop: 6 }]}>Gifts are disabled</Text>}
+      </View>
+      {renderSheet()}
+    </View>
+  );
+}
+
+function GiftGrid({ onPick }: { onPick: (id: string) => void }) {
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {GIFTS.map((g) => (
+        <Pressable key={g.id} testID={`gift-${g.id}`} onPress={() => onPick(g.id)} style={s.gift}>
+          <Icon name={g.icon as IconName} size={24} color={OR} />
+          <Text style={s.giftN}>{g.name}</Text><Text style={s.giftP}>🪙 {g.price}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+function Qty({ v, set }: { v: number; set: (n: number) => void }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
+      <Text style={s.rowS}>Quantity</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Pressable accessibilityLabel="Decrease" onPress={() => set(Math.max(1, v - 1))} style={[s.circle, { width: 28, height: 28, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Icon name="minus" size={14} /></Pressable>
+        <Text style={s.rowT}>×{v}</Text>
+        <Pressable accessibilityLabel="Increase" onPress={() => set(Math.min(99, v + 1))} style={[s.circle, { width: 28, height: 28, backgroundColor: OR }]}><Icon name="plus" size={14} color="#000" /></Pressable>
+      </View>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#000' },
+  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingTop: 16, zIndex: 10 },
+  hostPill: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.45)', paddingVertical: 4, paddingLeft: 4, paddingRight: 8 },
+  hostN: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  follow: { marginLeft: 4, backgroundColor: OR, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 4 },
+  followT: { color: '#000', fontSize: 10, fontWeight: '900' },
+  viewers: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', backgroundColor: 'rgba(0,0,0,0.45)', paddingHorizontal: 10, paddingVertical: 6 },
+  viewersT: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  end: { height: 36, borderRadius: 99, backgroundColor: RED, paddingHorizontal: 12, justifyContent: 'center' },
+  endT: { color: '#fff', fontSize: 11, fontWeight: '900' },
+  xBtn: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
+  avBox: { backgroundColor: OR, alignItems: 'center', justifyContent: 'center' },
+  avT: { color: '#000', fontWeight: '900' },
+  bigAv: { borderRadius: 60, borderWidth: 4, borderColor: 'rgba(255,165,0,0.3)' },
+  seat: { borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  seatOn: { borderColor: 'rgba(255,165,0,0.4)', backgroundColor: 'rgba(255,165,0,0.1)' },
+  seatEmpty: { borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.2)', backgroundColor: 'rgba(255,255,255,0.05)' },
+  pill: { borderRadius: 99, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 6, paddingVertical: 1, alignItems: 'center' },
+  pillT: { color: '#fff', fontSize: 9, fontWeight: '800' },
+  hostTag: { position: 'absolute', right: 4, top: 4, backgroundColor: RED, borderRadius: 99, paddingHorizontal: 6 },
+  hostTagT: { color: '#fff', fontSize: 8, fontWeight: '900' },
+  dot: { position: 'absolute', bottom: -2, width: 16, height: 16, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  seatFoot: { position: 'absolute', left: 4, right: 4, bottom: 4, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  fBtn: { width: 16, height: 16, borderRadius: 8, backgroundColor: OR, alignItems: 'center', justifyContent: 'center' },
+  fx: { position: 'absolute', fontSize: 30 },
+  circle: { borderRadius: 99, alignItems: 'center', justifyContent: 'center' },
+  hint: { color: 'rgba(255,255,255,0.4)', fontSize: 10, fontWeight: '700', textAlign: 'center', marginTop: 8 },
+  fsCol: { position: 'absolute', top: 96, bottom: 112, width: '23%', zIndex: 20 },
+  heart: { position: 'absolute', fontSize: 24 },
+  sticker: { position: 'absolute', backgroundColor: 'rgba(255,165,0,0.9)', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4, zIndex: 5 },
+  stickerT: { color: '#000', fontWeight: '900' },
+  pause: { ...StyleSheet.absoluteFill, zIndex: 16, backgroundColor: 'rgba(0,0,0,0.9)', alignItems: 'center', justifyContent: 'center' },
+  chat: { maxHeight: 250, paddingHorizontal: 12, flexGrow: 0 },
+  chatName: { borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.15)', paddingHorizontal: 8, paddingVertical: 2 },
+  chatNameT: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  chatT: { color: 'rgba(255,255,255,0.9)', fontSize: 12 },
+  panel: { marginHorizontal: 12, marginBottom: 8, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.8)', padding: 12, zIndex: 20 },
+  panelH: { color: 'rgba(255,255,255,0.6)', fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
+  bottom: { paddingHorizontal: 12, paddingTop: 4, zIndex: 20 },
+  act: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
+  actOn: { borderColor: OR, backgroundColor: 'rgba(255,165,0,0.2)' },
+  actDanger: { borderColor: 'rgba(255,59,48,0.6)', backgroundColor: 'rgba(255,59,48,0.2)' },
+  badge: { position: 'absolute', right: -2, top: -2, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: RED, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
+  badgeT: { color: '#fff', fontSize: 9, fontWeight: '900' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  sheet: { maxHeight: '85%', backgroundColor: '#141416', borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: 1, borderColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 28 },
+  grab: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.2)', marginBottom: 12 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 16 },
+  itemIc: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
+  itemT: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  h: { color: '#fff', fontSize: 16, fontWeight: '900' },
+  muted: { color: 'rgba(255,255,255,0.6)', fontSize: 13, marginTop: 4 },
+  btn: { flex: 1, height: 44, borderRadius: 99, alignItems: 'center', justifyContent: 'center' },
+  btnW: { color: '#fff', fontWeight: '900', fontSize: 13 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, paddingVertical: 8, borderRadius: 16 },
+  rowT: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  rowS: { color: 'rgba(255,255,255,0.5)', fontSize: 11 },
+  rank: { minWidth: 52, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  rankT: { fontSize: 10, fontWeight: '900' },
+  smallBtn: { backgroundColor: OR, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 6 },
+  smallBtnT: { color: '#000', fontSize: 11, fontWeight: '900' },
+  tog: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.05)', paddingHorizontal: 12, paddingVertical: 8 },
+  togT: { color: '#fff', fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  sw: { width: 36, height: 20, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.2)', padding: 2 },
+  knob: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#fff' },
+  stIn: { flex: 1, backgroundColor: 'rgba(255,255,255,0.08)', color: '#fff', borderRadius: 12, paddingHorizontal: 12, height: 36 },
+  game: { width: '31%', alignItems: 'center', gap: 4, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)', padding: 8 },
+  gameIc: { width: 44, height: 44, borderRadius: 12, backgroundColor: 'rgba(255,165,0,0.12)', alignItems: 'center', justifyContent: 'center' },
+  gameT: { color: '#fff', fontSize: 10, fontWeight: '800', textAlign: 'center' },
+  tag: { borderRadius: 99, paddingHorizontal: 6 },
+  tagT: { color: '#fff', fontSize: 8, fontWeight: '800' },
+  gift: { width: '23%', alignItems: 'center', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)', padding: 8 },
+  giftN: { color: '#fff', fontSize: 10, fontWeight: '800', marginTop: 2 },
+  giftP: { color: OR, fontSize: 10, fontWeight: '700' },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 24, alignSelf: 'stretch' },
+  stat: { width: '48.5%', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)', padding: 12 },
+  statV: { color: OR, fontSize: 18, fontWeight: '900' },
+});

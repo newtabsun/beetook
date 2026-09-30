@@ -43,6 +43,7 @@ function Main({ userId }: { userId: string }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [postMode, setPostMode] = useState<PostMode>('upload');
   const [liveCreate, setLiveCreate] = useState(0);
+  const [liveFull, setLiveFull] = useState(false);
   const posts = usePosts();
   const session = useSession();
 
@@ -56,7 +57,7 @@ function Main({ userId }: { userId: string }) {
   else if (sub === 'auth') body = <AuthScreen onBack={back} session={session} />;
   else if (notesOpen) body = <NotesScreen onBack={() => setNotesOpen(false)} />;
   else if (tab === 'home') body = <FeedScreen key={feedKey} onUser={setViewUser} onSound={setSound} />;
-  else if (tab === 'live') body = <LiveScreen key={liveCreate} autoCreate={liveCreate > 0} />;
+  else if (tab === 'live') body = <LiveScreen key={liveCreate} autoCreate={liveCreate > 0} onFull={setLiveFull} />;
   else if (tab === 'post') body = (
     <PostFlowScreen key={postMode} mode={postMode} drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
       onClose={(msg) => { setTab('home'); if (msg) { setToast(msg); setFeedKey((k) => k + 1); } }} />
@@ -70,8 +71,8 @@ function Main({ userId }: { userId: string }) {
         {body}
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
       </View>
-      {!notesOpen && !sub && !viewUser && !sound && (
-        <BottomNav tab={tab} onTab={(t) => (t === 'post' ? setCreateOpen(true) : setTab(t))} />
+      {!notesOpen && !sub && !viewUser && !sound && !(tab === 'live' && liveFull) && (
+        <BottomNav tab={tab} onTab={(t) => { if (t === 'post') return setCreateOpen(true); if (t === 'live') setLiveCreate(0); setTab(t); }} />
       )}
       {createOpen && (
         <Pressable style={s.sheetBg} onPress={() => setCreateOpen(false)}>
