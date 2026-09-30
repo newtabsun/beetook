@@ -17,6 +17,12 @@ export const T = {
   messages: `${P}messages`, notifications: `${P}notifications`, groups: `${P}groups`,
   groupMembers: `${P}group_members`, market: `${P}market_items`, follows: `${P}follows`, views: `${P}post_views`, shares: `${P}shares`,
   gifts: `${P}gifts`, boosts: `${P}boosts`, reports: `${P}reports`, liveEvents: `${P}live_events`, liveSeats: `${P}live_seats`, liveViewers: `${P}live_viewers`,
+  groupMessages: `${P}group_messages`, groupEarnings: `${P}group_earnings`, marketOrders: `${P}market_orders`, marketBalances: `${P}market_balances`,
 } as const;
-export const RPC = { wallet: `${P}get_wallet`, race: `${P}place_race_wager`, gift: `${P}send_gift`, boost: `${P}boost_post` } as const;
+export const RPC = {
+  wallet: `${P}get_wallet`, race: `${P}place_race_wager`, gift: `${P}send_gift`, boost: `${P}boost_post`,
+  grpCreate: `${P}grp_create`, grpUpdate: `${P}grp_update`, grpJoin: `${P}grp_join`, grpSend: `${P}grp_send`,
+  mktBalance: `${P}mkt_balance`, mktTransfer: `${P}mkt_transfer`, mktRequest: `${P}mkt_request`, mktAct: `${P}mkt_act`,
+  mktTimers: `${P}mkt_timers`, mktDelete: `${P}mkt_delete_item`, mktRating: `${P}mkt_seller_rating`,
+} as const;
 export const BUCKET = `${P}media`;

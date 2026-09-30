@@ -9,6 +9,7 @@
     "@shopify/react-native-skia": "2.6.2",
     "@supabase/supabase-js": "^2.117.2",
     "expo": "~57.0.26",
+    "expo-audio": "~57.0.5",
     "expo-clipboard": "~57.0.2",
     "expo-image-manipulator": "~57.0.20",
     "expo-image-picker": "~57.0.20",

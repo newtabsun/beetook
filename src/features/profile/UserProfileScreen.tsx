@@ -1,7 +1,8 @@
 import { notify } from '../../lib/notify';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, type Post, type Profile } from '../../lib/api';
+import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, subscribeTables, type Post, type Profile } from '../../lib/api';
+import { T } from '../../lib/supabase';
 import { colors, radius } from '../../theme';
 import { GiftSheet } from '../social/Sheets';
 import { Icon } from '../../components/Icons';
@@ -35,6 +36,10 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
     Promise.all([fetchProfile(userId), fetchUserPosts(userId)])
       .then(([a, b]) => { setP(a); setPosts(b); }).catch((e: Error) => setErr(e.message));
   }, [userId]);
+  useEffect(() => subscribeTables(`prof-${userId}`, [{ table: T.profiles, filter: `id=eq.${userId}` }], (row) => {
+    setP((x) => x && { ...x, followers_count: Number(row.followers_count ?? x.followers_count), following_count: Number(row.following_count ?? x.following_count),
+      likes_count: Number(row.likes_count ?? x.likes_count), views_count: Number(row.views_count ?? x.views_count) });
+  }), [userId]);
 
   const toggle = async () => {
     if (!p) return;

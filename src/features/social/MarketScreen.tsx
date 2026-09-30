@@ -3,7 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Icon } from '../../components/Icons';
-import { createMarketItem, deleteMarketItem, fetchMarket, getWallet, myId, type MarketItem } from '../../lib/api';
+import {
+  amIAdmin, createMarketItem, deleteMarketItem, fetchMarket, fetchOrders, getMarketBalance, marketTransfer, myId, orderAction,
+  requestPurchase, runMarketTimers, sellerRating, subscribeTables, type MarketItem, type Order, type OrderAction, type OrderStatus,
+} from '../../lib/api';
+import { T } from '../../lib/supabase';
 import { colors } from '../../theme';
 
 type Tab = 'browse' | 'purchases' | 'listings';
@@ -144,7 +148,132 @@ function NewListing({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Detail({ l, mine }: { l: MarketItem; mine: boolean }) {
+const STATUS_LABEL: Record<OrderStatus, string> = {
+  requested: 'Waiting for seller', accepted: 'Accepted', shipped: 'Shipped', completed: 'Completed',
+  cancelled: 'Cancelled', disputed: 'Disputed', admin_review: 'Admin review',
+};
+
+function BalanceCard({ bal, onChange }: { bal: { balance: number; locked: number } | null; onChange: () => void }) {
+  const [dir, setDir] = useState<'in' | 'out' | null>(null);
+  const [amount, setAmount] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true); setErr('');
+    try { await marketTransfer(dir as 'in' | 'out', Number(amount)); setDir(null); setAmount(''); onChange(); }
+    catch (e) { const m = (e as Error).message; setErr(/insufficient/i.test(m) ? 'Main wallet balance too low' : m); }
+    finally { setBusy(false); }
+  };
+  return (
+    <View style={s.balWrap}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ flex: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="store" size={12} color={A} /><Text style={s.balL}>Market balance</Text></View>
+          <Text style={s.balV}>{bal === null ? '—' : `${bal.balance.toLocaleString('en-US')} coins`}</Text>
+          {!!bal && bal.locked > 0 && <Text style={s.hint}>🔒 {bal.locked.toLocaleString('en-US')} held in escrow · {(bal.balance - bal.locked).toLocaleString('en-US')} free</Text>}
+        </View>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          <Pressable accessibilityLabel="Add to market balance" style={s.balBtn} onPress={() => setDir(dir === 'in' ? null : 'in')}><Icon name="plus" size={16} color="#000" /></Pressable>
+          <Pressable accessibilityLabel="Move to main balance" style={[s.balBtn, { backgroundColor: 'rgba(255,255,255,0.15)' }]} onPress={() => setDir(dir === 'out' ? null : 'out')}><Icon name="minus" size={16} /></Pressable>
+        </View>
+      </View>
+      {dir && (
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+          <TextInput value={amount} onChangeText={setAmount} keyboardType="numeric" placeholder={dir === 'in' ? 'From main wallet (coins)' : 'To main wallet (coins)'} placeholderTextColor={PH} style={[s.input, { flex: 1, height: 38, paddingVertical: 0 }]} />
+          <Pressable disabled={busy} onPress={() => void submit()} style={[s.smallBtn, { backgroundColor: A }]}><Text style={s.ctaT}>{dir === 'in' ? 'Deposit' : 'Withdraw'}</Text></Pressable>
+        </View>
+      )}
+      {!!err && <Text style={s.err}>{err}</Text>}
+      <Text style={s.hint}>For marketplace purchases only</Text>
+    </View>
+  );
+}
+
+function OrderCard({ o, role, admin, onDone }: { o: Order; role: 'buyer' | 'seller'; admin: boolean; onDone: () => void }) {
+  const [reason, setReason] = useState('');
+  const [photo, setPhoto] = useState<string>();
+  const [disputing, setDisputing] = useState(false);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const mineChoice = role === 'buyer' ? o.dispute?.buyer : o.dispute?.seller;
+  const act = async (a: OrderAction, arg?: string, ph?: string) => {
+    setBusy(true); setErr('');
+    try { await orderAction(o.id, a, arg, ph); setDisputing(false); onDone(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  const B = ({ label, onPress, tone = 'main' }: { label: string; onPress: () => void; tone?: 'main' | 'ghost' | 'ok' | 'bad' | 'on' }) => (
+    <Pressable disabled={busy} onPress={onPress} style={[s.smallBtn, tone === 'main' || tone === 'on' ? { backgroundColor: A } : tone === 'ok' ? { backgroundColor: '#10B981' } : tone === 'bad' ? { backgroundColor: '#EF4444' } : { borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }, busy && { opacity: 0.5 }]}>
+      <Text style={[s.smallT, { color: tone === 'ghost' ? '#fff' : '#000' }]}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={s.order}>
+      {!!o.notice && role === 'buyer' && (
+        <View style={s.notice}><Text style={{ color: '#FECACA', fontSize: 11, flex: 1 }}>{o.notice}</Text><Pressable accessibilityLabel="Dismiss" onPress={() => void act('dismiss')}><Icon name="x" size={12} color="#FECACA" /></Pressable></View>
+      )}
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        {o.item_photo ? <Image source={{ uri: o.item_photo }} style={s.mineImg} /> : <View style={s.mineImg} />}
+        <View style={{ flex: 1 }}>
+          <Text numberOfLines={1} style={s.cardT}>{o.item_title}</Text>
+          <Text style={s.seller}>{o.price.toLocaleString('en-US')} coins · {role === 'seller' ? `Buyer: ${o.buyerName}` : `Seller: ${o.sellerName}`}</Text>
+          <Text style={s.status}>{STATUS_LABEL[o.status]}</Text>
+        </View>
+      </View>
+      {role === 'seller' && !!o.message && <View style={s.msgBox}><Text style={{ color: '#fff', fontSize: 12 }}><Text style={{ color: A, fontWeight: '800' }}>Buyer message: </Text>{o.message}</Text></View>}
+      <View style={s.timeline}>
+        {o.history.map((h, k) => <Text key={k} style={s.tl}><Text style={{ color: '#fff', fontWeight: '800' }}>{STATUS_LABEL[h.status]}</Text> · {new Date(h.at).toLocaleString()}{h.note ? ` — ${h.note}` : ''}</Text>)}
+      </View>
+      <View style={s.actions}>
+        {role === 'buyer' && o.status === 'requested' && <B tone="ghost" label="Cancel request" onPress={() => void act('cancel')} />}
+        {role === 'seller' && o.status === 'requested' && <><B label="Accept" onPress={() => void act('accept')} /><B tone="ghost" label="Decline" onPress={() => void act('decline')} /></>}
+        {role === 'seller' && o.status === 'accepted' && <B label="Shipped" onPress={() => void act('ship')} />}
+        {role === 'buyer' && o.status === 'shipped' && <><B tone="ok" label="Received" onPress={() => void act('confirm')} /><B tone="ghost" label="Report issue" onPress={() => setDisputing(!disputing)} /></>}
+        {o.status === 'disputed' && <><B tone={mineChoice === 'refund' ? 'on' : 'ghost'} label="Refund" onPress={() => void act('propose', 'refund')} /><B tone={mineChoice === 'release' ? 'on' : 'ghost'} label="Release to seller" onPress={() => void act('propose', 'release')} /></>}
+        {o.status === 'admin_review' && (admin
+          ? <><B tone="ghost" label="Admin: refund" onPress={() => void act('admin', 'refund')} /><B tone="ghost" label="Admin: release" onPress={() => void act('admin', 'release')} /></>
+          : <Text style={s.hint}>An admin will decide this dispute.</Text>)}
+      </View>
+      {o.status === 'disputed' && !!o.dispute?.reason && <Text style={s.tl}>Reason: {o.dispute.reason}{mineChoice ? ' · Your choice is recorded, waiting for the other party' : ''}</Text>}
+      {!!o.dispute?.photo && <Image source={{ uri: o.dispute.photo }} style={{ width: 120, height: 80, borderRadius: 8, marginTop: 8 }} />}
+      {disputing && (
+        <View style={{ gap: 8, marginTop: 8 }}>
+          <TextInput value={reason} onChangeText={setReason} placeholder="Reason" placeholderTextColor={PH} style={s.input} />
+          <Pressable style={s.chip} onPress={async () => { const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7 }); if (!r.canceled) setPhoto(r.assets[0].uri); }}>
+            <Text style={s.smallT2}>{photo ? 'Photo attached ✓' : 'Attach photo'}</Text>
+          </Pressable>
+          <B tone="bad" label="Open dispute" onPress={() => (reason.trim() ? void act('dispute', reason.trim(), photo) : setErr('Enter a reason'))} />
+        </View>
+      )}
+      {role === 'buyer' && o.status === 'completed' && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 }}>
+          <Text style={s.tl}>Rate the seller:</Text>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <Pressable key={n} accessibilityLabel={`${n} stars`} disabled={!!o.rating || busy} onPress={() => void act('rate', String(n))}>
+              <Icon name="star" size={16} color={(o.rating ?? 0) >= n ? A : 'rgba(255,255,255,0.3)'} />
+            </Pressable>
+          ))}
+        </View>
+      )}
+      {!!err && <Text style={s.err}>{err}</Text>}
+    </View>
+  );
+}
+
+function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: boolean; bal: { balance: number; locked: number } | null; onBalance: () => void; onBought: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [note, setNote] = useState('');
+  const [err, setErr] = useState('');
+  const [topUp, setTopUp] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [rating, setRating] = useState<{ avg: number; count: number } | null>(null);
+  useEffect(() => { sellerRating(l.user_id).then(setRating).catch(() => undefined); }, [l.user_id]);
+  const buy = async () => {
+    setBusy(true); setErr('');
+    try { await requestPurchase(l.id, note); setConfirm(false); setNote(''); onBought(); }
+    catch (e) {
+      const m = (e as Error).message;
+      if (m.includes('INSUFFICIENT')) { setTopUp(true); setConfirm(false); setErr('Market balance too low — top up with +'); } else setErr(m);
+    } finally { setBusy(false); }
+  };
   return (
     <View>
       <PhotoSlider photos={l.photos} />
@@ -161,16 +290,31 @@ function Detail({ l, mine }: { l: MarketItem; mine: boolean }) {
             <Icon name="phone" size={16} color={A} /><Text style={s.callT}>Call</Text>
           </Pressable>
         )}
-        <Text style={s.sub}>Seller: {l.seller}</Text>
+        <Text style={s.sub}>Seller: {l.seller}{rating && rating.count > 0 ? `  ★ ${Number(rating.avg).toFixed(1)} (${rating.count})` : ''}</Text>
         <View style={s.escrow}>
           <Icon name="shield" size={16} color="#A7F3D0" />
           <Text style={s.escrowT}>Escrow: only the price is held. Funds go to the seller only when you tap "Received". If the seller does not respond in 48 h the request is cancelled; after shipping it auto-confirms in 7 days.</Text>
         </View>
-        {!mine && (
-          <>
-            <Pressable style={[s.cta, { opacity: 0.45 }]} disabled accessibilityState={{ disabled: true }}><Text style={s.ctaT}>{l.status === 'active' ? 'Buy' : l.status === 'reserved' ? 'Reserved' : 'Sold'}</Text></Pressable>
-            <Text style={[s.hint, { textAlign: 'center' }]}>Checkout opens once payments are enabled</Text>
-          </>
+        {topUp && <BalanceCard bal={bal} onChange={onBalance} />}
+        {!!err && <Text style={s.err}>{err}</Text>}
+        {!mine && !confirm && (
+          <Pressable style={[s.cta, l.status !== 'active' && { opacity: 0.45 }]} disabled={l.status !== 'active'} onPress={() => setConfirm(true)}>
+            <Text style={s.ctaT}>{l.status === 'active' ? 'Buy' : l.status === 'reserved' ? 'Reserved' : 'Sold'}</Text>
+          </Pressable>
+        )}
+        {!mine && confirm && (
+          <View style={s.sheet}>
+            <Text style={[s.cardT, { fontSize: 16 }]}>Confirm purchase</Text>
+            <Text style={s.price}>{coins(l.price_etb)} coins</Text>
+            <Text style={s.lbl}>Message to seller (optional)</Text>
+            <TextInput value={note} onChangeText={(v) => setNote(v.slice(0, 300))} multiline placeholder="Pickup place, time, phone…" placeholderTextColor={PH} style={[s.input, { minHeight: 70, textAlignVertical: 'top' }]} />
+            <Text style={[s.hint, { textAlign: 'right' }]}>{note.length}/300</Text>
+            <Text style={s.escrowT}>You are only charged when you tap "Received"; until then it is held in escrow.</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable style={[s.cta, { flex: 1, backgroundColor: 'rgba(255,255,255,0.1)' }]} onPress={() => setConfirm(false)}><Text style={[s.ctaT, { color: '#fff' }]}>Cancel</Text></Pressable>
+              <Pressable style={[s.cta, { flex: 1 }, busy && { opacity: 0.5 }]} disabled={busy} onPress={() => void buy()}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.ctaT}>Confirm</Text>}</Pressable>
+            </View>
+          </View>
         )}
       </View>
     </View>
@@ -181,7 +325,9 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
   const [tab, setTab] = useState<Tab>('browse');
   const [items, setItems] = useState<MarketItem[] | null>(null);
   const [me, setMe] = useState('');
-  const [balance, setBalance] = useState<number | null>(null);
+  const [bal, setBal] = useState<{ balance: number; locked: number } | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [admin, setAdmin] = useState(false);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
@@ -189,16 +335,24 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
 
   const load = useCallback(async () => {
     try {
-      const [i, id, w] = await Promise.all([fetchMarket('All'), myId(), getWallet().catch(() => null)]);
-      setItems(i); setMe(id); setBalance(w); setError('');
+      await runMarketTimers().catch(() => undefined);
+      const [i, id, b, o, a] = await Promise.all([fetchMarket('All'), myId(), getMarketBalance().catch(() => null), fetchOrders().catch(() => []), amIAdmin().catch(() => false)]);
+      setItems(i); setMe(id); setBal(b); setOrders(o); setAdmin(a); setError('');
     } catch (e) { setError((e as Error).message); setItems([]); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const t = setInterval(() => void load(), 60000);
+    const off = subscribeTables('market', [{ table: T.marketOrders }, { table: T.market }, { table: T.marketBalances }], () => void load());
+    return () => { clearInterval(t); off(); };
+  }, [load]);
 
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => (items ?? []).filter((l) => l.status !== 'sold' && (!q || l.title.toLowerCase().includes(q) || (l.seller ?? '').toLowerCase().includes(q))), [items, q]);
   const mine = useMemo(() => (items ?? []).filter((l) => l.user_id === me), [items, me]);
   const listing = items?.find((l) => l.id === open);
+  const buys = useMemo(() => orders.filter((o) => o.buyer_id === me), [orders, me]);
+  const sales = useMemo(() => orders.filter((o) => o.seller_id === me), [orders, me]);
 
   const remove = async (id: string) => {
     try { await deleteMarketItem(id); await load(); } catch (e) { setError((e as Error).message); }
@@ -222,7 +376,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
         {creating ? (
           <View style={{ padding: 16 }}><NewListing onDone={() => { setCreating(false); setTab('listings'); void load(); }} /></View>
         ) : listing ? (
-          <Detail l={listing} mine={listing.user_id === me} />
+          <Detail l={listing} mine={listing.user_id === me} bal={bal} onBalance={() => void load()} onBought={() => { setOpen(null); setTab('purchases'); void load(); }} />
         ) : [
           <View key="search" style={s.stick}>
             <View style={s.search}>
@@ -232,14 +386,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
             </View>
           </View>,
           <View key="body" style={{ paddingHorizontal: 16, gap: 12 }}>
-            <View style={s.bal}>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="store" size={12} color={A} /><Text style={s.balL}>Market balance</Text></View>
-                <Text style={s.balV}>{balance === null ? '—' : `${balance.toLocaleString('en-US')} coins`}</Text>
-              </View>
-              <Pressable accessibilityLabel="Refresh balance" style={s.balBtn} onPress={() => void getWallet().then(setBalance).catch(() => undefined)}><Icon name="coin" size={16} color="#000" /></Pressable>
-            </View>
-            <Text style={[s.hint, { marginTop: -8 }]}>For marketplace purchases only</Text>
+            <BalanceCard bal={bal} onChange={() => void load()} />
             <View style={s.seg}>
               {([['browse', 'All'], ['purchases', 'My purchases'], ['listings', 'My listings']] as const).map(([k, l]) => (
                 <Pressable key={k} onPress={() => setTab(k)} style={[s.segI, tab === k && s.segOn]}><Text style={[s.segT, tab === k && { color: '#000' }]}>{l}</Text></Pressable>
@@ -266,9 +413,10 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
                 ))}
               </View>
             )}
-            {items !== null && tab === 'purchases' && <Text style={s.empty}>Nothing yet</Text>}
-            {items !== null && tab === 'listings' && (mine.length === 0 ? <Text style={s.empty}>Nothing yet</Text> : mine.map((l) => (
-              <View key={l.id} style={s.mineRow}>
+            {items !== null && tab === 'purchases' && (buys.length === 0 ? <Text style={s.empty}>Nothing yet</Text> : buys.map((o) => <OrderCard key={o.id} o={o} role="buyer" admin={admin} onDone={() => void load()} />))}
+            {items !== null && tab === 'listings' && (mine.length === 0 && sales.length === 0 ? <Text style={s.empty}>Nothing yet</Text> : [...mine.map((l) => (
+              <View key={l.id} style={{ gap: 8 }}>
+              <View style={s.mineRow}>
                 {l.photos[0] ? <Image source={{ uri: l.photos[0] }} style={s.mineImg} /> : <View style={s.mineImg} />}
                 <Pressable style={{ flex: 1 }} onPress={() => setOpen(l.id)}>
                   <Text numberOfLines={1} style={s.cardT}>{l.title}</Text>
@@ -276,7 +424,9 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
                 </Pressable>
                 <Pressable accessibilityLabel="Delete listing" hitSlop={8} onPress={() => void remove(l.id)}><Icon name="trash" size={16} color="rgba(255,255,255,0.5)" /></Pressable>
               </View>
-            )))}
+              {sales.filter((o) => o.item_id === l.id).map((o) => <OrderCard key={o.id} o={o} role="seller" admin={admin} onDone={() => void load()} />)}
+              </View>
+            )), ...sales.filter((o) => !mine.some((l) => l.id === o.item_id)).map((o) => <OrderCard key={o.id} o={o} role="seller" admin={admin} onDone={() => void load()} />)])}
           </View>,
         ]}
       </ScrollView>
@@ -345,4 +495,17 @@ const s = StyleSheet.create({
   escrowT: { flex: 1, color: '#A7F3D0', fontSize: 11 },
   mineRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', padding: 12 },
   mineImg: { width: 48, height: 48, borderRadius: 8, backgroundColor: '#17171a' },
+  balWrap: { borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.06)', paddingHorizontal: 12, paddingVertical: 8, marginTop: 4 },
+  smallBtn: { height: 32, borderRadius: 8, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+  smallT: { fontSize: 12, fontWeight: '800' },
+  smallT2: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  chip: { alignSelf: 'flex-start', borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 12, paddingVertical: 6 },
+  order: { borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.04)', padding: 12 },
+  notice: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 8, backgroundColor: 'rgba(239,68,68,0.15)', paddingHorizontal: 8, paddingVertical: 4, marginBottom: 8 },
+  status: { alignSelf: 'flex-start', marginTop: 4, color: A, backgroundColor: 'rgba(255,165,0,0.15)', borderRadius: 99, paddingHorizontal: 8, paddingVertical: 2, fontSize: 10, fontWeight: '800', overflow: 'hidden' },
+  msgBox: { marginTop: 8, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,165,0,0.4)', backgroundColor: 'rgba(255,165,0,0.1)', padding: 8 },
+  timeline: { marginTop: 8, borderLeftWidth: 1, borderColor: 'rgba(255,255,255,0.15)', paddingLeft: 12, gap: 2 },
+  tl: { color: 'rgba(255,255,255,0.6)', fontSize: 11 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  sheet: { gap: 8, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.05)', padding: 12 },
 });

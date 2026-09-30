@@ -214,7 +214,14 @@ export async function markNotificationsRead() {
   must(await supabase.from(T.notifications).update({ read: true }).eq('user_id', me).eq('read', false));
 }
 
-export interface Group { id: string; owner_id: string; name: string; member_count: number; joined: boolean }
+export type GroupFeeKind = 'text' | 'photo' | 'voice';
+export interface GroupFees { join: number; text: number; photo: number; voice: number }
+export interface Group {
+  id: string; owner_id: string; name: string; member_count: number; joined: boolean; description: string; photo: string;
+  avatar_color: string; fee_join: number; fee_text: number; fee_photo: number; fee_voice: number;
+}
+export interface GroupMessage { id: number; group_id: string; user_id: string; kind: GroupFeeKind; body: string; media: string | null; fee: number; created_at: string; author?: Post['author'] }
+export interface GroupEarning { id: number; from_user: string; kind: 'join' | GroupFeeKind; coins: number; created_at: string; from?: string }
 export async function fetchGroups(): Promise<Group[]> {
   const me = await uid();
   const [g, m] = await Promise.all([
@@ -224,17 +231,96 @@ export async function fetchGroups(): Promise<Group[]> {
   const mine = new Set((must(m) as { group_id: string }[]).map((x) => x.group_id));
   return (must(g) as Omit<Group, 'joined'>[]).map((x) => ({ ...x, joined: mine.has(x.id) }));
 }
-export async function createGroup(name: string) {
-  const me = await uid();
-  const g = must(await supabase.from(T.groups).insert({ owner_id: me, name: name.trim().slice(0, 80) }).select('id').single()) as { id: string };
-  must(await supabase.from(T.groupMembers).insert({ group_id: g.id, user_id: me }));
+export interface GroupInput { title: string; description: string; photo: string; fees: GroupFees }
+export async function createGroup(g: GroupInput): Promise<string> {
+  const photo = g.photo ? await uploadMedia(g.photo, 'photo') : '';
+  return must(await supabase.rpc(RPC.grpCreate, { p_title: g.title, p_desc: g.description, p_photo: photo, p_color: '#FFA500',
+    p_join: g.fees.join, p_text: g.fees.text, p_photo_fee: g.fees.photo, p_voice: g.fees.voice })) as string;
 }
-export async function setGroupMembership(id: string, join: boolean) {
+export async function updateGroup(id: string, g: GroupInput) {
+  const photo = g.photo ? await uploadMedia(g.photo, 'photo') : '';
+  must(await supabase.rpc(RPC.grpUpdate, { p_group: id, p_title: g.title, p_desc: g.description, p_photo: photo,
+    p_join: g.fees.join, p_text: g.fees.text, p_photo_fee: g.fees.photo, p_voice: g.fees.voice }));
+}
+/** Join charges the owner's joining fee server-side; returns coins paid. Leave is a plain delete. */
+export async function setGroupMembership(id: string, join: boolean): Promise<number> {
   const me = await uid();
-  if (join) {
-    const r = await supabase.from(T.groupMembers).insert({ group_id: id, user_id: me });
-    if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
-  } else must(await supabase.from(T.groupMembers).delete().eq('group_id', id).eq('user_id', me));
+  if (join) return must(await supabase.rpc(RPC.grpJoin, { p_group: id })) as number;
+  must(await supabase.from(T.groupMembers).delete().eq('group_id', id).eq('user_id', me));
+  return 0;
+}
+export async function fetchGroupMessages(id: string): Promise<GroupMessage[]> {
+  const rows = must(await supabase.from(T.groupMessages).select('*').eq('group_id', id).order('created_at', { ascending: true }).limit(200)) as GroupMessage[];
+  return attachAuthors(rows);
+}
+/** Uploads media (photo or recorded voice) then sends; server charges the per-kind fee. */
+export async function sendGroupMessage(id: string, kind: GroupFeeKind, body: string, localMedia?: string): Promise<number> {
+  let media: string | null = null;
+  if (localMedia) media = kind === 'photo' ? await uploadMedia(localMedia, 'photo') : await uploadAudio(localMedia);
+  return must(await supabase.rpc(RPC.grpSend, { p_group: id, p_kind: kind, p_body: body, p_media: media })) as number;
+}
+export async function fetchGroupEarnings(id: string): Promise<GroupEarning[]> {
+  const rows = must(await supabase.from(T.groupEarnings).select('*').eq('group_id', id).order('created_at', { ascending: false }).limit(200)) as GroupEarning[];
+  const people = await profilesById([...new Set(rows.map((r) => r.from_user))]);
+  return rows.map((r) => ({ ...r, from: whoName(people.get(r.from_user)) }));
+}
+async function uploadAudio(uri: string): Promise<string> {
+  const me = await uid();
+  const blob = await (await fetch(uri)).blob();
+  const type = blob.type || 'audio/m4a';
+  const ext = type.includes('webm') ? 'webm' : type.includes('mpeg') ? 'mp3' : 'm4a';
+  const path = `${me}/voice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  must(await supabase.storage.from(BUCKET).upload(path, await blob.arrayBuffer(), { contentType: type, upsert: false }));
+  return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
+// ── Marketplace balance + escrow (all state transitions are server RPCs) ──
+export type OrderStatus = 'requested' | 'accepted' | 'shipped' | 'completed' | 'cancelled' | 'disputed' | 'admin_review';
+export interface Order {
+  id: string; item_id: string | null; item_title: string; item_photo: string | null; buyer_id: string; seller_id: string; price: number;
+  status: OrderStatus; message: string | null; notice: string | null; history: { status: OrderStatus; at: number; note?: string }[];
+  dispute: { reason?: string; photo?: string | null; buyer?: 'refund' | 'release'; seller?: 'refund' | 'release' } | null;
+  rating: number | null; created_at: string; buyerName?: string; sellerName?: string;
+}
+export type OrderAction = 'cancel' | 'decline' | 'accept' | 'ship' | 'confirm' | 'dispute' | 'propose' | 'admin' | 'rate' | 'dismiss';
+export async function getMarketBalance(): Promise<{ balance: number; locked: number }> {
+  return must(await supabase.rpc(RPC.mktBalance)) as { balance: number; locked: number };
+}
+export async function marketTransfer(dir: 'in' | 'out', amount: number) {
+  return must(await supabase.rpc(RPC.mktTransfer, { p_dir: dir, p_amount: Math.floor(amount) })) as { balance: number; locked: number };
+}
+export async function requestPurchase(itemId: string, message: string): Promise<string> {
+  return must(await supabase.rpc(RPC.mktRequest, { p_item: itemId, p_msg: message })) as string;
+}
+export async function orderAction(id: string, action: OrderAction, arg?: string, photo?: string) {
+  const media = photo ? await uploadMedia(photo, 'photo') : null;
+  must(await supabase.rpc(RPC.mktAct, { p_order: id, p_action: action, p_arg: arg ?? null, p_photo: media }));
+}
+export async function runMarketTimers() { await supabase.rpc(RPC.mktTimers); }
+export async function fetchOrders(): Promise<Order[]> {
+  const me = await uid();
+  const rows = must(await supabase.from(T.marketOrders).select('*').or(`buyer_id.eq.${me},seller_id.eq.${me}`).order('created_at', { ascending: false }).limit(100)) as Order[];
+  const people = await profilesById([...new Set(rows.flatMap((r) => [r.buyer_id, r.seller_id]))]);
+  return rows.map((r) => ({ ...r, buyerName: whoName(people.get(r.buyer_id)), sellerName: whoName(people.get(r.seller_id)) }));
+}
+export async function sellerRating(id: string): Promise<{ avg: number; count: number }> {
+  return must(await supabase.rpc(RPC.mktRating, { p_seller: id })) as { avg: number; count: number };
+}
+export async function amIAdmin(): Promise<boolean> {
+  const me = await uid();
+  const r = await supabase.from(T.profiles).select('is_admin').eq('id', me).maybeSingle();
+  return !!(r.data as { is_admin?: boolean } | null)?.is_admin;
+}
+
+/** Live-updates any tables' rows via Supabase Realtime; returns an unsubscribe. */
+export function subscribeTables(name: string, specs: { table: string; filter?: string }[], onChange: (row: Record<string, unknown>) => void): () => void {
+  let ch = supabase.channel(`${name}-${Math.random().toString(36).slice(2, 8)}`);
+  for (const sp of specs) {
+    ch = ch.on('postgres_changes' as never, { event: '*', schema: 'public', table: sp.table, ...(sp.filter ? { filter: sp.filter } : {}) } as never,
+      (p: { new: Record<string, unknown> }) => onChange(p.new ?? {}));
+  }
+  ch.subscribe();
+  return () => { void supabase.removeChannel(ch); };
 }
 export async function deleteGroup(id: string) { must(await supabase.from(T.groups).delete().eq('id', id)); }
 
@@ -254,7 +340,7 @@ export async function createMarketItem(n: NewMarketItem) {
   must(await supabase.from(T.market).insert({ user_id: me, title: n.title.trim(), category: 'General', price_etb: Math.round(n.priceEtb), description: n.description,
     photos, phone: n.phone, address: n.address, delivery: n.delivery, auto_reply_on: n.autoReplyOn, auto_reply: n.autoReply }));
 }
-export async function deleteMarketItem(id: string) { must(await supabase.from(T.market).delete().eq('id', id)); }
+export async function deleteMarketItem(id: string) { must(await supabase.rpc(RPC.mktDelete, { p_item: id })); }
 
 export interface Wager { id: number; pick: number; winner: number; stake: number; payout: number; created_at: string }
 export async function fetchWagers(): Promise<Wager[]> {
