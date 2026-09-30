@@ -147,17 +147,30 @@ export function RichTextInput({ value, onChange, placeholder, multiline, label }
           </Pressable>
         ))}
       </ScrollView>
-      <TextInput
-        accessibilityLabel={label ?? placeholder}
-        style={[r.input, multiline && { minHeight: 88, textAlignVertical: 'top' }]}
-        multiline={multiline}
-        value={text}
-        placeholder={placeholder}
-        placeholderTextColor="rgba(255,255,255,0.35)"
-        autoCapitalize="none"
-        onSelectionChange={(e) => setSel(e.nativeEvent.selection)}
-        onChangeText={(v) => emit(editText(segs, v, typing))}
-      />
+      <View style={r.field}>
+        {/* Styled copy of the text rendered behind a transparent input so colors/bold/underline show while typing. */}
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, r.pad]}>
+          <Text style={r.txt}>
+            {segs.map((s, i) => (
+              <Text key={i} style={[{ color: s.c ?? '#FFFFFF' }, s.b ? { fontWeight: '900' } : null, s.u ? { textDecorationLine: 'underline' } : null]}>{s.t}</Text>
+            ))}
+          </Text>
+        </View>
+        <TextInput
+          accessibilityLabel={label ?? placeholder}
+          style={[r.pad, r.txt, r.input, multiline && { minHeight: 88, textAlignVertical: 'top' }]}
+          multiline={multiline}
+          value={text}
+          placeholder={placeholder}
+          placeholderTextColor="rgba(255,255,255,0.35)"
+          selectionColor={typing.c ?? '#FFA500'}
+          cursorColor={typing.c ?? '#FFA500'}
+          autoCapitalize="none"
+          underlineColorAndroid="transparent"
+          onSelectionChange={(e) => setSel(e.nativeEvent.selection)}
+          onChangeText={(v) => emit(editText(segs, v, typing))}
+        />
+      </View>
     </View>
   );
 }
@@ -169,6 +182,9 @@ const r = StyleSheet.create({
   div: { width: 1, height: 20, backgroundColor: 'rgba(255,255,255,0.15)', marginHorizontal: 2 },
   sw: { width: 24, height: 24, borderRadius: 12, padding: 3, backgroundColor: '#000', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
   swOn: { borderWidth: 2, borderColor: '#fff' },
-  input: { backgroundColor: '#000', color: '#fff', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', fontSize: 14 },
+  field: { backgroundColor: '#000', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
+  pad: { paddingHorizontal: 12, paddingVertical: 10 },
+  txt: { fontSize: 14, lineHeight: 20 },
+  input: { color: 'transparent', backgroundColor: 'transparent', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', caretColor: '#FFA500' } as object) : null) },
   preview: { borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,165,0,0.25)', backgroundColor: 'rgba(255,255,255,0.02)', padding: 8 },
 });

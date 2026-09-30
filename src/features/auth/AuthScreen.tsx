@@ -49,7 +49,7 @@ function Field({ label, icon, error, right, value, onChange, placeholder, secure
         <View style={st.iconL}>{icon}</View>
         <TextInput value={value} onChangeText={onChange} placeholder={placeholder} placeholderTextColor="rgba(255,255,255,0.3)"
           secureTextEntry={secure} keyboardType={kb} autoCapitalize="none" onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
-          style={[st.input, focus && { borderColor: O }, right ? { paddingRight: 44 } : null]} />
+          style={[st.input, right ? { paddingRight: 44 } : null]} />
         {right ? <View style={st.iconR}>{right}</View> : null}
       </View>
       {error ? <Text style={st.err}>{error}</Text> : null}
