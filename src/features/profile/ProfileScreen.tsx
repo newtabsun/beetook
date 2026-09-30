@@ -9,7 +9,7 @@ import { fetchMyPosts, fetchMyProfile, fetchReactedPosts, formatNum, updateProfi
 import { colors } from '../../theme';
 import { getWallet } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
-import { APP_VERSION, ProfileMenuSheet, shareProfile, type MenuSheet } from './ProfileMenuSheets';
+import { APP_VERSION, type MenuSheet } from './ProfileMenuSheets';
 import { MarqueeRich, RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { PublicId } from '../../components/PublicId';
 import { linkHref, readStyle, telHref, writeStyle, type ActionButton, type ProfileStyle } from '../../lib/profileStyle';
@@ -40,7 +40,7 @@ export function ProfileBio({ st }: { st: ProfileStyle }) {
 }
 
 type PTab = 'videos' | 'private' | 'saved' | 'liked';
-type Dest = 'wallet' | 'groups' | 'market' | 'auth';
+type Dest = 'wallet' | 'groups' | 'market' | 'auth' | MenuSheet;
 const O = '#FFA500';
 const PTABS: [PTab, string, IconName][] = [['videos', 'Videos', 'grid'], ['private', 'Private', 'lock'], ['saved', 'Saved', 'bookmark'], ['liked', 'Liked', 'heart']];
 const EMPTY: Record<PTab, [string, string]> = {
@@ -65,7 +65,6 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [err, setErr] = useState('');
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState(false);
-  const [sheet, setSheet] = useState<MenuSheet | null>(null);
   const [coins, setCoins] = useState<number | null>(null);
   useEffect(() => { if (menu) getWallet().then(setCoins).catch(() => setCoins(null)); }, [menu]);
   const [draft, setDraft] = useState<Profile | null>(null);
@@ -179,16 +178,16 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
             <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {([
               ['wallet', 'Wallet', coins === null ? 'Coins & history' : `${formatNum(coins)} coins`, () => onOpen('wallet')],
-              ['trending', 'Analytics', 'Views, followers & top videos', () => setSheet('analytics')],
+              ['trending', 'Analytics', 'Views, followers & top videos', () => onOpen('analytics')],
               ['store', 'Marketplace', 'Sell and buy safely with escrow', () => onOpen('market')],
-              ['crown', 'VIP', 'Gold ring, badge & free edits', () => setSheet('vip')],
-              ['settings', 'Settings & privacy', '', () => setSheet('settings')],
-              ['shield', 'Help & support', '', () => setSheet('help')],
-              ['sparkles', 'About Bee Took', `v${APP_VERSION}`, () => setSheet('about')],
-              ['share', 'Share profile', 'QR code & link', () => shareProfile(p?.username)],
-              ['trophy', 'Rank', 'Top users leaderboard', () => setSheet('rank')],
+              ['crown', 'VIP', '12,500 coins / month', () => onOpen('vip')],
+              ['settings', 'Settings & privacy', '', () => onOpen('settings')],
+              ['shield', 'Help & support', '', () => onOpen('help')],
+              ['sparkles', 'About Bee Took', `v${APP_VERSION}`, () => onOpen('about')],
+              ['share', 'Share profile', 'QR code & link', () => onOpen('share')],
+              ['trophy', 'Rank', 'Top users leaderboard', () => onOpen('rank')],
               ['note', 'Your note', 'Write and save personal notes', onOpenNotes],
-              ['globe', 'Follow us', 'Our social media', () => setSheet('follow')],
+              ['globe', 'Follow us', 'Our social media', () => onOpen('follow')],
               ['logout', 'Log out', '', () => void supabase.auth.signOut()],
 ] as [IconName, string, string, () => void][]).map(([ic, l, h, fn]) => (
               <Pressable key={l} accessibilityLabel={l} style={[s.row, l === 'Log out' && s.danger]} onPress={() => go(fn)}>
@@ -200,7 +199,6 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
           </Pressable>
         </Pressable>
       )}
-      {sheet && <ProfileMenuSheet kind={sheet} me={p} onClose={() => setSheet(null)} />}
 
       {editing && draft && ds && (
         <View style={s.sheetBg}>

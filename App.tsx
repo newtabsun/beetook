@@ -12,6 +12,7 @@ import { ProfileScreen } from './src/features/profile/ProfileScreen';
 import { colors } from './src/theme';
 import { InboxScreen } from './src/features/inbox/InboxScreen';
 import { WalletScreen } from './src/features/wallet/WalletScreen';
+import { ProfileMenuPage, type MenuSheet } from './src/features/profile/ProfileMenuSheets';
 import { GroupsScreen } from './src/features/social/GroupsScreen';
 import { MarketScreen } from './src/features/social/MarketScreen';
 import { UserProfileScreen } from './src/features/profile/UserProfileScreen';
@@ -36,7 +37,7 @@ function Toast({ label, onDone }: { label: string; onDone: () => void }) {
 function Main({ userId }: { userId: string }) {
   const [tab, setTab] = useState<Tab>('home');
   const [notesOpen, setNotesOpen] = useState(false);
-  const [sub, setSub] = useState<null | 'wallet' | 'groups' | 'market' | 'auth'>(null);
+  const [sub, setSub] = useState<null | 'wallet' | 'groups' | 'market' | 'auth' | MenuSheet>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [feedKey, setFeedKey] = useState(0);
   const [viewUser, setViewUser] = useState<string | null>(null);
@@ -56,6 +57,7 @@ function Main({ userId }: { userId: string }) {
   else if (sub === 'groups') body = <GroupsScreen onBack={back} />;
   else if (sub === 'market') body = <MarketScreen onBack={back} />;
   else if (sub === 'auth') body = <AuthScreen onBack={back} session={session} />;
+  else if (sub) body = <ProfileMenuPage kind={sub} onBack={back} onNavigate={setSub} />;
   else if (notesOpen) body = <NotesScreen onBack={() => setNotesOpen(false)} />;
   else if (tab === 'home') body = <FeedScreen key={feedKey} onUser={setViewUser} onSound={setSound} />;
   else if (tab === 'live') body = <LiveScreen key={liveCreate} autoCreate={liveCreate > 0} onFull={setLiveFull} />;

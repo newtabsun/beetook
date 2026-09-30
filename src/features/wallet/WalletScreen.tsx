@@ -1,56 +1,201 @@
+// Wallet — mirrors web WalletView: balance, Recharge / Withdraw / Payment method, filtered transactions. Server-owned via RPC.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
-// Wallet: server-owned balance + wager history. Recharge/withdraw are not enabled (no payment provider).
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { fetchWagers, type Wager } from '../../lib/api';
 import { formatCoins, useWallet } from '../../lib/wallet';
-import { colors } from '../../theme';
-import { Icon } from '../../components/Icons';
+import { loadSettings, recharge, saveSettings, walletHistory, withdraw, type Settings, type Txn } from '../../lib/menu';
+import { BottomSheet, Btn, Chip, Field, O, Page, u } from '../profile/menuUi';
 
-const notReady = () => notify('Payments not available yet', 'Recharge/withdraw will work once a payment provider is connected.');
+type Cur = 'ETB' | 'USD';
+type Method = { id: string; label: string; detail: string; cur: Cur; icon: IconName };
+export const METHODS: Method[] = [
+  { id: 'telebirr', label: 'telebirr', detail: 'Mobile money', cur: 'ETB', icon: 'phone' },
+  { id: 'cbe', label: 'CBE Birr', detail: 'Commercial Bank of Ethiopia', cur: 'ETB', icon: 'store' },
+  { id: 'card', label: 'Visa / Mastercard', detail: 'Debit or credit card', cur: 'ETB', icon: 'wallet' },
+  { id: 'paypal', label: 'PayPal', detail: 'Pay in USD', cur: 'USD', icon: 'globe' },
+  { id: 'usdt', label: 'USDT', detail: 'TRC-20 wallet', cur: 'USD', icon: 'coin' },
+];
+const ETB_PACKS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+const USD_PACKS = [1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 250, 300, 500, 750, 1000];
+const RATE: Record<Cur, number> = { ETB: 10, USD: 1600 };
+const FILTERS = [['all', 'All'], ['recharge', 'Recharge'], ['withdraw', 'Withdraw'], ['boost', 'Boost video'], ['gift_sent', 'Send gift'], ['gift_received', 'Receive gift']] as const;
+const money = (c: Cur, n: number) => (c === 'USD' ? `$${n.toLocaleString('en-US')}` : `${n.toLocaleString('en-US')} ETB`);
 
 export function WalletScreen({ onBack }: { onBack: () => void }) {
-  const { coins, refresh, error } = useWallet();
-  const [txns, setTxns] = useState<Wager[] | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const load = useCallback(async () => { try { setTxns(await fetchWagers()); } catch { setTxns([]); } }, []);
-  useEffect(() => { void load(); }, [load]);
+  const { coins, refresh } = useWallet();
+  const [txns, setTxns] = useState<Txn[] | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [mode, setMode] = useState<null | 'recharge' | 'withdraw' | 'methods'>(null);
+  const [filter, setFilter] = useState<string>('all');
+  const [cur, setCur] = useState<Cur>('ETB');
+  const [pack, setPack] = useState(0);
+  const [custom, setCustom] = useState('');
+  const [wCoins, setWCoins] = useState('');
+  const [account, setAccount] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try { setTxns(await walletHistory()); } catch (e) { setTxns([]); notify('Could not load transactions', (e as Error).message); }
+  }, []);
+  useEffect(() => { void load(); loadSettings().then(setSettings).catch(() => undefined); }, [load]);
+
+  const earnings = useMemo(() => (txns ?? []).filter((t) => t.category === 'gift_received').reduce((n, t) => n + Number(t.amount), 0), [txns]);
+  const visible = (txns ?? []).filter((t) => filter === 'all' || t.category === filter);
+  const packs = cur === 'USD' ? USD_PACKS : ETB_PACKS;
+  const amount = custom ? Number(custom) || 0 : packs[pack];
+  const curMethods = METHODS.filter((m) => m.cur === (mode === 'recharge' ? cur : 'ETB'));
+  const method = curMethods.find((m) => m.id === settings?.method) ?? curMethods[0];
+
+  const close = () => { setMode(null); setCustom(''); setCur('ETB'); setPack(0); setWCoins(''); setAccount(''); };
+  const setMethod = async (id: string, toast = true) => {
+    if (!settings) return;
+    const next = { ...settings, method: id };
+    setSettings(next);
+    try { await saveSettings(next); if (toast) notify(`${METHODS.find((m) => m.id === id)?.label} set as the default method`); } catch (e) { notify('Could not save', (e as Error).message); }
+  };
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setBusy(true);
+    try { await fn(); await Promise.all([refresh(), load()]); close(); notify(ok); } catch (e) { notify('Error', (e as Error).message); } finally { setBusy(false); }
+  };
+  const doRecharge = () => {
+    if (amount < packs[0]) return notify(`Minimum recharge is ${money(cur, packs[0])}`);
+    void run(() => recharge(cur, amount, method.label), `${formatCoins(amount * RATE[cur])} coins added`);
+  };
+  const doWithdraw = () => {
+    const n = Number(wCoins) || 0;
+    if (n < 1000) return notify('Minimum withdrawal is 1,000 coins (100 ETB)');
+    if (coins !== null && n > coins) return notify('Not enough coins');
+    if (account.trim().length < 4) return notify('Enter the account number');
+    void run(() => withdraw(n, method.label, account.trim()), 'Withdrawal requested — arriving within 24h');
+  };
+
+  const MethodRow = ({ m, on, onPress }: { m: Method; on: boolean; onPress: () => void }) => (
+    <Pressable accessibilityLabel={m.label} onPress={onPress} style={[s.method, on && { borderColor: 'rgba(255,165,0,0.6)', backgroundColor: 'rgba(255,165,0,0.08)' }]}>
+      <View style={s.mIcon}><Icon name={m.icon} size={16} color={O} /></View>
+      <View style={{ flex: 1 }}><Text style={u.rowT}>{m.label}</Text><Text style={u.hint}>{m.detail}</Text></View>
+      <View style={[s.radio, on && { borderColor: O, backgroundColor: O }]} />
+    </Pressable>
+  );
+
+  const sheet = mode && (
+    <BottomSheet label={mode} onClose={close}>
+      {mode === 'methods' ? (
+        <>
+          <Text style={u.h3}>Payment method</Text>
+          <Text style={u.sub}>Choose the default account used for recharge and withdrawal.</Text>
+          <View style={{ gap: 8, marginTop: 14 }}>{METHODS.map((m) => <MethodRow key={m.id} m={m} on={m.id === settings?.method} onPress={() => void setMethod(m.id)} />)}</View>
+        </>
+      ) : mode === 'withdraw' ? (
+        <>
+          <Text style={u.h3}>Withdraw</Text>
+          <Text style={u.sub}>Available: {formatCoins(coins ?? 0)} coins · 10 coins = 1 ETB. Paid out in ETB within 24h.</Text>
+          <Field label="Coins to withdraw" value={wCoins} keyboardType="numeric" placeholder="1000" onChangeText={(v) => setWCoins(v.replace(/\D/g, ''))} />
+          <Text style={s.conv}>{formatCoins(Number(wCoins) || 0)} coins → {money('ETB', (Number(wCoins) || 0) / 10)}</Text>
+          <Text style={[u.lbl, { marginTop: 12 }]}>Payout method</Text>
+          <View style={{ gap: 8 }}>{curMethods.map((m) => <MethodRow key={m.id} m={m} on={m.id === method.id} onPress={() => void setMethod(m.id, false)} />)}</View>
+          <Field label="Account / phone number" value={account} placeholder="0911223344" onChangeText={setAccount} />
+          <Btn label={busy ? 'Processing…' : 'Request withdrawal'} busy={busy} onPress={doWithdraw} />
+        </>
+      ) : (
+        <>
+          <View style={s.tabs}>
+            {(['ETB', 'USD'] as Cur[]).map((c) => (
+              <Pressable key={c} accessibilityLabel={c} onPress={() => { setCur(c); setPack(0); setCustom(''); }} style={[s.tab, cur === c && { backgroundColor: O }]}>
+                <Text style={[s.tabT, cur === c && { color: '#000' }]}>{c === 'ETB' ? '🇪🇹 ETB' : '💵 USDT'}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <View style={s.packs}>
+            {packs.map((p, i) => {
+              const on = !custom && i === pack;
+              return (
+                <Pressable key={p} accessibilityLabel={`Pack ${p}`} onPress={() => { setPack(i); setCustom(''); }} style={[s.pack, on && { borderColor: O, backgroundColor: 'rgba(255,165,0,0.12)' }]}>
+                  <Text style={s.packP}>{cur === 'USD' ? `$${p}` : p.toLocaleString('en-US')}</Text>
+                  <Text style={s.packC}>{cur}</Text>
+                  <Text style={s.packK}>🪙 {formatCoins(p * RATE[cur])}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Field label={`Or enter an amount (${cur})`} value={custom} keyboardType="numeric" placeholder="0" onChangeText={(v) => setCustom(v.replace(/\D/g, ''))} />
+          <Text style={s.conv}>{money(cur, amount)} → {formatCoins(amount * RATE[cur])} coins</Text>
+          <Text style={[u.lbl, { marginTop: 12 }]}>Payment method</Text>
+          <View style={{ gap: 8 }}>{curMethods.map((m) => <MethodRow key={m.id} m={m} on={m.id === method.id} onPress={() => void setMethod(m.id, false)} />)}</View>
+          <Btn label={busy ? 'Processing…' : `Recharge ${money(cur, amount)}`} busy={busy} onPress={doRecharge} />
+        </>
+      )}
+    </BottomSheet>
+  );
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 16, gap: 14 }}
-      refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.primary} onRefresh={async () => { setRefreshing(true); await Promise.all([refresh(), load()]); setRefreshing(false); }} />}>
-      <View style={s.head}><Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={24} /></Pressable><Text style={s.h}>Wallet</Text><View style={{ width: 20 }} /></View>
+    <Page title="Wallet" onBack={onBack} overlay={sheet}>
       <View style={s.card}>
-        <Text style={s.muted}>Coin balance</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="coin" size={30} color={colors.primary} /><Text style={s.big}>{coins === null ? '…' : formatCoins(coins)}</Text></View>
-        {!!error && <Text style={{ color: '#E53935' }}>{error}</Text>}
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
-          <Pressable style={[s.btn, { flex: 1 }]} onPress={notReady}><Text style={s.btnT}>Recharge</Text></Pressable>
-          <Pressable style={[s.outline, { flex: 1 }]} onPress={notReady}><Text style={s.outlineT}>Withdraw</Text></Pressable>
+        <Text style={s.cap}>▣ AVAILABLE BALANCE</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
+          <Icon name="coin" size={24} color={O} />
+          <Text testID="wallet-balance" style={s.big}>{coins === null ? '…' : formatCoins(coins)}</Text>
+          <Text style={s.unit}>coins</Text>
+        </View>
+        <View style={s.earn}>
+          <Text style={u.hint}>↗ Total earnings</Text>
+          <Text style={u.rowT}>{formatCoins(earnings)} coins</Text>
         </View>
       </View>
-      <Text style={s.h}>Game history</Text>
-      {txns === null ? <ActivityIndicator color={colors.primary} /> : txns.map((t) => (
-        <View key={t.id} style={s.txn}>
-          <View style={{ flex: 1 }}><Text style={s.txnT}>Car Racing · Lane {t.pick + 1}</Text><Text style={s.muted}>Winner Lane {t.winner + 1} · {new Date(t.created_at).toLocaleString()}</Text></View>
-          <Text style={{ color: t.payout > 0 ? '#22C55E' : '#fff', fontWeight: '800' }}>{t.payout > 0 ? `+${formatCoins(t.payout - t.stake)}` : `-${formatCoins(t.stake)}`}</Text>
+      <View style={s.quick}>
+        {([['plus', 'Recharge', 'recharge'], ['arrow', 'Withdraw', 'withdraw'], ['wallet', 'Payment method', 'methods']] as const).map(([ic, l, m], i) => (
+          <Pressable key={l} accessibilityLabel={l} onPress={() => setMode(m)} style={[s.qa, i === 0 && { backgroundColor: O, borderColor: O }]}>
+            <Icon name={ic} size={20} color={i === 0 ? '#000' : O} />
+            <Text style={[s.qaT, i === 0 && { color: '#000' }]}>{l}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <View style={s.sec}><Text style={u.ght}>Transaction</Text><View style={s.line} /></View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
+        {FILTERS.map(([id, l]) => <Chip key={id} label={l} on={filter === id} onPress={() => setFilter(id)} />)}
+      </ScrollView>
+      {txns === null ? <ActivityIndicator color={O} /> : visible.length === 0 ? (
+        <Text style={[u.hint, { textAlign: 'center', paddingVertical: 40 }]}>No transactions in this filter yet.</Text>
+      ) : visible.map((t) => (
+        <View key={t.id} testID="wallet-txn" style={s.txn}>
+          <View style={[s.tIcon, { backgroundColor: t.kind === 'in' ? 'rgba(34,197,94,0.15)' : 'rgba(255,59,48,0.15)' }]}>
+            <Text style={{ color: t.kind === 'in' ? '#22C55E' : '#FF3B30', fontWeight: '900' }}>{t.kind === 'in' ? '↙' : '↗'}</Text>
+          </View>
+          <View style={{ flex: 1 }}><Text numberOfLines={1} style={u.rowT}>{t.title}</Text><Text numberOfLines={1} style={u.hint}>{t.sub}</Text></View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={{ color: t.kind === 'in' ? '#22C55E' : '#fff', fontWeight: '800' }}>{t.kind === 'in' ? '+' : '−'}{formatCoins(Number(t.amount))}</Text>
+            <Text style={s.tTime}>{t.status === 'pending' ? 'Pending' : t.status === 'failed' ? 'Failed' : new Date(t.created_at).toLocaleString()}</Text>
+          </View>
         </View>
       ))}
-      {txns?.length === 0 && <Text style={[s.muted, { textAlign: 'center' }]}>No transactions yet</Text>}
-    </ScrollView>
+    </Page>
   );
 }
 
 const s = StyleSheet.create({
-  head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  h: { color: '#fff', fontWeight: '900', fontSize: 18 },
-  card: { backgroundColor: '#1a1a1a', borderRadius: 18, padding: 16, gap: 6, borderWidth: 1, borderColor: 'rgba(255,165,0,0.3)' },
-  big: { color: colors.primary, fontSize: 30, fontWeight: '900' },
-  muted: { color: 'rgba(255,255,255,0.55)', fontSize: 12 },
-  btn: { backgroundColor: colors.primary, borderRadius: 99, padding: 12, alignItems: 'center' },
-  btnT: { color: '#000', fontWeight: '900' },
-  outline: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', borderRadius: 99, padding: 12, alignItems: 'center' },
-  outlineT: { color: '#fff', fontWeight: '800' },
-  txn: { flexDirection: 'row', paddingVertical: 10, borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.06)' },
-  txnT: { color: '#fff', fontWeight: '700' },
+  card: { borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,165,0,0.25)', backgroundColor: '#140E06', padding: 20 },
+  cap: { color: O, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  big: { color: '#fff', fontSize: 30, fontWeight: '800' },
+  unit: { color: 'rgba(255,255,255,0.55)', fontWeight: '700' },
+  earn: { marginTop: 14, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.06)', padding: 10, gap: 2 },
+  quick: { flexDirection: 'row', gap: 8, marginTop: 16 },
+  qa: { flex: 1, alignItems: 'center', gap: 6, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F' },
+  qaT: { color: '#fff', fontSize: 11, fontWeight: '800', textAlign: 'center' },
+  sec: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20, marginBottom: 8 },
+  line: { flex: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.1)' },
+  txn: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F', marginBottom: 8 },
+  tIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  tTime: { color: 'rgba(255,255,255,0.4)', fontSize: 10, fontWeight: '700' },
+  tabs: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
+  tab: { flex: 1, paddingVertical: 10, borderRadius: 12, alignItems: 'center' },
+  tabT: { color: 'rgba(255,255,255,0.6)', fontWeight: '800' },
+  packs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
+  pack: { width: '23%', padding: 8, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F', alignItems: 'center' },
+  packP: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  packC: { color: 'rgba(255,255,255,0.45)', fontSize: 9, fontWeight: '700' },
+  packK: { color: O, fontSize: 10, fontWeight: '800', marginTop: 4 },
+  conv: { color: O, fontSize: 11, fontWeight: '700', marginTop: 6 },
+  method: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F' },
+  mIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)', alignItems: 'center', justifyContent: 'center' },
+  radio: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: 'rgba(255,255,255,0.25)' },
 });
