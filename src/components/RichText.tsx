@@ -1,6 +1,6 @@
 // Rich text (color / bold / underline) compatible with the web prototype's HTML format.
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
+import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
 
 export const TEXT_COLORS = ['#FFFFFF', '#22FF88', '#FFD400', '#FF4D5E', '#3FA9FF', '#00F0FF', '#B6FF3B', '#FF4FD8', '#FFB020', '#B388FF'];
 
@@ -89,6 +89,9 @@ export function RichTextView({ html, style, numberOfLines }: { html: string | nu
   );
 }
 
+const MARQUEE_SPEED = 50; // px per second, independent of text length
+const NATIVE = Platform.OS !== 'web';
+
 /** Bio that scrolls right → left continuously (web `.bio-marquee`). */
 export function MarqueeRich({ html, style }: { html: string; style?: TextStyle }) {
   const x = useRef(new Animated.Value(0)).current;
@@ -97,16 +100,24 @@ export function MarqueeRich({ html, style }: { html: string; style?: TextStyle }
   const oneLine = html.replace(/<\/(div|p)>\s*<(div|p)[^>]*>/gi, ' \u00a0•\u00a0 ').replace(/<br\s*\/?>|\n/gi, ' \u00a0•\u00a0 ');
   useEffect(() => {
     if (!box || !w) return;
-    x.setValue(box);
-    const a = Animated.loop(Animated.timing(x, { toValue: -w, duration: ((box + w) / 40) * 1000, easing: Easing.linear, useNativeDriver: false }));
+    // Shop LED display: enter from the right edge, cross fully off the left edge, restart. Constant px/s.
+    const a = Animated.loop(Animated.sequence([
+      Animated.timing(x, { toValue: box, duration: 0, useNativeDriver: NATIVE }),
+      Animated.timing(x, { toValue: -w, duration: ((box + w) / MARQUEE_SPEED) * 1000, easing: Easing.linear, useNativeDriver: NATIVE }),
+    ]));
     a.start();
     return () => a.stop();
   }, [box, w, x]);
+  const lineH = (style?.lineHeight ?? (style?.fontSize ?? 14) * 1.4) + 2;
   return (
-    <View style={{ overflow: 'hidden', width: '100%' }} onLayout={(e) => setBox(e.nativeEvent.layout.width)} accessibilityLabel="Bio">
-      <Animated.View style={{ flexDirection: 'row', width: 10000, transform: [{ translateX: x }] }}>
-        <View onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-          <RichTextView html={oneLine} style={[style ?? {}, { flexShrink: 0 }] as TextStyle[]} numberOfLines={1} />
+    <View style={{ overflow: 'hidden', width: '100%', height: lineH }} onLayout={(e) => setBox(e.nativeEvent.layout.width)} accessibilityLabel="Bio">
+      <Animated.View style={{ position: 'absolute', left: 0, top: 0, width: 20000, flexDirection: 'row', opacity: box && w ? 1 : 0, transform: [{ translateX: x }] }}>
+        <View style={{ alignSelf: 'flex-start', flexShrink: 0 }} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+          <Text style={[style ?? {}, { flexShrink: 0 }] as TextStyle[]} numberOfLines={1}>
+            {parseRich(oneLine).map((s, i) => (
+              <Text key={i} style={[s.c ? { color: s.c } : null, s.b ? { fontWeight: '900' } : null, s.u ? { textDecorationLine: 'underline' } : null]}>{s.t}</Text>
+            ))}
+          </Text>
         </View>
       </Animated.View>
     </View>
@@ -147,9 +158,6 @@ export function RichTextInput({ value, onChange, placeholder, multiline, label }
         onSelectionChange={(e) => setSel(e.nativeEvent.selection)}
         onChangeText={(v) => emit(editText(segs, v, typing))}
       />
-      {!!text && (
-        <View style={r.preview}><RichTextView html={toHtml(segs)} style={{ color: '#fff', fontSize: 13 }} /></View>
-      )}
     </View>
   );
 }
