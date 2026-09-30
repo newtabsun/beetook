@@ -1,4 +1,5 @@
 import { SvgXml } from 'react-native-svg';
+import { VipAvatar } from '../../components/Vip';
 import { GAME_SVG } from '../../assets/liveGames';
 import { AppModal } from '../../components/AppModal';
 // Live room (host + viewer) — mirrors app/frontend/src/components/LiveRoomView.tsx, backed by Supabase.
@@ -64,9 +65,8 @@ function Toggle({ label, on, onPress }: { label: string; on: boolean; onPress: (
   );
 }
 
-const Avatar = ({ p, size, name }: { p?: MiniProfile; size: number; name?: string }) => p?.avatar_url
-  ? <Image source={{ uri: p.avatar_url }} style={{ width: size, height: size, borderRadius: size / 2 }} />
-  : <View style={[s.avBox, { width: size, height: size, borderRadius: size / 2 }]}><Text style={[s.avT, { fontSize: size * 0.4 }]}>{(name ?? nameOf(p)).charAt(0).toUpperCase()}</Text></View>;
+const Avatar = ({ p, size, name }: { p?: MiniProfile; size: number; name?: string }) =>
+  <VipAvatar userId={p?.id} uri={p?.avatar_url} name={name ?? nameOf(p)} size={size} />;
 
 export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
   const [me, setMe] = useState('');

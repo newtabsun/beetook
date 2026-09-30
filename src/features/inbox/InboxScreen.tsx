@@ -1,4 +1,5 @@
 // Inbox: Messages + Activity tabs backed by Supabase (messages, notifications).
+import { VipAvatar } from '../../components/Vip';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -18,8 +19,8 @@ const ago = (iso: string) => {
   return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 };
 
-function Avatar({ name }: { name: string }) {
-  return <View style={s.av}><Text style={s.avT}>{name[0]?.toUpperCase()}</Text></View>;
+function Avatar({ name, id }: { name: string; id?: string | null }) {
+  return <VipAvatar userId={id} name={name} size={40} color={colors.primary} />;
 }
 function State({ loading, error, empty }: { loading: boolean; error: string; empty: string | false }) {
   if (loading) return <ActivityIndicator color={colors.primary} style={{ marginTop: 24 }} />;
@@ -47,7 +48,7 @@ function Thread({ peer, onBack, onUser }: { peer: Peer; onBack: () => void; onUs
       <View style={s.head}>
         <Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={22} /></Pressable>
         <Pressable onPress={() => onUser?.(peer.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Avatar name={whoName(peer)} />
+          <Avatar name={whoName(peer)} id={peer.id} />
           <View><Text style={s.name}>{whoName(peer)}</Text>{!!peer.username && <Text style={s.muted}>@{peer.username}</Text>}</View>
         </Pressable>
       </View>
@@ -104,7 +105,7 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
           <State loading={convos === null} error={error} empty={convos?.length === 0 && 'No messages yet.'} />
           <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (
             <Pressable style={s.row} onPress={() => setOpen(item.peer)}>
-              <Avatar name={whoName(item.peer)} />
+              <Avatar name={whoName(item.peer)} id={item.peer.id} />
               <View style={{ flex: 1 }}><Text style={s.name}>{whoName(item.peer)}</Text><Text style={s.muted} numberOfLines={1}>{item.last.recipient_id === item.peer.id ? 'You: ' : ''}{item.last.body}</Text></View>
               <View style={{ alignItems: 'flex-end', gap: 4 }}>
                 <Text style={s.muted}>{ago(item.last.created_at)}</Text>
@@ -118,7 +119,7 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
           <State loading={notes === null} error={error} empty={notes?.length === 0 && 'No activity yet.'} />
           <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={notes ?? []} keyExtractor={(n) => n.id} renderItem={({ item }) => (
             <View style={[s.row, !item.read && { backgroundColor: 'rgba(255,165,0,0.07)' }]}>
-              <Avatar name={whoName(item.actor)} />
+              <Avatar name={whoName(item.actor)} id={item.actor?.id} />
               <Text style={{ flex: 1, color: '#fff' }}><Text style={{ fontWeight: '800' }}>{whoName(item.actor)} </Text>{item.text}</Text>
               <Text style={s.muted}>{ago(item.created_at)}</Text>
             </View>

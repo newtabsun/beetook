@@ -1,3 +1,4 @@
+import { VipAvatar, VipBadge, useIsVip } from '../../components/Vip';
 import { notify } from '../../lib/notify';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -67,9 +68,8 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
       {p && (
         <View style={s.card}>
-          {p.avatar_url ? <Image source={{ uri: p.avatar_url }} style={s.avatar} />
-            : <View style={[s.avatar, { backgroundColor: colors.primary }]}><Text style={s.avT}>{(p.display_name || p.username || '?')[0].toUpperCase()}</Text></View>}
-          <Text style={[s.name, { textAlign: 'center' }]}>@<RichTextView html={readStyle(p).usernameHtml} style={s.name} /></Text>
+          <View style={{ alignSelf: 'center' }}><VipAvatar userId={p.id} uri={p.avatar_url} name={p.display_name || p.username} size={84} color={colors.primary} /></View>
+          <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6 }}><Text style={[s.name, { textAlign: 'center' }]}>@<RichTextView html={readStyle(p).usernameHtml} style={s.name} /></Text><VipTag id={p.id} /></View>
           <PublicId p={p} />
           <Stats p={p} />
           <ActionButtons buttons={readStyle(p).actionButtons} />
@@ -119,3 +119,7 @@ const s = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   thumb: { width: '32%', aspectRatio: 9 / 16, backgroundColor: '#111' },
 });
+
+function VipTag({ id }: { id: string }) {
+  return useIsVip(id) ? <VipBadge /> : null;
+}

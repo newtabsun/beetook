@@ -1,3 +1,4 @@
+import { VipAvatar, VipBadge, useIsVip } from '../../components/Vip';
 import { notify } from '../../lib/notify';
 // Profile — mirrors app/frontend/src/pages/Profile.tsx, backed by Supabase profile/posts data.
 import * as ImagePicker from 'expo-image-picker';
@@ -63,6 +64,7 @@ const initials = (n: string) => {
 
 export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void; onOpen: (id: Dest) => void }) {
   const [p, setP] = useState<Profile | null>(null);
+  const vip = useIsVip(p?.id);
   const [err, setErr] = useState('');
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -128,10 +130,8 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
         {p && st && (
           <>
             <View style={{ alignItems: 'center' }}>
-              <View style={s.avatar}>
-                {p.avatar_url ? <Image source={{ uri: p.avatar_url }} style={StyleSheet.absoluteFill} /> : <Text style={s.avT}>{initials(name)}</Text>}
-              </View>
-              <Text style={s.name}>@<RichTextView html={st.usernameHtml} style={s.name} /></Text>
+              <VipAvatar userId={p.id} uri={p.avatar_url} name={initials(name)} size={96} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.name}>@<RichTextView html={st.usernameHtml} style={s.name} /></Text>{vip && <VipBadge />}</View>
               <PublicId p={p} />
               <View style={s.stats}>
                 {stats.map(([l, n], i) => (

@@ -1,3 +1,4 @@
+import { VipAvatar, VipBadge, useIsVip } from '../../components/Vip';
 import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
@@ -10,6 +11,8 @@ import { colors } from '../../theme';
 import { PostMedia } from '../editor/PostMedia';
 import { Icon } from '../../components/Icons';
 import { MarketScreen } from '../social/MarketScreen';
+
+function CommentVip({ id }: { id: string }) { return useIsVip(id) ? <VipBadge /> : null; }
 
 function Comments({ post, onClose, onAdded }: { post: Post; onClose: () => void; onAdded: () => void }) {
   const [list, setList] = useState<Comment[] | null>(null);
@@ -34,7 +37,7 @@ function Comments({ post, onClose, onAdded }: { post: Post; onClose: () => void;
         <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={list ?? []} keyExtractor={(c) => c.id} style={{ maxHeight: 320 }}
           ListEmptyComponent={list ? <Text style={s.cUser}>No comments yet</Text> : null}
           renderItem={({ item: c }) => (
-            <View style={s.cRow}><Text style={s.cUser}>@{c.author?.username ?? 'user'} · {new Date(c.created_at).toLocaleDateString()}</Text><Text style={s.cText}>{c.body}</Text></View>
+            <View style={[s.cRow, { flexDirection: 'row', gap: 10 }]}><VipAvatar userId={c.user_id} uri={c.author?.avatar_url} name={c.author?.username} size={32} /><View style={{ flex: 1 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={s.cUser}>@{c.author?.username ?? 'user'}</Text><CommentVip id={c.user_id} /><Text style={s.cUser}> · {new Date(c.created_at).toLocaleDateString()}</Text></View><Text style={s.cText}>{c.body}</Text></View></View>
           )} />
         <View style={s.cInputRow}>
           <TextInput value={text} onChangeText={setText} placeholder="Add a comment…" placeholderTextColor="rgba(255,255,255,0.4)" style={s.cInput} maxLength={500} />
@@ -95,8 +98,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       <View style={s.shade} pointerEvents="none" />
       <View style={s.rail}>
         <View style={{ marginBottom: 8 }}>
-          <Pressable accessibilityLabel="Open profile" onPress={() => onUser(p.user_id)}>{p.author?.avatar_url ? <Image source={{ uri: p.author.avatar_url }} style={s.avatar} />
-            : <View style={[s.avatar, { backgroundColor: colors.primary }]}><Text style={s.avatarT}>{name[0]?.toUpperCase()}</Text></View>}</Pressable>
+          <Pressable accessibilityLabel="Open profile" onPress={() => onUser(p.user_id)}><VipAvatar userId={p.user_id} uri={p.author?.avatar_url} name={name} size={48} color={colors.primary} /></Pressable>
           {p.user_id !== me && !followed && (
             <Pressable accessibilityLabel="Follow" style={s.follow} onPress={() => void follow()}><Icon name="plus" size={14} color="#000" strokeWidth={3} /></Pressable>
           )}

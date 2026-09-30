@@ -1,5 +1,6 @@
 // Groups parity with legacy web GroupsView: tabs, VIP create with photo/description/fees, paid join,
 // realtime chat with photo + voice media, owner earnings and settings. Fees are charged server-side.
+import { VipAvatar } from '../../components/Vip';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -200,7 +201,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
               const who = m.author?.display_name || m.author?.username || 'Member';
               return (
                 <View key={m.id} style={{ flexDirection: 'row', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 8 }}>
-                  {!mine && (m.author?.avatar_url ? <Image source={{ uri: m.author.avatar_url }} style={s.mAv} /> : <View style={[s.mAv, s.avFallback, { backgroundColor: A }]}><Text style={s.avT}>{who[0].toUpperCase()}</Text></View>)}
+                  {!mine && <VipAvatar userId={m.user_id} uri={m.author?.avatar_url} name={who} size={s.mAv.width as number} color={A} />}
                   <View style={mine ? s.bMine : s.bOther}>
                     {!mine && <Text style={s.author}>{who}</Text>}
                     {m.kind === 'photo' && !!m.media && <Image source={{ uri: m.media }} style={s.mImg} accessibilityLabel="Shared photo" />}

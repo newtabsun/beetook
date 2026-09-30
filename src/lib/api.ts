@@ -16,7 +16,7 @@ export interface Post {
   allow_download?: boolean; allow_comments?: boolean; allow_duet?: boolean; age_restricted?: boolean; location?: string;
   liked?: boolean; saved?: boolean; pinned?: boolean;
 }
-export interface Comment { id: string; body: string; created_at: string; user_id: string; author?: { username: string | null } | null }
+export interface Comment { id: string; body: string; created_at: string; user_id: string; author?: { username: string | null; avatar_url?: string | null } | null }
 export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2'; host?: { display_name: string | null; username: string | null } | null }
 
 export function formatNum(n: number): string {
