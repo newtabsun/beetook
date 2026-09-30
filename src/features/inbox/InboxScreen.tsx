@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  fetchConversations, fetchNotifications, fetchThread, findUser, markNotificationsRead, myId, sendMessage, whoName,
+  fetchConversations, fetchNotifications, fetchThread, markNotificationsRead, myId, sendMessage, whoName,
   type Conversation, type Message, type Notification,
 } from '../../lib/api';
 import { colors } from '../../theme';
@@ -72,7 +72,6 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
   const [notes, setNotes] = useState<Notification[] | null>(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<Peer | null>(null);
-  const [search, setSearch] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -82,14 +81,6 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
     } catch (e) { setError((e as Error).message); if (tab === 'messages') setConvos((c) => c ?? []); else setNotes((n) => n ?? []); }
   }, [tab]);
   useEffect(() => { if (!open) void load(); }, [load, open]);
-
-  const startChat = async () => {
-    try {
-      const u = await findUser(search);
-      if (!u) { setError('User not found'); return; }
-      setSearch(''); setOpen(u);
-    } catch (e) { setError((e as Error).message); }
-  };
 
   if (open) return <Thread peer={open} onBack={() => setOpen(null)} onUser={onUser} />;
   const markAll = async () => {
@@ -110,10 +101,6 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
       </View>
       {tab === 'groups' ? <GroupsScreen onBack={() => setTab('messages')} /> : tab === 'market' ? <MarketScreen embedded onBack={() => setTab('messages')} /> : tab === 'messages' ? (
         <>
-          <View style={s.composer}>
-            <TextInput value={search} onChangeText={setSearch} placeholder="@username to message" autoCapitalize="none" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} onSubmitEditing={startChat} />
-            <Pressable onPress={startChat} style={s.send}><Icon name="plus" size={18} color="#000" /></Pressable>
-          </View>
           <State loading={convos === null} error={error} empty={convos?.length === 0 && 'No messages yet.'} />
           <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (
             <Pressable style={s.row} onPress={() => setOpen(item.peer)}>

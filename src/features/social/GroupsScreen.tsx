@@ -10,6 +10,7 @@ import {
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
 import { colors } from '../../theme';
+import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { Icon } from '../../components/Icons';
 
 const A = '#FFA500';
@@ -79,14 +80,14 @@ function GroupForm({ initial, color, cta, onSubmit }: {
   const submit = async () => {
     if (!title.trim()) return setErr('Group title is required');
     setBusy(true); setErr('');
-    try { await onSubmit({ title: title.trim(), description: desc.trim(), photo, fees }); }
+    try { await onSubmit({ title, description: desc, photo, fees }); }
     catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   return (
     <View style={{ gap: 16 }}>
       <View><Text style={s.label}>Profile picture</Text><View style={{ marginTop: 8 }}><PhotoPicker photo={photo} title={title} color={color} onPick={setPhoto} /></View></View>
-      <View><Text style={s.label}>Title</Text><TextInput accessibilityLabel="Group title" value={title} onChangeText={setTitle} placeholder="Group title" placeholderTextColor={PH} style={s.input} /></View>
-      <View><Text style={s.label}>Description</Text><TextInput value={desc} onChangeText={setDesc} multiline placeholder="What is this group about?" placeholderTextColor={PH} style={[s.input, { minHeight: 80, textAlignVertical: 'top' }]} /></View>
+      <View><Text style={s.label}>Title</Text><RichTextInput value={title} onChange={setTitle} placeholder="Group title" /></View>
+      <View><Text style={s.label}>Description</Text><RichTextInput multiline value={desc} onChange={setDesc} placeholder="What is this group about?" /></View>
       <FeeEditor fees={fees} onChange={setFees} />
       {!!err && <Text style={s.err}>{err}</Text>}
       <Pressable style={[s.cta, busy && { opacity: 0.5 }]} disabled={busy} onPress={submit}>
@@ -178,8 +179,8 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
     <View style={s.detail}>
       <View style={s.dHead}>
         <Pressable accessibilityLabel="Back" onPress={() => (screen === 'chat' ? onBack() : setScreen('chat'))} hitSlop={8}><Icon name="back" size={22} /></Pressable>
-        <GroupAvatar photo={group.photo} title={group.name} color={group.avatar_color} size={36} />
-        <View style={{ flex: 1 }}><Text numberOfLines={1} style={s.name}>{group.name}</Text><Text style={s.muted}>{group.member_count.toLocaleString('en-US')} members</Text></View>
+        <GroupAvatar photo={group.photo} title={richToPlain(group.name)} color={group.avatar_color} size={36} />
+        <View style={{ flex: 1 }}><RichTextView html={group.name} style={s.name} numberOfLines={1} /><Text style={s.muted}>{group.member_count.toLocaleString('en-US')} members</Text></View>
         {owner && (
           <>
             <Pressable accessibilityLabel="Group earnings" hitSlop={6} onPress={() => { loadEarn(); setScreen('earnings'); }}><Icon name="trending" size={20} color={A} /></Pressable>
@@ -285,11 +286,11 @@ export function GroupsScreen({ onBack }: { onBack: () => void }) {
     setBusy(g.id); setError(''); setInfo('');
     try {
       const paid = await setGroupMembership(g.id, !g.joined);
-      setInfo(g.joined ? `Left ${g.name}` : paid > 0 ? `Joined ${g.name} 🐝 · ${paid} coins paid` : `Joined ${g.name} 🐝 · free`);
+      setInfo(g.joined ? `Left ${richToPlain(g.name)}` : paid > 0 ? `Joined ${richToPlain(g.name)} 🐝 · ${paid} coins paid` : `Joined ${richToPlain(g.name)} 🐝 · free`);
       await load();
     } catch (e) {
       const m = (e as Error).message;
-      setError(/insufficient/i.test(m) ? `Not enough coins — joining ${g.name} costs ${g.fee_join} coins` : m);
+      setError(/insufficient/i.test(m) ? `Not enough coins — joining ${richToPlain(g.name)} costs ${g.fee_join} coins` : m);
     } finally { setBusy(null); }
   };
 
@@ -299,7 +300,6 @@ export function GroupsScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
-      <View style={s.head}><Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={22} /></Pressable><Text style={s.h}>Groups</Text><View style={{ width: 20 }} /></View>
       <View style={s.seg}>
         {([['all', 'All groups'], ['mine', 'Your groups'], ['create', 'Create group']] as [Tab, string][]).map(([k, l]) => (
           <Pressable key={k} onPress={() => setTab(k)} style={[s.segI, tab === k && { backgroundColor: A }]}><Text style={[s.segT, tab === k && { color: '#000' }]}>{l}</Text></Pressable>
@@ -316,11 +316,11 @@ export function GroupsScreen({ onBack }: { onBack: () => void }) {
           {list !== null && visible.length === 0 && <Text style={[s.muted, { textAlign: 'center', paddingVertical: 40, fontSize: 14 }]}>You have not joined or created any group yet.</Text>}
           {visible.map((g) => (
             <View key={g.id} style={s.row}>
-              <Pressable accessibilityLabel={`Open ${g.name}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }} onPress={() => setOpenId(g.id)}>
-                <GroupAvatar photo={g.photo} title={g.name} color={g.avatar_color} size={48} />
+              <Pressable accessibilityLabel={`Open ${richToPlain(g.name)}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }} onPress={() => setOpenId(g.id)}>
+                <GroupAvatar photo={g.photo} title={richToPlain(g.name)} color={g.avatar_color} size={48} />
                 <View style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={s.name}>{g.name}</Text>
-                  <Text numberOfLines={1} style={s.muted}>{g.description}</Text>
+                  <RichTextView html={g.name} style={s.name} numberOfLines={1} />
+                  <RichTextView html={g.description} style={s.muted} numberOfLines={1} />
                   <Text style={[s.muted, { fontSize: 11 }]}>{g.member_count.toLocaleString('en-US')} members · {g.fee_join > 0 ? `${g.fee_join} coins to join` : 'free to join'}</Text>
                 </View>
               </Pressable>

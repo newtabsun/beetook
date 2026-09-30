@@ -1,4 +1,4 @@
-// Marketplace mirroring the web reference; all data comes from Supabase. Checkout is not enabled (no payment provider yet).
+// Marketplace mirroring the web reference; listings, market balance and escrow orders are all backed by Supabase RPCs.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -8,6 +8,7 @@ import {
   requestPurchase, runMarketTimers, sellerRating, subscribeTables, type MarketItem, type Order, type OrderAction, type OrderStatus,
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
+import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
 
 type Tab = 'browse' | 'purchases' | 'listings';
@@ -90,12 +91,12 @@ function NewListing({ onDone }: { onDone: () => void }) {
     if (!r.canceled) setPhotos((p) => [...p, ...r.assets.map((a) => a.uri)].slice(0, 3));
   };
   const submit = async () => {
-    if (!title.trim() || !photos.length || !(Number(etb) > 0)) return setErr('Title, at least 1 photo and price are required');
+    if (!richToPlain(title).trim() || !photos.length || !(Number(etb) > 0)) return setErr('Title, at least 1 photo and price are required');
     if (!validPhone(phone)) return setErr('Enter a valid phone number (+2519XXXXXXXX)');
     if (!address.trim()) return setErr('Enter an address');
     setBusy(true); setErr('');
     try {
-      await createMarketItem({ title, description: desc.trim(), photos, priceEtb: Number(etb), phone: normPhone(phone), address: address.trim(), delivery, autoReplyOn: autoOn, autoReply: autoText.trim() });
+      await createMarketItem({ title, description: desc, photos, priceEtb: Number(etb), phone: normPhone(phone), address: address.trim(), delivery, autoReplyOn: autoOn, autoReply: autoText.trim() });
       onDone();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -115,8 +116,8 @@ function NewListing({ onDone }: { onDone: () => void }) {
           </Pressable>
         )}
       </View>
-      <TextInput value={title} onChangeText={setTitle} placeholder="Item name" placeholderTextColor={PH} style={s.input} />
-      <TextInput value={desc} onChangeText={setDesc} multiline placeholder="Description (condition, size…)" placeholderTextColor={PH} style={[s.input, { minHeight: 80, textAlignVertical: 'top' }]} />
+      <RichTextInput label="Product name" value={title} onChange={setTitle} placeholder="Product name" />
+      <RichTextInput label="Description" multiline value={desc} onChange={setDesc} placeholder="Description (condition, size…)" />
       <PriceTriple etb={etb} setEtb={setEtb} />
       <View style={s.iconIn}><Icon name="phone" size={16} color={PH} /><TextInput value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="+251 9XX XXX XXX" placeholderTextColor={PH} style={s.iconInT} /></View>
       <View style={s.iconIn}><Icon name="globe" size={16} color={PH} /><TextInput value={address} onChangeText={setAddress} placeholder="Address (city, area)" placeholderTextColor={PH} style={s.iconInT} /></View>
@@ -161,7 +162,7 @@ function BalanceCard({ bal, onChange }: { bal: { balance: number; locked: number
   const submit = async () => {
     setBusy(true); setErr('');
     try { await marketTransfer(dir as 'in' | 'out', Number(amount)); setDir(null); setAmount(''); onChange(); }
-    catch (e) { const m = (e as Error).message; setErr(/insufficient/i.test(m) ? 'Main wallet balance too low' : m); }
+    catch (e) { const m = (e as Error).message; setErr(/insufficient/i.test(m) ? 'Insufficient balance' : m); }
     finally { setBusy(false); }
   };
   return (
@@ -179,8 +180,8 @@ function BalanceCard({ bal, onChange }: { bal: { balance: number; locked: number
       </View>
       {dir && (
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-          <TextInput value={amount} onChangeText={setAmount} keyboardType="numeric" placeholder={dir === 'in' ? 'From main wallet (coins)' : 'To main wallet (coins)'} placeholderTextColor={PH} style={[s.input, { flex: 1, height: 38, paddingVertical: 0 }]} />
-          <Pressable disabled={busy} onPress={() => void submit()} style={[s.smallBtn, { backgroundColor: A }]}><Text style={s.ctaT}>{dir === 'in' ? 'Deposit' : 'Withdraw'}</Text></Pressable>
+          <TextInput value={amount} onChangeText={setAmount} keyboardType="numeric" placeholder={dir === 'in' ? 'Coins: Main → Market' : 'Coins: Market → Main'} placeholderTextColor={PH} style={[s.input, { flex: 1, height: 38, paddingVertical: 0 }]} />
+          <Pressable disabled={busy} onPress={() => void submit()} style={[s.smallBtn, { backgroundColor: A }]}><Text style={s.ctaT}>{dir === 'in' ? 'Move to Market' : 'Move to Main'}</Text></Pressable>
         </View>
       )}
       {!!err && <Text style={s.err}>{err}</Text>}
@@ -213,7 +214,7 @@ function OrderCard({ o, role, admin, onDone }: { o: Order; role: 'buyer' | 'sell
       <View style={{ flexDirection: 'row', gap: 12 }}>
         {o.item_photo ? <Image source={{ uri: o.item_photo }} style={s.mineImg} /> : <View style={s.mineImg} />}
         <View style={{ flex: 1 }}>
-          <Text numberOfLines={1} style={s.cardT}>{o.item_title}</Text>
+          <RichTextView html={o.item_title} style={s.cardT} numberOfLines={1} />
           <Text style={s.seller}>{o.price.toLocaleString('en-US')} coins · {role === 'seller' ? `Buyer: ${o.buyerName}` : `Seller: ${o.sellerName}`}</Text>
           <Text style={s.status}>{STATUS_LABEL[o.status]}</Text>
         </View>
@@ -284,7 +285,8 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
           <DeliveryBadge on={l.delivery} />
           {!!l.address && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="globe" size={14} color={A} /><Text style={s.addr}>{l.address}</Text></View>}
         </View>
-        {!!l.description && <Text style={s.desc}>{l.description}</Text>}
+        <RichTextView html={l.title} style={[s.bigPrice, { fontSize: 18 }]} />
+        {!!richToPlain(l.description ?? '') && <RichTextView html={l.description} style={s.desc} />}
         {!mine && !!l.phone && (
           <Pressable accessibilityLabel="Call seller" style={s.call} onPress={() => void Linking.openURL(`tel:${l.phone}`)}>
             <Icon name="phone" size={16} color={A} /><Text style={s.callT}>Call</Text>
@@ -364,7 +366,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
         {(creating || listing || !embedded) && (
           <Pressable accessibilityLabel="Back" style={s.round} onPress={() => (creating ? setCreating(false) : listing ? setOpen(null) : onBack?.())}><Icon name="back" size={20} /></Pressable>
         )}
-        <Text numberOfLines={1} style={s.title}>{creating ? 'New item' : listing ? listing.title : 'Marketplace'}</Text>
+        <Text numberOfLines={1} style={s.title}>{creating ? 'New product' : listing ? richToPlain(listing.title) : 'Marketplace'}</Text>
         {!creating && !listing && (
           <Pressable accessibilityLabel="Sell" style={s.sell} onPress={() => setCreating(true)}>
             <Icon name="plus" size={16} color="#000" strokeWidth={2.6} /><Text style={s.sellT}>Sell</Text>
@@ -381,14 +383,14 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
           <View key="search" style={s.stick}>
             <View style={s.search}>
               <Icon name="search" size={16} color={PH} />
-              <TextInput value={query} onChangeText={(v) => { setQuery(v); setTab('browse'); }} placeholder="Search items or sellers" placeholderTextColor={PH} style={s.searchIn} />
+              <TextInput value={query} onChangeText={(v) => { setQuery(v); setTab('browse'); }} placeholder="Search products or sellers" placeholderTextColor={PH} style={s.searchIn} />
               {!!query && <Pressable accessibilityLabel="Clear search" onPress={() => setQuery('')}><Icon name="x" size={16} color="rgba(255,255,255,0.5)" /></Pressable>}
             </View>
           </View>,
           <View key="body" style={{ paddingHorizontal: 16, gap: 12 }}>
             <BalanceCard bal={bal} onChange={() => void load()} />
             <View style={s.seg}>
-              {([['browse', 'All'], ['purchases', 'My purchases'], ['listings', 'My listings']] as const).map(([k, l]) => (
+              {([['browse', 'All'], ['purchases', 'My purchases'], ['listings', 'My products']] as const).map(([k, l]) => (
                 <Pressable key={k} onPress={() => setTab(k)} style={[s.segI, tab === k && s.segOn]}><Text style={[s.segT, tab === k && { color: '#000' }]}>{l}</Text></Pressable>
               ))}
             </View>
@@ -396,15 +398,15 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
             {items === null && <ActivityIndicator color={colors.primary} />}
             {items !== null && tab === 'browse' && (
               <View style={s.grid}>
-                {filtered.length === 0 && <Text style={s.empty}>{q ? `No results for "${query}"` : 'No items yet'}</Text>}
+                {filtered.length === 0 && <Text style={s.empty}>{q ? `No results for "${query}"` : 'No products yet'}</Text>}
                 {filtered.map((l) => (
-                  <Pressable key={l.id} style={s.card} onPress={() => setOpen(l.id)} accessibilityLabel={`Open ${l.title}`}>
+                  <Pressable key={l.id} style={s.card} onPress={() => setOpen(l.id)} accessibilityLabel={`Open ${richToPlain(l.title)}`}>
                     <View style={s.thumb}>
                       {l.photos[0] ? <Image source={{ uri: l.photos[0] }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : <Icon name="store" size={34} color="rgba(255,165,0,0.6)" />}
                       {l.status === 'reserved' && <Text style={s.resv}>Reserved</Text>}
                     </View>
                     <View style={{ padding: 8, gap: 2 }}>
-                      <Text numberOfLines={1} style={s.cardT}>{l.title}</Text>
+                      <RichTextView html={l.title} style={s.cardT} numberOfLines={1} />
                       <Text style={s.price}>{coins(l.price_etb)} coins</Text>
                       {!!l.address && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="globe" size={11} color="rgba(255,255,255,0.55)" /><Text numberOfLines={1} style={s.seller}>{l.address}</Text></View>}
                       <View style={{ marginTop: 4, flexDirection: 'row' }}><DeliveryBadge on={l.delivery} /></View>
@@ -419,7 +421,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
               <View style={s.mineRow}>
                 {l.photos[0] ? <Image source={{ uri: l.photos[0] }} style={s.mineImg} /> : <View style={s.mineImg} />}
                 <Pressable style={{ flex: 1 }} onPress={() => setOpen(l.id)}>
-                  <Text numberOfLines={1} style={s.cardT}>{l.title}</Text>
+                  <RichTextView html={l.title} style={s.cardT} numberOfLines={1} />
                   <Text style={s.seller}>{coins(l.price_etb)} coins · {l.status}</Text>
                 </Pressable>
                 <Pressable accessibilityLabel="Delete listing" hitSlop={8} onPress={() => void remove(l.id)}><Icon name="trash" size={16} color="rgba(255,255,255,0.5)" /></Pressable>
