@@ -148,19 +148,22 @@ export function RichTextInput({ value, onChange, placeholder, multiline, label }
         ))}
       </ScrollView>
       <View style={r.field}>
-        {/* Styled copy of the text rendered behind a transparent input so colors/bold/underline show while typing. */}
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, r.pad]}>
-          <Text style={r.txt}>
-            {segs.map((s, i) => (
-              <Text key={i} style={[{ color: s.c ?? '#FFFFFF' }, s.b ? { fontWeight: '900' } : null, s.u ? { textDecorationLine: 'underline' } : null]}>{s.t}</Text>
-            ))}
-          </Text>
-        </View>
+        {/* Native: styled spans live inside the TextInput itself, so the cursor always matches the rendered text.
+            Web (no rich children support): a styled overlay with identical metrics sits behind a transparent input. */}
+        {isWeb ? (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, r.pad]}>
+            <Text style={[r.txt, r.pre]}>
+              {segs.map((s, i) => (
+                <Text key={i} style={[{ color: s.c ?? '#FFFFFF' }, s.u ? { textDecorationLine: 'underline' } : null]}>{s.t}</Text>
+              ))}
+            </Text>
+          </View>
+        ) : null}
         <TextInput
           accessibilityLabel={label ?? placeholder}
-          style={[r.pad, r.txt, r.input, multiline && { minHeight: 88, textAlignVertical: 'top' }]}
+          style={[r.pad, r.txt, isWeb ? r.inputWeb : r.input, multiline && { minHeight: 88, textAlignVertical: 'top' }]}
           multiline={multiline}
-          value={text}
+          {...(isWeb ? { value: text } : {})}
           placeholder={placeholder}
           placeholderTextColor="rgba(255,255,255,0.35)"
           selectionColor={typing.c ?? '#FFA500'}
@@ -169,11 +172,17 @@ export function RichTextInput({ value, onChange, placeholder, multiline, label }
           underlineColorAndroid="transparent"
           onSelectionChange={(e) => setSel(e.nativeEvent.selection)}
           onChangeText={(v) => emit(editText(segs, v, typing))}
-        />
+        >
+          {isWeb ? undefined : segs.map((s, i) => (
+            <Text key={i} style={[{ color: s.c ?? '#FFFFFF' }, s.b ? { fontWeight: '900' } : null, s.u ? { textDecorationLine: 'underline' } : null]}>{s.t}</Text>
+          ))}
+        </TextInput>
       </View>
     </View>
   );
 }
+
+const isWeb = Platform.OS === 'web';
 
 const r = StyleSheet.create({
   tb: { width: 28, height: 28, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(255,255,255,0.05)', alignItems: 'center', justifyContent: 'center' },
@@ -185,6 +194,9 @@ const r = StyleSheet.create({
   field: { backgroundColor: '#000', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
   pad: { paddingHorizontal: 12, paddingVertical: 10 },
   txt: { fontSize: 14, lineHeight: 20 },
-  input: { color: 'transparent', backgroundColor: 'transparent', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', caretColor: '#FFA500' } as object) : null) },
+  input: { color: '#FFFFFF', backgroundColor: 'transparent' },
+  // Bold is not drawn on web so glyph widths match the transparent input exactly (keeps the caret at the text end).
+  inputWeb: { color: 'transparent', backgroundColor: 'transparent', ...({ outlineStyle: 'none', caretColor: '#FFA500' } as object) },
+  pre: { ...({ whiteSpace: 'pre-wrap', wordBreak: 'break-word' } as object) },
   preview: { borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,165,0,0.25)', backgroundColor: 'rgba(255,255,255,0.02)', padding: 8 },
 });

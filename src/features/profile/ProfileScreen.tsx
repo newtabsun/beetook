@@ -10,6 +10,7 @@ import { getWallet } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
 import { APP_VERSION, ProfileMenuSheet, shareProfile, type MenuSheet } from './ProfileMenuSheets';
 import { MarqueeRich, RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
+import { PublicId } from '../../components/PublicId';
 import { linkHref, readStyle, telHref, writeStyle, type ActionButton, type ProfileStyle } from '../../lib/profileStyle';
 
 export function ActionButtons({ buttons, onEmpty }: { buttons: ActionButton[]; onEmpty?: () => void }) {
@@ -117,7 +118,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.content}>
         <View style={s.bar}>
           <Pressable accessibilityLabel="Edit profile" style={s.hBtn} onPress={openEdit}><Icon name="pencil" size={16} color={O} /></Pressable>
-          {st ? <Text style={s.barT}>@<RichTextView html={st.usernameHtml} /></Text> : <Text style={s.barT}>Profile</Text>}
+          {st ? <RichTextView html={st.nameHtml || name} style={s.barT} numberOfLines={1} /> : <Text style={s.barT}>Profile</Text>}
           <Pressable accessibilityLabel="Menu" style={s.hBtn} onPress={() => setMenu(true)}><Icon name="menu" size={16} color={O} /></Pressable>
         </View>
         {!p && !err && <ActivityIndicator color={O} />}
@@ -128,8 +129,8 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
               <View style={s.avatar}>
                 {p.avatar_url ? <Image source={{ uri: p.avatar_url }} style={StyleSheet.absoluteFill} /> : <Text style={s.avT}>{initials(name)}</Text>}
               </View>
-              <RichTextView html={st.nameHtml || name} style={s.name} />
-              <Text style={s.handle}>@<RichTextView html={st.usernameHtml} /></Text>
+              <Text style={s.name}>@<RichTextView html={st.usernameHtml} style={s.name} /></Text>
+              <PublicId p={p} />
               <View style={s.stats}>
                 {stats.map(([l, n], i) => (
                   <View key={l} style={[s.stat, i > 0 && s.statDiv]}><Text style={s.statN}>{formatNum(n ?? 0)}</Text><Text style={s.statL}>{l}</Text></View>

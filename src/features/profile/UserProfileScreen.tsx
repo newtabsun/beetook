@@ -6,6 +6,7 @@ import { GiftSheet } from '../social/Sheets';
 import { Icon } from '../../components/Icons';
 import { RichTextView } from '../../components/RichText';
 import { readStyle } from '../../lib/profileStyle';
+import { PublicId } from '../../components/PublicId';
 import { ActionButtons, ProfileBio } from './ProfileScreen';
 
 type Full = Profile & { followed: boolean; isMe: boolean };
@@ -52,15 +53,18 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <Pressable onPress={onBack}><Text style={s.back}>Back</Text></Pressable>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Pressable onPress={onBack}><Text style={s.back}>Back</Text></Pressable>
+        {p ? <View style={{ flex: 1, alignItems: 'center', marginRight: 40 }}><RichTextView html={readStyle(p).nameHtml || p.display_name || p.username} style={s.name} numberOfLines={1} /></View> : null}
+      </View>
       {!p && !err && <ActivityIndicator color={colors.primary} />}
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
       {p && (
         <View style={s.card}>
           {p.avatar_url ? <Image source={{ uri: p.avatar_url }} style={s.avatar} />
             : <View style={[s.avatar, { backgroundColor: colors.primary }]}><Text style={s.avT}>{(p.display_name || p.username || '?')[0].toUpperCase()}</Text></View>}
-          <RichTextView html={readStyle(p).nameHtml || p.display_name || p.username} style={s.name} />
-          <Text style={[s.muted, { textAlign: 'center' }]}>@<RichTextView html={readStyle(p).usernameHtml} /></Text>
+          <Text style={[s.name, { textAlign: 'center' }]}>@<RichTextView html={readStyle(p).usernameHtml} style={s.name} /></Text>
+          <PublicId p={p} />
           <Stats p={p} />
           <ActionButtons buttons={readStyle(p).actionButtons} />
           <ProfileBio st={readStyle(p)} />

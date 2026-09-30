@@ -5,7 +5,7 @@ import { BUCKET, RPC, supabase, T } from './supabase';
 
 export const PAGE = 8;
 
-export interface Profile { id: string; username: string | null; display_name: string | null; bio: string; avatar_url: string | null; links: Record<string, string>; followers_count?: number; following_count?: number; likes_count?: number; views_count?: number }
+export interface Profile { id: string; public_id?: number | null; username: string | null; display_name: string | null; bio: string; avatar_url: string | null; links: Record<string, string>; followers_count?: number; following_count?: number; likes_count?: number; views_count?: number }
 export interface Post {
   id: string; user_id: string; kind: 'photos' | 'video'; media_urls: string[]; caption: string;
   status: 'draft' | 'scheduled' | 'published'; publish_at: string; edit: MediaEdit | null;
