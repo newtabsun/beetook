@@ -1,4 +1,26 @@
 /** Serializable edit result shared by the post flow, drafts and feed (mirrors web EditResult subset). */
+export interface TextOverlay { value: string; color: string; y: number; bg: boolean }
+export type Inset = { t: number; r: number; b: number; l: number };
+
+/** Sticker / label / media overlay (web `Overlay` parity). Positions are % of the frame. */
+export interface ObjOverlay {
+  id: string;
+  kind: 'sticker' | 'label' | 'media';
+  content: string;
+  styleId?: string;
+  mediaType?: 'image' | 'video';
+  x: number;
+  y: number;
+  size: number;
+  opacity: number;
+  rotate: number;
+  start?: number;
+  end?: number;
+}
+
+/** A timed video transition effect (web `VideoFx` parity). */
+export interface VideoFx { id: string; type: string; at: number; dur: number }
+
 export interface MediaEdit {
   themeId?: number;
   seconds?: number;
@@ -6,8 +28,21 @@ export interface MediaEdit {
   trimEnd?: number;
   speed?: number;
   muted?: boolean;
+  filter?: string;
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+  text?: TextOverlay;
+  crop?: Inset;
+  rotate?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  overlays?: ObjOverlay[];
+  fx?: VideoFx[];
 }
 
+export const NO_CROP: Inset = { t: 0, r: 0, b: 0, l: 0 };
 export const SLIDE_SECONDS = [1, 1.5, 2, 3, 5];
 export const VIDEO_SPEEDS = [0.5, 1, 1.5, 2];
 export const DEFAULT_THEME_ID = 901;
+export const uid = (p: string) => `${p}-${Date.now()}-${Math.floor(Math.random() * 1e4)}`;

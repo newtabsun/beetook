@@ -17,7 +17,7 @@ export interface Post {
   liked?: boolean; saved?: boolean;
 }
 export interface Comment { id: string; body: string; created_at: string; user_id: string; author?: { username: string | null } | null }
-export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; host?: { display_name: string | null; username: string | null } | null }
+export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2'; host?: { display_name: string | null; username: string | null } | null }
 
 export function formatNum(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
@@ -102,10 +102,16 @@ export interface PostSettings {
 export interface PostInput { id?: string; kind: Post['kind']; sources: string[]; caption: string; captionHtml: string; edit?: MediaEdit; scheduleAt?: number; settings: PostSettings }
 
 /** Save as draft or publish/schedule. Uploads media (and custom thumbnail) first. */
-export async function savePost(p: PostInput, mode: 'draft' | 'publish'): Promise<'draft' | 'scheduled' | 'posted'> {
+export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgress?: (done: number, total: number) => void): Promise<'draft' | 'scheduled' | 'posted'> {
   const me = await uid();
-  const media_urls = await Promise.all(p.sources.map((s) => uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video')));
+  const total = p.sources.length + (p.settings.thumbnail ? 1 : 0) + 1;
+  let done = 0;
+  const tick = () => onProgress?.(++done, total);
+  onProgress?.(0, total);
+  const media_urls: string[] = [];
+  for (const s of p.sources) { media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video')); tick(); }
   const thumbnail_url = p.settings.thumbnail ? await uploadMedia(p.settings.thumbnail, 'photo') : null;
+  if (p.settings.thumbnail) tick();
   const scheduled = mode === 'publish' && !!p.scheduleAt && p.scheduleAt > Date.now();
   const st = p.settings;
   const row = {
@@ -117,6 +123,7 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish'): Promise
   };
   if (p.id) must(await supabase.from(T.posts).update(row).eq('id', p.id));
   else must(await supabase.from(T.posts).insert(row));
+  tick();
   return mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'posted';
 }
 

@@ -5,6 +5,7 @@ import { createLiveRoom, endLiveRoom, fetchLiveEvents, fetchLiveRooms, sendStick
 import { GiftSheet } from '../social/Sheets';
 
 import { supabase } from '../../lib/supabase';
+import { notify } from '../../lib/notify';
 import { Icon, type IconName } from '../../components/Icons';
 
 const STICKERS: IconName[] = ['flame', 'thumbs', 'heart', 'star', 'sparkles'];
@@ -43,7 +44,8 @@ function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose:
         <Pressable accessibilityLabel="Close" onPress={onClose} hitSlop={10} style={{ paddingHorizontal: 8 }}><Icon name="x" size={22} /></Pressable>
       </View>
       <Text style={s.roomTitle}>{room.title}</Text>
-      <Text style={[s.sub, { margin: 14 }]}>Video streaming is not connected yet.</Text>
+      {room.layout && room.layout !== 'fullscreen' ? <SeatGrid layout={room.layout} host={hostName(room)} /> : null}
+      <Text style={[s.sub, { margin: 14 }]}>{room.mode === 'audio' ? 'Audio live' : 'Video live'} · streaming is not connected yet.</Text>
       <View style={s.events}>
         {events.slice(0, 8).map((e) => (
           <View key={e.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -80,54 +82,117 @@ function Room({ room, mine, onClose }: { room: LiveRoom; mine: boolean; onClose:
   );
 }
 
+type Layout = 'fullscreen' | 'seats' | 'seats2';
+
+/** Seat layouts (web parity): seats = 2 big + 8 small; seats2 = host column + 8 small. */
+function SeatGrid({ layout, host }: { layout: Exclude<Layout, 'fullscreen'>; host: string }) {
+  const Seat = ({ i, big }: { i: number; big?: boolean }) => (
+    <View style={[s.seat, big && { borderColor: colors.primary }]}>
+      {i === 0 ? <Text style={s.avT}>{host[0]}</Text> : <Icon name="mic" size={big ? 20 : 14} color="rgba(255,255,255,0.45)" />}
+      <Text style={s.seatN}>{i === 0 ? 'Host' : `${i + 1}`}</Text>
+    </View>
+  );
+  if (layout === 'seats') return (
+    <View style={s.seatWrap}>
+      <View style={s.seatRow}>{[0, 1].map((i) => <View key={i} style={{ flex: 1, aspectRatio: 1 }}><Seat i={i} big /></View>)}</View>
+      <View style={s.seatRow}>{[2, 3, 4, 5].map((i) => <View key={i} style={{ flex: 1, aspectRatio: 1 }}><Seat i={i} /></View>)}</View>
+      <View style={s.seatRow}>{[6, 7, 8, 9].map((i) => <View key={i} style={{ flex: 1, aspectRatio: 1 }}><Seat i={i} /></View>)}</View>
+    </View>
+  );
+  return (
+    <View style={[s.seatWrap, { flexDirection: 'row' }]}>
+      <View style={{ flex: 1 }}><Seat i={0} big /></View>
+      <View style={{ flex: 1, gap: 6 }}>
+        {[[1, 2], [3, 4], [5, 6], [7, 8]].map((r) => <View key={r[0]} style={[s.seatRow, { flex: 1 }]}>{r.map((i) => <View key={i} style={{ flex: 1 }}><Seat i={i} /></View>)}</View>)}
+      </View>
+    </View>
+  );
+}
+
+function LayoutThumb({ k }: { k: Exclude<Layout, 'fullscreen'> }) {
+  const b = (on?: boolean) => [s.tb, { backgroundColor: on ? 'rgba(255,165,0,0.7)' : 'rgba(255,255,255,0.2)' }];
+  if (k === 'seats') return (
+    <View style={{ gap: 2 }}>
+      <View style={{ flexDirection: 'row', gap: 2 }}><View style={[b(true), { flex: 1, aspectRatio: 1 }]} /><View style={[b(), { flex: 1, aspectRatio: 1 }]} /></View>
+      {[0, 1].map((r) => <View key={r} style={{ flexDirection: 'row', gap: 2 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={[b(), { flex: 1, aspectRatio: 1 }]} />)}</View>)}
+    </View>
+  );
+  return (
+    <View style={{ flexDirection: 'row', gap: 2, aspectRatio: 1 }}>
+      <View style={[b(true), { flex: 1 }]} />
+      <View style={{ flex: 1, gap: 2 }}>{[0, 1, 2, 3].map((r) => <View key={r} style={{ flex: 1, flexDirection: 'row', gap: 2 }}><View style={[b(), { flex: 1 }]} /><View style={[b(), { flex: 1 }]} /></View>)}</View>
+    </View>
+  );
+}
+
 function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onClose: () => void }) {
   const [title, setTitle] = useState('');
-  const [cat, setCat] = useState('Talk');
+  const [cat, setCat] = useState('Music');
   const [cover, setCover] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'video' | 'audio'>('video');
-  const [layout, setLayout] = useState<'fullscreen' | 'seats' | 'seats2'>('fullscreen');
+  const [layout, setLayout] = useState<Layout>('fullscreen');
   const pick = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85, allowsEditing: true, aspect: [1, 1] });
     if (!r.canceled) setCover(r.assets[0].uri);
   };
   const go = async () => {
-    if (!title.trim()) return Alert.alert('Enter a title');
+    if (!cover) return notify('Add a cover photo', 'Viewers see it in the Live list.');
     setBusy(true);
-    try { onCreated(await createLiveRoom(title, cat, cover, mode, layout)); } catch (e) { Alert.alert('Error', (e as Error).message); }
+    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout)); } catch (e) { notify('Could not start live', (e as Error).message); }
     setBusy(false);
   };
+  const Opt = ({ on, label, desc, onPress }: { on: boolean; label: string; desc: string; onPress: () => void }) => (
+    <Pressable onPress={onPress} style={[s.opt, on && s.optOn]}><Text style={s.optT}>{label}</Text><Text style={s.optD}>{desc}</Text></Pressable>
+  );
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={onClose} />
-      <View style={[s.sheet, { gap: 10 }]}>
-        <Text style={s.sheetT}>Go Live</Text>
-        <TextInput value={title} onChangeText={setTitle} placeholder="Title" maxLength={120} placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
-        <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} horizontal contentContainerStyle={{ gap: 8 }}>
+    <View style={s.page}>
+      <View style={s.pageHead}>
+        <Pressable accessibilityLabel="Close" onPress={onClose} style={s.closeBtn}><Icon name="x" size={16} /></Pressable>
+        <Text style={s.host}>Go Live</Text>
+        <View style={{ width: 32 }} />
+      </View>
+      <ScrollView contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: 60 }} showsVerticalScrollIndicator={false}>
+        <View>
+          <Text style={s.lbl}>Cover photo · 1:1</Text>
+          <Pressable accessibilityLabel="Pick cover photo" onPress={() => void pick()} style={s.coverBox}>
+            {cover ? <Image source={{ uri: cover }} style={{ width: '100%', height: '100%' }} /> : (
+              <View style={{ alignItems: 'center', gap: 8 }}><Icon name="image" size={32} color={colors.primary} /><Text style={s.optD}>Pick a cover from your gallery</Text></View>
+            )}
+          </Pressable>
+        </View>
+        <TextInput value={title} onChangeText={setTitle} placeholder="Live title (optional)" maxLength={120} placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
+        <View>
+          <Text style={s.lbl}>Stream type</Text>
+          <View style={s.two}>
+            <Opt on={mode === 'video'} label="Video live" desc="Camera stream" onPress={() => setMode('video')} />
+            <Opt on={mode === 'audio'} label="Audio live" desc="Voice only" onPress={() => setMode('audio')} />
+          </View>
+        </View>
+        <View>
+          <Text style={s.lbl}>Room layout</Text>
+          <View style={s.two}>
+            <Opt on={layout === 'fullscreen'} label="Fullscreen" desc="Classic live view" onPress={() => setLayout('fullscreen')} />
+            <Opt on={layout !== 'fullscreen'} label="Seats" desc="Choose a seat layout" onPress={() => setLayout(layout === 'seats2' ? 'seats2' : 'seats')} />
+          </View>
+          {layout !== 'fullscreen' && (
+            <View style={[s.two, { marginTop: 8 }]}>
+              {(['seats', 'seats2'] as const).map((k, i) => (
+                <Pressable key={k} accessibilityLabel={`Layout ${i + 1}`} onPress={() => setLayout(k)} style={[s.opt, { padding: 8 }, layout === k && s.optOn]}>
+                  <LayoutThumb k={k} /><Text style={[s.optT, { fontSize: 12, marginTop: 6 }]}>Layout {i + 1}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {CATEGORIES.slice(1).map((c) => (
             <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}><Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text></Pressable>
           ))}
         </ScrollView>
-        <Text style={s.link}>Stream type</Text>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          {([['video', 'Video', 'video'], ['audio', 'Audio', 'mic']] as const).map(([k, l, ic]) => (
-            <Pressable key={k} onPress={() => setMode(k)} style={[s.cat, { flex: 1, flexDirection: 'row', gap: 6, justifyContent: 'center' }, mode === k && { backgroundColor: colors.primary }]}>
-              <Icon name={ic} size={16} color={mode === k ? '#000' : '#fff'} /><Text style={[s.catT, mode === k && { color: '#000' }]}>{l}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <Text style={s.link}>Layout</Text>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          {([['fullscreen', 'Full screen'], ['seats', '4 seats'], ['seats2', '9 seats']] as const).map(([k, l]) => (
-            <Pressable key={k} onPress={() => setLayout(k)} style={[s.cat, { flex: 1, alignItems: 'center' }, layout === k && { backgroundColor: colors.primary }]}>
-              <Text style={[s.catT, layout === k && { color: '#000' }]}>{l}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <Pressable onPress={() => void pick()}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Icon name={cover ? 'check' : 'image'} size={18} color={colors.primary} /><Text style={s.link}>{cover ? 'Cover selected' : 'Cover image (optional)'}</Text></View></Pressable>
-        <Pressable disabled={busy} onPress={() => void go()} style={s.primary}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.gamesT}>Start</Text>}</Pressable>
-      </View>
-    </Modal>
+        <Pressable disabled={busy} onPress={() => void go()} style={[s.primary, busy && { opacity: 0.6 }]}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.gamesT}>Go Live</Text>}</Pressable>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -144,6 +209,7 @@ export function LiveScreen({ autoCreate }: { autoCreate?: boolean }) {
   }, []);
   useEffect(() => { void load(); }, [load]);
   if (open) return <Room room={open} mine={open.host_id === me} onClose={() => { setOpen(null); void load(); }} />;
+  if (creating) return <GoLive onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setOpen(r); }} />;
   const list = (rooms ?? []).filter((r) => `${r.title} ${hostName(r)} ${r.host?.username ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
   const [featured, ...rest] = list;
   const Cover = ({ r }: { r: LiveRoom }) => r.cover_url ? <Image source={{ uri: r.cover_url }} style={s.poster} /> : <View style={[s.poster, { backgroundColor: '#222' }]} />;
@@ -176,7 +242,6 @@ export function LiveScreen({ autoCreate }: { autoCreate?: boolean }) {
       ) : (
         <View style={s.empty}><Text style={[s.host, { fontSize: 14 }]}>{err || 'No live rooms found'}</Text><Text style={s.sub}>{q ? 'Try a different search.' : 'Tap Go Live to start one.'}</Text></View>
       )}
-      {creating && <GoLive onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setOpen(r); }} />}
     </ScrollView>
   );
 }
@@ -227,6 +292,21 @@ export function LegacyLiveList() {
 }
 
 const s = StyleSheet.create({
+  page: { flex: 1, backgroundColor: '#000' },
+  pageHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16 },
+  closeBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
+  lbl: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '700', marginBottom: 8 },
+  coverBox: { width: '100%', aspectRatio: 1, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,165,0,0.05)', alignItems: 'center', justifyContent: 'center' },
+  two: { flexDirection: 'row', gap: 8 },
+  opt: { flex: 1, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(255,255,255,0.05)', padding: 12 },
+  optOn: { borderColor: colors.primary, backgroundColor: 'rgba(255,165,0,0.1)' },
+  optT: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  optD: { color: 'rgba(255,255,255,0.5)', fontSize: 11 },
+  tb: { borderRadius: 2 },
+  seatWrap: { marginHorizontal: 14, marginTop: 12, gap: 6 },
+  seatRow: { flexDirection: 'row', gap: 6 },
+  seat: { flex: 1, minHeight: 56, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center', gap: 2 },
+  seatN: { color: 'rgba(255,255,255,0.6)', fontSize: 10, fontWeight: '700' },
   h2: { color: '#fff', fontSize: 24, fontWeight: '900' },
   search: { height: 44, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(255,255,255,0.05)', color: '#fff', paddingHorizontal: 18, marginBottom: 20 },
   tile: { overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#1a1a1a' },

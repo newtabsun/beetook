@@ -1,79 +1,88 @@
-// Photo slideshow editor: pick one of 105 themes (by category) + slide duration, live preview.
+// Photo editor (web MediaEditor parity): Theme (105), Duration, Filters, Adjust, Text — live preview.
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { colors } from '../../theme';
+import { Icon, type IconName } from '../../components/Icons';
 import { DEFAULT_THEME_ID, SLIDE_SECONDS, type MediaEdit } from './edit';
+import { AdjustPanel, Chip, EditedFrame, editorStyles as e, FilterPanel, TextPanel, ToolBar } from './EditTools';
+import { CropPanel, OverlayPanel, StickersPanel, useOverlays } from './ObjTools';
 import { catLabel, THEME105_CATS, THEMES_105 } from './themes105';
 import { Theme105Stage } from './themes105/Theme105Stage';
+
+type Tool = 'theme' | 'duration' | 'filters' | 'adjust' | 'crop' | 'text' | 'stickers' | 'overlay';
+const TOOLS: { k: Tool; label: string; icon: IconName }[] = [
+  { k: 'theme', label: 'Theme', icon: 'palette' }, { k: 'duration', label: 'Transitions', icon: 'wand' },
+  { k: 'filters', label: 'Filters', icon: 'sparkles' }, { k: 'adjust', label: 'Adjust', icon: 'sliders' }, { k: 'crop', label: 'Crop', icon: 'crop' },
+  { k: 'text', label: 'Text', icon: 'type' }, { k: 'stickers', label: 'Stickers', icon: 'smile' }, { k: 'overlay', label: 'Overlay', icon: 'layers' },
+];
 
 export function PhotoEditorScreen({ sources, initial, onDone, onCancel }: {
   sources: string[]; initial?: MediaEdit; onDone: (e: MediaEdit) => void; onCancel: () => void;
 }) {
   const { width, height } = useWindowDimensions();
-  const [themeId, setThemeId] = useState(initial?.themeId ?? DEFAULT_THEME_ID);
-  const [seconds, setSeconds] = useState(initial?.seconds ?? 2);
+  const [edit, setEdit] = useState<MediaEdit>({ themeId: DEFAULT_THEME_ID, seconds: 2, ...initial });
+  const [tool, setTool] = useState<Tool>('theme');
   const [playing, setPlaying] = useState(true);
+  const themeId = edit.themeId ?? DEFAULT_THEME_ID;
   const [cat, setCat] = useState(THEMES_105.find((t) => t.id === themeId)?.cat ?? THEME105_CATS[0]);
   const list = useMemo(() => THEMES_105.filter((t) => t.cat === cat), [cat]);
-  const stageW = Math.min(width - 32, ((height * 0.48) * 720) / 1280);
+  const set = (p: Partial<MediaEdit>) => setEdit((x) => ({ ...x, ...p }));
+  const [sel, setSel] = useState<string | null>(null);
+  const ov = useOverlays(edit, set, sel, setSel);
+  const frameW = Math.min(width, 430);
+  const frameH = Math.min(height * 0.44, 420);
+  const stageW = Math.min(frameW - 32, (frameH * 720) / 1280);
   const current = THEMES_105.find((t) => t.id === themeId);
 
   return (
-    <View style={s.root}>
-      <View style={s.head}>
-        <Pressable onPress={onCancel} hitSlop={10}><Text style={s.headT}>Cancel</Text></Pressable>
-        <Text style={s.headT}>Slideshow · 105 themes</Text>
-        <Pressable onPress={() => onDone({ themeId, seconds })} style={s.done}><Text style={s.doneT}>Done</Text></Pressable>
+    <View style={e.root}>
+      <View style={e.head}>
+        <Pressable accessibilityLabel="Back" onPress={onCancel} style={e.iconBtn}><Icon name="back" size={18} /></Pressable>
+        <Text style={e.headT}>Edit photos · {sources.length}</Text>
+        <Pressable onPress={() => onDone(edit)} style={e.done}><Icon name="check" size={16} color="#000" strokeWidth={3} /><Text style={e.doneT}>Done</Text></Pressable>
       </View>
-      <Pressable style={s.stage} onPress={() => setPlaying(!playing)}>
-        <Theme105Stage sources={sources} themeId={themeId} seconds={seconds} width={stageW} playing={playing} />
-        {!playing && <Text style={s.paused}>▶</Text>}
+      <Pressable accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => setPlaying(!playing)}>
+        <EditedFrame edit={edit} width={frameW} height={frameH}
+          editable={{ selected: sel, onSelect: (id) => { setSel(id); const o = ov.list.find((x) => x.id === id); if (o) setTool(o.kind === 'media' ? 'overlay' : 'stickers'); }, onMove: (id, x, y) => ov.patch(id, { x, y }) }}>
+          <Theme105Stage sources={sources} themeId={themeId} seconds={edit.seconds ?? 2} width={stageW} playing={playing} />
+          {!playing && <View style={s.paused}><Icon name="play" size={40} /></View>}
+        </EditedFrame>
       </Pressable>
       <Text style={s.name} numberOfLines={1}>#{themeId} · {current?.name}</Text>
-      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={s.row}>
-        {THEME105_CATS.map((c) => (
-          <Pressable key={c} onPress={() => setCat(c)} style={[s.chip, cat === c && s.on]}>
-            <Text style={[s.chipT, cat === c && s.onT]}>{catLabel(c)}</Text>
-          </Pressable>
-        ))}
+      <ToolBar tools={TOOLS} value={tool} onChange={setTool} />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={e.panel} showsVerticalScrollIndicator={false}>
+        {tool === 'theme' && (<>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {THEME105_CATS.map((c) => <Chip key={c} on={cat === c} label={catLabel(c)} onPress={() => setCat(c)} />)}
+          </ScrollView>
+          <FlatList horizontal data={list} keyExtractor={(t) => String(t.id)} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}
+            renderItem={({ item }) => (
+              <Pressable onPress={() => set({ themeId: item.id })} style={[s.theme, themeId === item.id && s.themeOn]}>
+                <Text style={s.themeId}>#{item.id}</Text>
+                <Text style={s.themeName} numberOfLines={2}>{item.name}</Text>
+              </Pressable>
+            )} />
+        </>)}
+        {tool === 'duration' && (
+          <View style={s.row}>{SLIDE_SECONDS.map((sec) => <Chip key={sec} on={edit.seconds === sec} label={`${sec}s / photo`} onPress={() => set({ seconds: sec })} />)}</View>
+        )}
+        {tool === 'filters' && <FilterPanel edit={edit} set={set} />}
+        {tool === 'adjust' && <AdjustPanel edit={edit} set={set} />}
+        {tool === 'text' && <TextPanel edit={edit} set={set} />}
+        {tool === 'crop' && <CropPanel edit={edit} set={set} />}
+        {tool === 'stickers' && <StickersPanel ov={ov} />}
+        {tool === 'overlay' && <OverlayPanel ov={ov} />}
       </ScrollView>
-      <FlatList horizontal data={list} keyExtractor={(t) => String(t.id)} showsHorizontalScrollIndicator={false}
-        style={{ flexGrow: 0 }} contentContainerStyle={s.row}
-        renderItem={({ item }) => (
-          <Pressable onPress={() => setThemeId(item.id)} style={[s.theme, themeId === item.id && s.themeOn]}>
-            <Text style={s.themeId}>#{item.id}</Text>
-            <Text style={s.themeName} numberOfLines={2}>{item.name}</Text>
-          </Pressable>
-        )} />
-      <View style={[s.row, { alignItems: 'center' }]}>
-        <Text style={s.label}>Duration / photo</Text>
-        {SLIDE_SECONDS.map((sec) => (
-          <Pressable key={sec} onPress={() => setSeconds(sec)} style={[s.chip, seconds === sec && s.on]}>
-            <Text style={[s.chipT, seconds === sec && s.onT]}>{sec}s</Text>
-          </Pressable>
-        ))}
-      </View>
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12 },
-  headT: { color: '#fff', fontWeight: '800', fontSize: 16 },
-  done: { backgroundColor: colors.primary, borderRadius: 99, paddingHorizontal: 16, paddingVertical: 6 },
-  doneT: { color: '#000', fontWeight: '900' },
-  stage: { alignItems: 'center', justifyContent: 'center' },
-  paused: { position: 'absolute', color: '#fff', fontSize: 48 },
+  paused: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   name: { color: '#fff', textAlign: 'center', fontWeight: '700', marginTop: 8 },
-  row: { paddingHorizontal: 12, paddingVertical: 6, gap: 8, flexDirection: 'row', flexWrap: 'wrap' },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.1)' },
-  chipT: { color: '#fff', fontWeight: '700', fontSize: 12 },
-  on: { backgroundColor: colors.primary },
-  onT: { color: '#000' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   theme: { width: 110, padding: 8, borderRadius: 12, backgroundColor: '#1c1c1c', borderWidth: 2, borderColor: 'transparent' },
   themeOn: { borderColor: colors.primary },
   themeId: { color: colors.primary, fontWeight: '900', fontSize: 11 },
   themeName: { color: '#fff', fontSize: 11 },
-  label: { color: 'rgba(255,255,255,0.6)', fontWeight: '700', fontSize: 12 },
 });

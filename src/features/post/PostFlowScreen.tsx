@@ -9,6 +9,7 @@ import { colors } from '../../theme';
 import type { PostDraft } from './usePosts';
 import { Icon } from '../../components/Icons';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
+import { notify } from '../../lib/notify';
 import { DEFAULT_PUBLISH_OPTIONS, parseSchedule, PostOptionsPanel, scheduleError } from './PostOptions';
 
 const STEPS = ['Edit', 'Details', 'Review'] as const;
@@ -19,17 +20,18 @@ export type PostMode = 'upload' | 'record' | 'photo';
 export function PostFlowScreen({ mode = 'upload', drafts, onPost, onDraft, onDeleteDraft, onClose }: {
   mode?: PostMode;
   drafts: PostDraft[];
-  onPost: (p: PostDraft) => Promise<'scheduled' | 'posted'>;
+  onPost: (p: PostDraft, onProgress?: (done: number, total: number) => void) => Promise<'scheduled' | 'posted'>;
   onDraft: (p: PostDraft) => Promise<void>;
   onDeleteDraft: (id: string) => Promise<void>;
   onClose: (posted?: string) => void;
 }) {
   const [post, setPost] = useState<PostDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
-    try { await fn(); } catch (e) { Alert.alert('Error', (e as Error).message); }
-    setBusy(false);
+    try { await fn(); } catch (e) { notify('Could not post', (e as Error).message || 'Upload failed. Check your connection and try again.'); }
+    setBusy(false); setProgress(null);
   };
   const [step, setStep] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -102,7 +104,7 @@ export function PostFlowScreen({ mode = 'upload', drafts, onPost, onDraft, onDel
       </View>
       {step === 0 && (<>{preview}
         {post.kind === 'photos' && <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} horizontal data={post.sources} keyExtractor={(u) => u} renderItem={({ item }) => <Image source={{ uri: item }} style={s.thumb} />} />}
-        <Pressable style={s.outline} onPress={() => setEditing(true)}><Text style={s.outlineT}>{post.kind === 'photos' ? 'Theme & duration' : 'Trim / speed'}</Text></Pressable>
+        <Pressable style={s.outline} onPress={() => setEditing(true)}><Text style={s.outlineT}>{post.kind === 'photos' ? 'Edit photos' : 'Edit video'}</Text></Pressable>
         <Pressable onPress={() => pick(post.kind)}><Text style={s.change}>Change {post.kind === 'photos' ? 'photos' : 'video'}</Text></Pressable></>)}
       {step === 1 && (<>
         <RichTextInput label="Caption" multiline value={post.captionHtml ?? post.caption} placeholder="Write a caption… #tags"
@@ -116,9 +118,15 @@ export function PostFlowScreen({ mode = 'upload', drafts, onPost, onDraft, onDel
           <Text style={s.muted}>{post.kind === 'photos' ? `${post.sources.length} photo(s)` : 'Original reel'} · {scheduleAt ? `scheduled ${new Date(scheduleAt).toLocaleString()}` : 'posts now'}</Text>
         </View>
         <Pressable disabled={!captionOk || busy} style={[s.primary, (!captionOk || busy) && { opacity: 0.4 }]} onPress={() => void run(async () => {
-          const r = await onPost({ ...post, scheduleAt });
+          const r = await onPost({ ...post, scheduleAt }, (d, t) => setProgress(Math.round((d / t) * 100)));
           onClose(r === 'scheduled' ? `Scheduled for ${new Date(scheduleAt!).toLocaleString()}` : 'Posted');
-        })}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.primaryT}>{scheduleAt ? 'Schedule post' : 'Post'}</Text>}</Pressable></>)}
+        })}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.primaryT}>{scheduleAt ? 'Schedule post' : 'Post'}</Text>}</Pressable>
+        {progress !== null && (
+          <View style={{ gap: 6 }}>
+            <View style={s.track}><View style={[s.fill, { width: `${progress}%` }]} /></View>
+            <Text style={[s.muted, { textAlign: 'center' }]}>Uploading… {progress}%</Text>
+          </View>
+        )}</>)}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         {step > 0 && <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setStep(step - 1)}><Text style={s.outlineT}>Back</Text></Pressable>}
         {step < 2 && <Pressable disabled={step === 1 && !captionOk} style={[s.primary, { flex: 1 }, step === 1 && !captionOk && { opacity: 0.4 }]} onPress={() => setStep(step + 1)}><Text style={s.primaryT}>Next</Text></Pressable>}
@@ -166,5 +174,7 @@ const s = StyleSheet.create({
   chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.1)' },
   chipT: { color: '#fff', fontWeight: '700' },
   muted: { color: 'rgba(255,255,255,0.5)', fontSize: 12 },
+  track: { height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
+  fill: { height: 6, backgroundColor: colors.primary },
   review: { borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', padding: 12, gap: 4 },
 });

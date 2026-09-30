@@ -26,6 +26,6 @@ export function usePosts() {
     drafts, loading, refresh,
     saveDraft: async (p: PostDraft) => { await savePost(toInput(p), 'draft'); await refresh(); },
     deleteDraft: async (id: string) => { await deletePost(id); setDrafts((d) => d.filter((x) => x.id !== id)); },
-    publish: async (p: PostDraft) => { const r = await savePost(toInput(p), 'publish'); await refresh(); return r as 'scheduled' | 'posted'; },
+    publish: async (p: PostDraft, onProgress?: (done: number, total: number) => void) => { const r = await savePost(toInput(p), 'publish', onProgress); await refresh(); return r as 'scheduled' | 'posted'; },
   };
 }
