@@ -6,7 +6,7 @@ import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, Text
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, useAudioPlayer, useAudioRecorder } from 'expo-audio';
 import {
-  createGroup, fetchGroupEarnings, fetchGroupMessages, fetchGroups, myId, sendGroupMessage, setGroupMembership,
+  createGroup, fetchGroupEarnings, fetchGroupMessages, fetchGroups, myId, sendGroupMessage, setGroupComments, setGroupMembership,
   subscribeTables, updateGroup, type Group, type GroupEarning, type GroupFeeKind, type GroupFees, type GroupMessage,
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
@@ -214,7 +214,8 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
             })}
           </ScrollView>
           <View style={s.composer}>
-            {!group.joined && !owner ? <Text style={s.err}>Join the group to send messages.</Text> : (
+            {group.comments_enabled === false ? <Text testID="group-comments-off" style={[s.hint, { textAlign: 'center' }]}>Messages are turned off for this group</Text>
+              : !group.joined && !owner ? <Text style={s.err}>Join the group to send messages.</Text> : (
               <>
                 <Text style={s.hint}>{owner ? 'You are the owner — your messages are free.' : `Text ${group.fee_text} · Photo ${group.fee_photo} · Voice ${group.fee_voice} coins`}</Text>
                 {!!note && <Text style={[s.hint, { color: A }]}>{note}</Text>}
@@ -234,7 +235,18 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
       )}
 
       {screen === 'settings' && (
-        <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }} keyboardShouldPersistTaps="handled">
+          {owner && (
+            <Pressable accessibilityRole="switch" accessibilityState={{ checked: group.comments_enabled !== false }} testID="group-comments-toggle"
+              onPress={() => setGroupComments(group.id, group.comments_enabled === false).then(onChanged).catch((e: Error) => setErr(e.message))}
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 }}>
+              <View style={{ flex: 1 }}><Text style={s.name}>Allow messages</Text><Text style={s.muted}>When off, members can read old messages but can't send new ones.</Text></View>
+              <View style={{ width: 46, height: 26, borderRadius: 13, padding: 3, backgroundColor: group.comments_enabled !== false ? A : '#444', alignItems: group.comments_enabled !== false ? 'flex-end' : 'flex-start' }}>
+                <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' }} />
+              </View>
+            </Pressable>
+          )}
+          {!!err && <Text style={s.err}>{err}</Text>}
           <GroupForm color={group.avatar_color} cta="Save changes" initial={{ title: group.name, description: group.description, photo: group.photo, fees: feesOf(group) }}
             onSubmit={async (v) => { await updateGroup(group.id, { ...v, photo: v.photo === group.photo ? '' : v.photo }); onChanged(); setScreen('chat'); }} />
         </ScrollView>

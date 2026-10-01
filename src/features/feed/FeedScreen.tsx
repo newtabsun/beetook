@@ -4,7 +4,7 @@ import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
+import { addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, subscribeTables, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, GiftSheet, ReportSheet } from '../social/Sheets';
 import { loadFollowing, useIsFollowing } from '../../lib/follows';
@@ -17,7 +17,7 @@ import { MarketScreen } from '../social/MarketScreen';
 
 function CommentVip({ id }: { id: string }) { return useIsVip(id) ? <VipBadge /> : null; }
 
-function CommentRow({ c, reply, mine, onReply, onDelete }: { c: Comment; reply?: boolean; mine: boolean; onReply: () => void; onDelete: () => void }) {
+function CommentRow({ c, reply, locked, mine, onReply, onDelete }: { c: Comment; reply?: boolean; locked?: boolean; mine: boolean; onReply: () => void; onDelete: () => void }) {
   const size = reply ? 24 : 32;
   return (
     <View style={[s.cRow, { flexDirection: 'row', gap: 10, marginLeft: reply ? 42 : 0 }]}>
@@ -27,7 +27,7 @@ function CommentRow({ c, reply, mine, onReply, onDelete }: { c: Comment; reply?:
         <RichTextView html={c.body_html || c.body.replace(/&/g, '&').replace(/</g, '<')} style={s.cText} />
         <View style={{ flexDirection: 'row', gap: 14, marginTop: 3 }}>
           <Text style={s.cUser}>{new Date(c.created_at).toLocaleDateString()}</Text>
-          <Pressable onPress={onReply} accessibilityLabel="Reply"><Text style={[s.cUser, { fontWeight: '800' }]}>Reply</Text></Pressable>
+          {!locked && <Pressable onPress={onReply} accessibilityLabel="Reply"><Text style={[s.cUser, { fontWeight: '800' }]}>Reply</Text></Pressable>}
           {mine && <Pressable onPress={onDelete} accessibilityLabel="Delete comment"><Text style={[s.cUser, { fontWeight: '800' }]}>Delete</Text></Pressable>}
         </View>
       </View>
@@ -53,6 +53,10 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
     } catch (e) { setErr((e as Error).message); }
   }, [post.id, onCount]);
   useEffect(() => { void load(); }, [load]);
+  const [off, setOff] = useState(post.allow_comments === false);
+  useEffect(() => subscribeTables(`pc-${post.id}`, [{ table: T.posts, filter: `id=eq.${post.id}` }], (r) => {
+    if ('allow_comments' in r) { setOff(r.allow_comments === false); if (r.allow_comments === false) setReplyTo(null); }
+  }), [post.id]);
   const tops = (list ?? []).filter((c) => !c.parent_id).reverse();
   const repliesOf = (id: string) => (list ?? []).filter((c) => c.parent_id === id);
   const startReply = (c: Comment) => {
@@ -86,8 +90,8 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
             const reps = repliesOf(c.id); const shown = open[c.id];
             return (
               <View>
-                <CommentRow c={c} mine={c.user_id === me} onReply={() => startReply(c)} onDelete={() => void remove(c)} />
-                {shown && reps.map((r) => <CommentRow key={r.id} c={r} reply mine={r.user_id === me} onReply={() => startReply(r)} onDelete={() => void remove(r)} />)}
+                <CommentRow c={c} locked={off} mine={c.user_id === me} onReply={() => startReply(c)} onDelete={() => void remove(c)} />
+                {shown && reps.map((r) => <CommentRow key={r.id} c={r} reply locked={off} mine={r.user_id === me} onReply={() => startReply(r)} onDelete={() => void remove(r)} />)}
                 {reps.length > 0 && (
                   <Pressable onPress={() => setOpen((o) => ({ ...o, [c.id]: !shown }))} style={{ marginLeft: 42, paddingVertical: 4 }}>
                     <Text style={[s.cUser, { fontWeight: '800' }]}>{shown ? 'Hide' : `View ${reps.length} ${reps.length === 1 ? 'reply' : 'replies'}`}</Text>
@@ -96,6 +100,11 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
               </View>
             );
           }} />
+        {off ? (
+          <View style={[s.cInputRow, { justifyContent: 'center' }]} testID="comments-off">
+            <Text style={[s.cUser, { textAlign: 'center', flex: 1 }]}>Comments are turned off for this video</Text>
+          </View>
+        ) : <>
         {replyTo && (
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingTop: 6 }}>
             <Text style={s.cUser}>Replying to @{replyTo.author?.username ?? 'user'}</Text>
@@ -106,6 +115,7 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
           <View style={{ flex: 1 }}><RichTextInput key={key} value={html} onChange={setHtml} placeholder={replyTo ? 'Add a reply…' : 'Add a comment…'} /></View>
           <Pressable disabled={busy} onPress={() => void send()}><Text style={s.send}>{busy ? '…' : 'Send'}</Text></Pressable>
         </View>
+        </>}
       </View>
     </AppModal>
   );
@@ -171,7 +181,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         </View>
         <Rail label={formatNum(likes)} a11y="Like" onPress={() => void react('like')}><Icon name="heart" size={28} color={liked ? '#FF2D55' : '#fff'} fill={liked ? '#FF2D55' : 'none'} /></Rail>
         <Rail label={formatNum(gifts)} a11y="Gift" testID="gift-rail" onPress={() => (mine ? notify("You can't send a gift to yourself") : setGiftOpen(true))}><Icon name="giftRound" size={28} color="#FF2D55" fill="rgba(255,45,85,0.18)" /></Rail>
-        <Rail label={formatNum(comments)} a11y="Comments" onPress={() => (p.allow_comments === false && !mine ? notify('Comments are turned off for this video') : setOpen(true))}><Icon name="comment" size={28} fill="rgba(255,255,255,0.1)" /></Rail>
+        <Rail label={formatNum(comments)} a11y="Comments" onPress={() => setOpen(true)}><Icon name="comment" size={28} fill="rgba(255,255,255,0.1)" /></Rail>
         <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={28} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
         <Rail label={formatNum(shares)} a11y="Share" onPress={() => setShareOpen(true)}><Icon name="share" size={28} strokeWidth={2.5} flip /></Rail>
         {mine && <Pressable accessibilityLabel="Video options" testID="owner-options" onPress={() => setOwner(true)} style={s.moreBtn}><Icon name="more" size={20} /></Pressable>}

@@ -290,7 +290,7 @@ export type GroupFeeKind = 'text' | 'photo' | 'voice';
 export interface GroupFees { join: number; text: number; photo: number; voice: number }
 export interface Group {
   id: string; owner_id: string; name: string; member_count: number; joined: boolean; description: string; photo: string;
-  avatar_color: string; fee_join: number; fee_text: number; fee_photo: number; fee_voice: number;
+  avatar_color: string; comments_enabled?: boolean; fee_join: number; fee_text: number; fee_photo: number; fee_voice: number;
 }
 export interface GroupMessage { id: number; group_id: string; user_id: string; kind: GroupFeeKind; body: string; media: string | null; fee: number; created_at: string; author?: Post['author'] }
 export interface GroupEarning { id: number; from_user: string; kind: 'join' | GroupFeeKind; coins: number; created_at: string; from?: string }
@@ -320,6 +320,10 @@ export async function setGroupMembership(id: string, join: boolean): Promise<num
   if (join) return must(await supabase.rpc(RPC.grpJoin, { p_group: id })) as number;
   must(await supabase.from(T.groupMembers).delete().eq('group_id', id).eq('user_id', me));
   return 0;
+}
+/** Owner-only (checked server-side in RPC). */
+export async function setGroupComments(id: string, on: boolean) {
+  must(await supabase.rpc(RPC.grpComments, { p_group: id, p_on: on }));
 }
 export async function fetchGroupMessages(id: string): Promise<GroupMessage[]> {
   const rows = must(await supabase.from(T.groupMessages).select('*').eq('group_id', id).order('created_at', { ascending: true }).limit(200)) as GroupMessage[];

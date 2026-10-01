@@ -206,7 +206,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     setFollow(u, on).then(() => notify(on ? `Following ${handleOf(people[u])}` : `Unfollowed ${handleOf(people[u])}`)).catch((e) => notify('Error', (e as Error).message));
   };
   const send = () => {
-    if (!draft.replace(/<[^>]+>/g, '').trim()) return;
+    if (!comments || !draft.replace(/<[^>]+>/g, '').trim()) return;
     const d = draft; setDraft('');
     void run(postLiveEvent(room.id, 'comment', d));
   };
@@ -602,14 +602,15 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
 
       {/* bottom bar */}
       <View style={[s.bottom, { paddingBottom: 16 + kbd }]}>
-        {composer && (
+        {composer && !comments && <Text testID="live-comments-off" style={[s.hint, { textAlign: 'center', marginBottom: 12 }]}>Comments are turned off for this LIVE</Text>}
+        {composer && comments && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
             <View style={{ flex: 1 }}><RichTextInput value={draft} onChange={setDraft} placeholder={isHost ? 'Say something to your viewers…' : 'Say something nice…'} /></View>
             <Pressable accessibilityLabel="Send comment" onPress={send} style={[s.circle, { width: 44, height: 44, backgroundColor: OR }]}><Icon name="send" size={18} color="#000" /></Pressable>
           </View>
         )}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-          <Action icon="comment" label="Comments" active={composer} onPress={() => { if (!comments) return notify('Comments are turned off'); setComposer((c) => !c); setPanel(null); }} />
+          <Action icon="comment" label="Comments" active={composer} onPress={() => { setComposer((c) => !c); setPanel(null); }} />
           {hasMic && <Action icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mute microphone' : 'Unmute microphone'} danger={!micOn} onPress={() => (onSeat ? setMyMic(!micOn) : notify('Microphone'))} />}
           {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
           <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />
