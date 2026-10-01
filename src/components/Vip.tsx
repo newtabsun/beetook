@@ -1,6 +1,6 @@
 // VIP RGB ring + badge — mirrors web UserAvatar `.vip-ring` (conic RGB, 2.4s spin) and VipExtras VipBadge.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, Image, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Image, Platform, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Stop, Circle } from 'react-native-svg';
 import { supabase } from '../lib/supabase';
 import { Icon } from './Icons';
@@ -46,7 +46,10 @@ export function useIsVip(id?: string | null): boolean {
 function Ring({ size }: { size: number }) {
   const spin = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    const a = Animated.loop(Animated.timing(spin, { toValue: 1, duration: 2400, easing: Easing.linear, useNativeDriver: true }));
+    const a = Animated.loop(
+      Animated.timing(spin, { toValue: 1, duration: 2400, easing: Easing.linear, isInteraction: false, useNativeDriver: Platform.OS !== 'web' }),
+      { iterations: -1, resetBeforeIteration: true },
+    );
     a.start();
     return () => a.stop();
   }, [spin]);
