@@ -1,3 +1,4 @@
+import { formatCoins, formatGiftCount } from '../../lib/gifts';
 import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
 // Gift / Boost / Post-options sheets. Coin changes happen only in server RPCs.
@@ -23,35 +24,61 @@ function useCoins() {
   return [coins, setCoins] as const;
 }
 
-export function GiftSheet({ recipient, roomId, onClose, onSent }: { recipient: string; roomId?: string; onClose: () => void; onSent?: (label: string) => void }) {
+export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, onSent, onRecharge }: {
+  recipient: string; recipientName?: string; roomId?: string; postId?: string; onClose: () => void; onSent?: (label: string) => void; onRecharge?: () => void;
+}) {
   const [coins, setCoins] = useCoins();
-  const [gift, setGift] = useState<string>(GIFTS[0].id);
+  const [giftId, setGiftId] = useState<string | null>(null);
   const [qty, setQty] = useState(1);
   const [busy, setBusy] = useState(false);
-  const g = GIFTS.find((x) => x.id === gift)!;
+  const [sent, setSent] = useState<string | null>(null);
+  const g = GIFTS.find((x) => x.id === giftId);
+  const total = g ? g.coins * qty : 0;
+  const short = !!g && coins !== null && total > coins;
   const send = async () => {
+    if (!g) return notify('Pick a gift first');
     setBusy(true);
-    try { const r = await sendGift(recipient, gift, qty, roomId); setCoins(r.coins); onSent?.(`${g.name} x${qty}`); notify('Gift sent', `${r.spent} coins`); onClose(); }
-    catch (e) { notify('Error', (e as Error).message); }
+    try {
+      const r = await sendGift(recipient, g.id, qty, roomId, postId);
+      setCoins(Number(r.coins)); const label = `${g.emoji} ${g.name} ×${qty}`;
+      onSent?.(label); notify('Gift sent', `${label} — 🪙 ${formatCoins(Number(r.spent))}`);
+      setSent(label); setGiftId(null); setQty(1);
+    } catch (e) { notify('Error', (e as Error).message); }
     setBusy(false);
   };
+  const W = { flex: 1, height: 44, borderRadius: 22, backgroundColor: '#FFA500', alignItems: 'center' as const, justifyContent: 'center' as const };
   return (
-    <Sheet title="Send gift" onClose={onClose}>
-      <Text style={s.muted}>Balance: {coins ?? '…'} coins</Text>
-      <View style={s.row}>
-        {GIFTS.map((x) => (
-          <Pressable key={x.id} testID={`gift-${x.id}`} onPress={() => setGift(x.id)} style={[s.chip, gift === x.id && s.on]}>
-            <Icon name={x.icon as IconName} size={26} color={gift === x.id ? '#000' : colors.primary} /><Text style={[s.small, gift === x.id && { color: '#000' }]}>{x.name}</Text><Text style={[s.small, gift === x.id && { color: '#000' }]}>{x.price}</Text>
-          </Pressable>
-        ))}
+    <Sheet title={`Send a gift to ${recipientName ?? 'user'}`} onClose={onClose}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={s.muted}>Balance</Text><Text style={[s.text, { fontWeight: '800' }]}>🪙 {coins === null ? '…' : formatCoins(coins)}</Text>
       </View>
-      <View style={[s.row, { alignItems: 'center' }]}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 }}>
+        {GIFTS.map((x) => {
+          const on = giftId === x.id;
+          return (
+            <Pressable key={x.id} testID={`gift-${x.id}`} onPress={() => { setGiftId(x.id); setSent(null); }}
+              style={{ width: '31.5%', alignItems: 'center', gap: 2, padding: 10, borderRadius: 16, borderWidth: on ? 2 : 1,
+                borderColor: on ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.1)', backgroundColor: on ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.05)' }}>
+              <Text style={{ fontSize: 24 }}>{x.emoji}</Text>
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{x.name}</Text>
+              <Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 10, fontWeight: '800' }}>🪙 {formatGiftCount(x.coins)}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <View style={[s.row, { alignItems: 'center', justifyContent: 'center' }]}>
         <Pressable style={s.step} onPress={() => setQty((q) => Math.max(1, q - 1))}><Icon name="minus" size={16} color="#000" /></Pressable>
         <Text style={s.text}>{qty}</Text>
-        <Pressable style={s.step} onPress={() => setQty((q) => Math.min(99, q + 1))}><Icon name="plus" size={16} color="#000" /></Pressable>
-        <Text style={s.muted}>Total: {g.price * qty}</Text>
+        <Pressable style={s.step} onPress={() => setQty((q) => Math.min(999, q + 1))}><Icon name="plus" size={16} color="#000" /></Pressable>
       </View>
-      <Pressable disabled={busy} style={s.btn} onPress={() => void send()}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>Send</Text>}</Pressable>
+      {short && <Text style={{ color: '#F87171', fontSize: 12, textAlign: 'center' }}>Not enough coins — you need 🪙 {formatCoins(total - (coins ?? 0))} more.</Text>}
+      {short ? (
+        <Pressable style={W} onPress={() => { onClose(); onRecharge ? onRecharge() : notify('Recharge', 'Open Wallet to recharge coins'); }}><Text style={s.btnT}>Recharge</Text></Pressable>
+      ) : (
+        <Pressable disabled={busy || !g} style={[W, { opacity: g && !busy ? 1 : 0.4 }]} onPress={() => void send()}>
+          {busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>{sent ? `✓ Sent ${sent}` : g ? `Send ${g.name} ×${qty} · 🪙 ${formatCoins(total)}` : 'Select a gift'}</Text>}
+        </Pressable>
+      )}
     </Sheet>
   );
 }

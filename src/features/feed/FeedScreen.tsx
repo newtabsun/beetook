@@ -6,7 +6,7 @@ import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
-import { BoostSheet, PostOptions } from '../social/Sheets';
+import { BoostSheet, GiftSheet, PostOptions } from '../social/Sheets';
 import { FeedCaption } from '../../components/FeedCaption';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
@@ -125,7 +125,9 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   const [boost, setBoost] = useState(false);
   const [shares, setShares] = useState(p.share_count ?? 0);
   const [gone, setGone] = useState(false);
-  useEffect(() => { recordView(p.id).catch(() => undefined); }, [p.id]);
+  const [views, setViews] = useState(p.view_count ?? 0);
+  const [giftOpen, setGiftOpen] = useState(false);
+  useEffect(() => { recordView(p.id).then((n) => { if (n !== null) setViews(n); }).catch(() => undefined); }, [p.id]);
   const mine = p.user_id === me;
   const [liked, setLiked] = useState(!!p.liked);
   const [saved, setSaved] = useState(!!p.saved);
@@ -166,9 +168,11 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
           )}
         </View>
         <Rail label={formatNum(likes)} a11y="Like" onPress={() => void react('like')}><Icon name="heart" size={30} color={liked ? '#FF2D55' : '#fff'} fill={liked ? '#FF2D55' : 'none'} /></Rail>
+        <Rail label="Gift" a11y="Gift" onPress={() => (mine ? notify("You can't send a gift to yourself") : setGiftOpen(true))}><Icon name="gift" size={30} color="#fff" /></Rail>
         <Rail label={formatNum(comments)} a11y="Comments" onPress={() => (p.allow_comments === false && !mine ? notify('Comments are turned off for this video') : setOpen(true))}><Icon name="comment" size={30} fill="rgba(255,255,255,0.1)" /></Rail>
         <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={30} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
         <Rail label={formatNum(shares)} a11y="Share" onPress={() => setShareOpen(true)}><Icon name="share" size={30} strokeWidth={2.5} flip /></Rail>
+        <Rail label={formatNum(views)} a11y="Views" onPress={() => undefined}><Icon name="play" size={26} color="#fff" /></Rail>
         {mine
           ? <Pressable accessibilityLabel="Video options" testID="owner-options" onPress={() => setOwner(true)} style={s.moreBtn}><Icon name="more" size={20} /></Pressable>
           : <Rail label="" a11y="More options" testID="post-options" onPress={() => setOpts(true)}><Icon name="more" size={28} /></Rail>}
@@ -181,8 +185,9 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       </View>
       {open && <Comments post={p} onClose={() => setOpen(false)} onCount={setComments} />}
       {opts && <PostOptions post={p} isMine={p.user_id === me} onClose={() => setOpts(false)} onBoost={() => { setOpts(false); setBoost(true); }} onSound={() => { setOpts(false); onSound(soundOf(p)); }} />}
+      {giftOpen && <GiftSheet recipient={p.user_id} recipientName={`@${p.author?.username ?? 'user'}`} postId={p.id} onClose={() => setGiftOpen(false)} />}
       {boost && <BoostSheet post={p} onClose={() => setBoost(false)} />}
-      {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} onBoost={mine ? () => setBoost(true) : undefined} onDuet={onDuet} />}
+      {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} onBoost={() => setBoost(true)} onDuet={onDuet} />}
       {owner && <OwnerSheet post={p} onClose={() => setOwner(false)} onChange={setP} onDeleted={() => { setGone(true); onRemoved?.(p.id); }} />}
     </View>
   );

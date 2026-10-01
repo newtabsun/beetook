@@ -404,23 +404,24 @@ export async function setFollow(id: string, on: boolean) {
     if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
   } else must(await supabase.from(T.follows).delete().eq('follower_id', me).eq('following_id', id));
 }
-export async function recordView(postId: string) {
-  const me = await uid();
-  const r = await supabase.from(T.views).insert({ post_id: postId, user_id: me });
-  if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
+/** Server-side, one view per user per post (011 record_view); returns the current view_count. */
+export async function recordView(postId: string): Promise<number | null> {
+  const { data: u } = await supabase.auth.getUser();
+  if (!u.user) return null;
+  const r = await supabase.rpc('app_9e1318caf6_record_view', { p_post: postId });
+  if (!r.error) return Number(r.data);
+  const ins = await supabase.from(T.views).insert({ post_id: postId, user_id: u.user.id });
+  if (ins.error && ins.error.code !== '23505') throw new Error(ins.error.message);
+  return null;
 }
 export async function recordShare(postId: string) {
   const me = await uid();
   const r = await supabase.from(T.shares).insert({ post_id: postId, user_id: me });
   if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
 }
-/** Gift catalogue; prices are enforced again by the send_gift RPC. */
-export const GIFTS = [
-  { id: 'rose', icon: 'sparkles', name: 'Rose', price: 1 }, { id: 'heart', icon: 'heart', name: 'Heart', price: 5 }, { id: 'coffee', icon: 'coffee', name: 'Coffee', price: 10 },
-  { id: 'crown', icon: 'crown', name: 'Crown', price: 99 }, { id: 'rocket', icon: 'rocket', name: 'Rocket', price: 500 },
-] as const;
-export async function sendGift(recipient: string, gift: string, qty: number, roomId?: string): Promise<{ coins: number; spent: number }> {
-  return must(await supabase.rpc(RPC.gift, { p_recipient: recipient, p_gift: gift, p_qty: qty, p_room: roomId ?? null })) as { coins: number; spent: number };
+export { GIFTS } from './gifts';
+export async function sendGift(recipient: string, gift: string, qty: number, roomId?: string, postId?: string): Promise<{ coins: number; spent: number }> {
+  return must(await supabase.rpc(RPC.gift, { p_recipient: recipient, p_gift: gift, p_qty: qty, p_room: roomId ?? null, p_post: postId ?? null })) as { coins: number; spent: number };
 }
 export const BOOST_OPTIONS = [6, 24, 72] as const;
 export async function boostPost(postId: string, hours: number): Promise<{ coins: number; boosted_until: string }> {

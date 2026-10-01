@@ -629,7 +629,7 @@ function GiftGrid({ onPick }: { onPick: (id: string) => void }) {
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {GIFTS.map((g) => (
         <Pressable key={g.id} testID={`gift-${g.id}`} onPress={() => onPick(g.id)} style={s.gift}>
-          <Icon name={g.icon as IconName} size={24} color={OR} />
+          <Text style={{ fontSize: 22 }}>{g.emoji}</Text>
           <Text style={s.giftN}>{g.name}</Text><Text style={s.giftP}>🪙 {g.price}</Text>
         </Pressable>
       ))}

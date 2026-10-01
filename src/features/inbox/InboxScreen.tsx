@@ -67,12 +67,12 @@ function Thread({ peer, onBack, onUser }: { peer: Peer; onBack: () => void; onUs
   );
 }
 
-export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) {
+export function InboxScreen({ onUser, initialPeer, onPeerClosed }: { onUser?: (id: string) => void; initialPeer?: Peer | null; onPeerClosed?: () => void } = {}) {
   const [tab, setTab] = useState<Tab>('messages');
   const [convos, setConvos] = useState<Conversation[] | null>(null);
   const [notes, setNotes] = useState<Notification[] | null>(null);
   const [error, setError] = useState('');
-  const [open, setOpen] = useState<Peer | null>(null);
+  const [open, setOpen] = useState<Peer | null>(initialPeer ?? null);
 
   const load = useCallback(async () => {
     try {
@@ -83,7 +83,7 @@ export function InboxScreen({ onUser }: { onUser?: (id: string) => void } = {}) 
   }, [tab]);
   useEffect(() => { if (!open) void load(); }, [load, open]);
 
-  if (open) return <Thread peer={open} onBack={() => setOpen(null)} onUser={onUser} />;
+  if (open) return <Thread peer={open} onBack={() => { setOpen(null); onPeerClosed?.(); }} onUser={onUser} />;
   const markAll = async () => {
     try { await markNotificationsRead(); setNotes((n) => n?.map((x) => ({ ...x, read: true })) ?? n); } catch (e) { setError((e as Error).message); }
   };

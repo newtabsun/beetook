@@ -42,6 +42,7 @@ function Main({ userId }: { userId: string }) {
   const [toast, setToast] = useState<string | null>(null);
   const [feedKey, setFeedKey] = useState(0);
   const [viewUser, setViewUser] = useState<string | null>(null);
+  const [chatPeer, setChatPeer] = useState<{ id: string; username: string | null; display_name: string | null } | null>(null);
   const [sound, setSound] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [postMode, setPostMode] = useState<PostMode>('upload');
@@ -53,7 +54,7 @@ function Main({ userId }: { userId: string }) {
   let body;
   const back = () => setSub(null);
   if (sound) body = <SoundScreen sound={sound} onBack={() => setSound(null)} onUser={(id) => { setSound(null); setViewUser(id); }} />;
-  else if (viewUser) body = <UserProfileScreen userId={viewUser} onBack={() => setViewUser(null)} />;
+  else if (viewUser) body = <UserProfileScreen userId={viewUser} onBack={() => setViewUser(null)} onUser={setViewUser} onMessage={(peer) => { setViewUser(null); setSound(null); setSub(null); setChatPeer(peer); setTab('inbox'); }} />;
   else if (sub === 'wallet') body = <WalletScreen onBack={back} />;
   else if (sub === 'groups') body = <GroupsScreen onBack={back} />;
   else if (sub === 'market') body = <MarketScreen onBack={back} />;
@@ -66,7 +67,7 @@ function Main({ userId }: { userId: string }) {
     <PostFlowScreen key={postMode} mode={postMode} drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
       onClose={(msg) => { setTab('home'); if (msg) { setToast(msg); setFeedKey((k) => k + 1); } }} />
   );
-  else if (tab === 'inbox') body = <InboxScreen onUser={setViewUser} />;
+  else if (tab === 'inbox') body = <InboxScreen key={chatPeer?.id ?? 'inbox'} onUser={setViewUser} initialPeer={chatPeer} onPeerClosed={() => setChatPeer(null)} />;
   else body = <ProfileScreen key={userId} onOpenNotes={() => setNotesOpen(true)} onOpen={setSub} />;
 
   return (

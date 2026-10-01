@@ -6,6 +6,7 @@ import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, subscr
 import { T } from '../../lib/supabase';
 import { colors, radius } from '../../theme';
 import { GiftSheet } from '../social/Sheets';
+import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 import { Icon } from '../../components/Icons';
 import { RichTextView } from '../../components/RichText';
 import { readStyle } from '../../lib/profileStyle';
@@ -25,7 +26,8 @@ export function Stats({ p }: { p: Profile }) {
   );
 }
 
-export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: () => void }) {
+export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userId: string; onBack: () => void; onMessage?: (peer: { id: string; username: string | null; display_name: string | null }) => void; onUser?: (id: string) => void }) {
+  const [playAt, setPlayAt] = useState<number | null>(null);
   const [p, setP] = useState<Full | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
   const [err, setErr] = useState('');
@@ -79,11 +81,11 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
               <Pressable style={[p.followed ? s.outline : s.btn, { flex: 1 }]} onPress={() => void toggle()}>
                 <Text style={p.followed ? s.text : s.btnT}>{p.followed ? 'Following' : 'Follow'}</Text>
               </Pressable>
-              <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setMsgOpen((v) => !v)}><Text style={s.text}>Message</Text></Pressable>
+              <Pressable style={[s.outline, { flex: 1 }]} onPress={() => (p && onMessage ? onMessage({ id: p.id, username: p.username, display_name: p.display_name }) : setMsgOpen((v) => !v))}><Text style={s.text}>Message</Text></Pressable>
               <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setGift(true)}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="gift" size={16} color={colors.primary} /><Text style={s.text}>Gift</Text></View></Pressable>
             </View>
           )}
-          {gift && <GiftSheet recipient={p.id} onClose={() => setGift(false)} />}
+          {gift && <GiftSheet recipient={p.id} recipientName={`@${p.username ?? 'user'}`} onClose={() => setGift(false)} />}
           {msgOpen && (
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput style={s.input} value={msg} onChangeText={setMsg} placeholder="Message…" placeholderTextColor="#777" />
@@ -93,9 +95,17 @@ export function UserProfileScreen({ userId, onBack }: { userId: string; onBack: 
         </View>
       )}
       <View style={s.grid}>
-        {posts.map((x) => <Image key={x.id} source={{ uri: x.media_urls[0] }} style={s.thumb} />)}
+        {posts.map((x, i) => (
+          <Pressable key={x.id} onPress={() => setPlayAt(i)} accessibilityLabel="Open video">
+            <Image source={{ uri: x.thumbnail_url || x.media_urls[0] }} style={s.thumb} />
+            <View style={{ position: 'absolute', left: 6, bottom: 4, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+              <Icon name="play" size={12} color="#fff" /><Text style={{ color: '#fff', fontSize: 12, fontWeight: '800', textShadowColor: '#000', textShadowRadius: 3 }}>{formatNum(x.view_count ?? 0)}</Text>
+            </View>
+          </Pressable>
+        ))}
         {p && !posts.length && <Text style={s.muted}>No posts</Text>}
       </View>
+      {playAt !== null && <FullscreenPlayer posts={posts} index={playAt} onClose={() => setPlayAt(null)} onUser={onUser} onRemoved={(id) => setPosts((a) => a.filter((x) => x.id !== id))} />}
     </ScrollView>
   );
 }
