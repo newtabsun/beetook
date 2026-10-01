@@ -229,7 +229,7 @@ export function FeedScreen({ onUser, onSound, onDuet }: { onUser: (id: string) =
           <View style={s.center}><Text style={s.err}>{err}</Text><Pressable style={s.retry} onPress={() => { setLoading(true); void load(true).finally(() => setLoading(false)); }}><Text style={s.retryT}>Try again</Text></Pressable></View>
         ) : h > 0 && (
           <FlatList data={shown} keyExtractor={(v) => v.id} pagingEnabled showsVerticalScrollIndicator={false}
-            renderItem={({ item }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} onDuet={onDuet} onReport={mine ? undefined : () => setOpts(true)} />}
+            renderItem={({ item }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} onDuet={onDuet} />}
             getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
             windowSize={3} initialNumToRender={2} maxToRenderPerBatch={2} removeClippedSubviews
             onEndReachedThreshold={1.5} onEndReached={() => { if (more && !refreshing) void load(false); }}
