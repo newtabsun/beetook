@@ -83,7 +83,7 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
                 <Text style={p.followed ? s.text : s.btnT}>{p.followed ? 'Following' : 'Follow'}</Text>
               </Pressable>
               <Pressable style={[s.outline, { flex: 1 }]} onPress={() => (p && onMessage ? onMessage({ id: p.id, username: p.username, display_name: p.display_name }) : setMsgOpen((v) => !v))}><Text style={s.text}>Message</Text></Pressable>
-              <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setGift(true)}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="gift" size={16} color={colors.primary} /><Text style={s.text}>Gift</Text></View></Pressable>
+              <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setGift(true)}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="giftRound" size={16} color="#FF2D55" fill="rgba(255,45,85,0.18)" /><Text style={s.text}>Gift</Text></View></Pressable>
             </View>
           )}
           {gift && <GiftSheet recipient={p.id} recipientName={`@${p.username ?? 'user'}`} onClose={() => setGift(false)} />}
