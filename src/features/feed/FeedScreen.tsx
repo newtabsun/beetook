@@ -6,7 +6,7 @@ import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
-import { BoostSheet, GiftSheet, PostOptions } from '../social/Sheets';
+import { BoostSheet, GiftSheet, ReportSheet } from '../social/Sheets';
 import { loadFollowing, useIsFollowing } from '../../lib/follows';
 import { FeedCaption } from '../../components/FeedCaption';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
@@ -146,6 +146,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       setOn(!on); setN((n) => n + (on ? -1 : 1)); notify('Error', (e as Error).message);
     }
   };
+  const [gifts, setGifts] = useState(Number(p.gift_count ?? 0) || 0);
   const [followedLocal, setFollowed] = useState(false);
   const followed = useIsFollowing(p.user_id) || followedLocal;
   const follow = async () => {
@@ -168,14 +169,12 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
             <Pressable accessibilityLabel="Follow" style={s.follow} onPress={() => void follow()}><Icon name="plus" size={14} color="#000" strokeWidth={3} /></Pressable>
           )}
         </View>
-        <Rail label={formatNum(likes)} a11y="Like" onPress={() => void react('like')}><Icon name="heart" size={30} color={liked ? '#FF2D55' : '#fff'} fill={liked ? '#FF2D55' : 'none'} /></Rail>
-        <Rail label="Gift" a11y="Gift" onPress={() => (mine ? notify("You can't send a gift to yourself") : setGiftOpen(true))}><Icon name="gift" size={30} color="#fff" /></Rail>
-        <Rail label={formatNum(comments)} a11y="Comments" onPress={() => (p.allow_comments === false && !mine ? notify('Comments are turned off for this video') : setOpen(true))}><Icon name="comment" size={30} fill="rgba(255,255,255,0.1)" /></Rail>
-        <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={30} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
-        <Rail label={formatNum(shares)} a11y="Share" onPress={() => setShareOpen(true)}><Icon name="share" size={30} strokeWidth={2.5} flip /></Rail>
-        {mine
-          ? <Pressable accessibilityLabel="Video options" testID="owner-options" onPress={() => setOwner(true)} style={s.moreBtn}><Icon name="more" size={20} /></Pressable>
-          : <Rail label="" a11y="More options" testID="post-options" onPress={() => setOpts(true)}><Icon name="more" size={28} /></Rail>}
+        <Rail label={formatNum(likes)} a11y="Like" onPress={() => void react('like')}><Icon name="heart" size={28} color={liked ? '#FF2D55' : '#fff'} fill={liked ? '#FF2D55' : 'none'} /></Rail>
+        <Rail label={formatNum(gifts)} a11y="Gift" testID="gift-rail" onPress={() => (mine ? notify("You can't send a gift to yourself") : setGiftOpen(true))}><View style={s.giftCircle}><Icon name="gift" size={22} color="#fff" /></View></Rail>
+        <Rail label={formatNum(comments)} a11y="Comments" onPress={() => (p.allow_comments === false && !mine ? notify('Comments are turned off for this video') : setOpen(true))}><Icon name="comment" size={28} fill="rgba(255,255,255,0.1)" /></Rail>
+        <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={28} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
+        <Rail label={formatNum(shares)} a11y="Share" onPress={() => setShareOpen(true)}><Icon name="share" size={28} strokeWidth={2.5} flip /></Rail>
+        {mine && <Pressable accessibilityLabel="Video options" testID="owner-options" onPress={() => setOwner(true)} style={s.moreBtn}><Icon name="more" size={20} /></Pressable>}
         <Pressable accessibilityLabel="Open sound" onPress={() => onSound(soundOf(p))} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
       </View>
       <View style={s.meta}>
@@ -184,10 +183,10 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         <Pressable style={s.soundRow} onPress={() => onSound(soundOf(p))}><Icon name="music" size={13} /><Text style={s.soundT} numberOfLines={1}>{soundOf(p)}</Text></Pressable>
       </View>
       {open && <Comments post={p} onClose={() => setOpen(false)} onCount={setComments} />}
-      {opts && <PostOptions post={p} isMine={p.user_id === me} onClose={() => setOpts(false)} onBoost={() => { setOpts(false); setBoost(true); }} onSound={() => { setOpts(false); onSound(soundOf(p)); }} />}
-      {giftOpen && <GiftSheet recipient={p.user_id} recipientName={`@${p.author?.username ?? 'user'}`} postId={p.id} onClose={() => setGiftOpen(false)} />}
+      {opts && <ReportSheet post={p} onClose={() => setOpts(false)} />}
+      {giftOpen && <GiftSheet recipient={p.user_id} recipientName={`@${p.author?.username ?? 'user'}`} postId={p.id} onSent={(_l, q) => setGifts((x) => x + q)} onClose={() => setGiftOpen(false)} />}
       {boost && <BoostSheet post={p} onClose={() => setBoost(false)} />}
-      {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} onBoost={() => setBoost(true)} onDuet={onDuet} />}
+      {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} onBoost={() => setBoost(true)} onDuet={onDuet} onReport={mine ? undefined : () => setOpts(true)} />}
       {owner && <OwnerSheet post={p} onClose={() => setOwner(false)} onChange={setP} onDeleted={() => { setGone(true); onRemoved?.(p.id); }} />}
     </View>
   );
@@ -230,7 +229,7 @@ export function FeedScreen({ onUser, onSound, onDuet }: { onUser: (id: string) =
           <View style={s.center}><Text style={s.err}>{err}</Text><Pressable style={s.retry} onPress={() => { setLoading(true); void load(true).finally(() => setLoading(false)); }}><Text style={s.retryT}>Try again</Text></Pressable></View>
         ) : h > 0 && (
           <FlatList data={shown} keyExtractor={(v) => v.id} pagingEnabled showsVerticalScrollIndicator={false}
-            renderItem={({ item }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} onDuet={onDuet} />}
+            renderItem={({ item }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} onDuet={onDuet} onReport={mine ? undefined : () => setOpts(true)} />}
             getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
             windowSize={3} initialNumToRender={2} maxToRenderPerBatch={2} removeClippedSubviews
             onEndReachedThreshold={1.5} onEndReached={() => { if (more && !refreshing) void load(false); }}
@@ -287,10 +286,11 @@ const s = StyleSheet.create({
   emptyIc: { width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(255,165,0,0.12)', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
   endT: { color: 'rgba(255,255,255,0.7)', fontSize: 14, fontWeight: '600', textAlign: 'center' },
   endS: { color: 'rgba(255,255,255,0.4)', fontSize: 12 },
-  rail: { position: 'absolute', right: 12, bottom: 100, alignItems: 'center', gap: 18 },
+  rail: { position: 'absolute', right: 10, bottom: 96, alignItems: 'center', gap: 12 },
   avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   avatarT: { color: '#000', fontWeight: '900', fontSize: 18 },
   act: { alignItems: 'center', gap: 2 },
+  giftCircle: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
   moreBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
   actI: { fontSize: 28 },
   actN: { color: '#fff', fontSize: 12, fontWeight: '700' },

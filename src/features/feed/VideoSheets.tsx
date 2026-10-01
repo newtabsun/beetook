@@ -20,8 +20,8 @@ const SOCIAL: { name: string; bg: string; icon: IconName; href: (u: string) => s
 ];
 const COLORS = ['#FFA500', '#FF6B6B', '#4ECDC4', '#A78BFA', '#F59E0B', '#60A5FA', '#F472B6', '#34D399'];
 
-export function ShareSheet({ post, onClose, onShared, onBoost, onDuet }: {
-  post: Post; onClose: () => void; onShared: (n: number) => void; onBoost?: () => void; onDuet?: () => void;
+export function ShareSheet({ post, onClose, onShared, onBoost, onDuet, onReport }: {
+  post: Post; onClose: () => void; onShared: (n: number) => void; onBoost?: () => void; onDuet?: () => void; onReport?: () => void;
 }) {
   const url = shareUrlOf(post);
   const [friends, setFriends] = useState<MiniProfile[] | null>(null);
@@ -56,6 +56,7 @@ export function ShareSheet({ post, onClose, onShared, onBoost, onDuet }: {
     ...(onBoost ? [{ label: 'Boost video', icon: 'rocket' as IconName, bg: O, fg: '#000', on: () => { onClose(); onBoost(); } }] : []),
     { label: 'Download', icon: 'download', bg: '#22C55E', fg: '#fff', on: () => void download() },
     { label: 'Duet', icon: 'columns', bg: '#A855F7', fg: '#fff', on: duet },
+    ...(onReport ? [{ label: 'Report', icon: 'flag' as IconName, bg: '#E53935', fg: '#fff', on: () => { onClose(); onReport(); } }] : []),
   ];
 
   return (

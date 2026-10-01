@@ -25,7 +25,7 @@ function useCoins() {
 }
 
 export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, onSent, onRecharge }: {
-  recipient: string; recipientName?: string; roomId?: string; postId?: string; onClose: () => void; onSent?: (label: string) => void; onRecharge?: () => void;
+  recipient: string; recipientName?: string; roomId?: string; postId?: string; onClose: () => void; onSent?: (label: string, qty: number) => void; onRecharge?: () => void;
 }) {
   const [coins, setCoins] = useCoins();
   const [giftId, setGiftId] = useState<string | null>(null);
@@ -41,7 +41,7 @@ export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, o
     try {
       const r = await sendGift(recipient, g.id, qty, roomId, postId);
       setCoins(Number(r.coins)); const label = `${g.emoji} ${g.name} ×${qty}`;
-      onSent?.(label); notify('Gift sent', `${label} — 🪙 ${formatCoins(Number(r.spent))}`);
+      onSent?.(label, qty); notify('Gift sent', `${label} — 🪙 ${formatCoins(Number(r.spent))}`);
       setSent(label); setGiftId(null); setQty(1);
     } catch (e) { notify('Error', (e as Error).message); }
     setBusy(false);
@@ -192,28 +192,19 @@ const b = StyleSheet.create({
   btnT: { color: '#000', fontSize: 14, fontWeight: '800' },
 });
 
-export function PostOptions({ post, isMine, onClose, onBoost, onSound }: { post: Post; isMine: boolean; onClose: () => void; onBoost: () => void; onSound: () => void }) {
-  const [reporting, setReporting] = useState(false);
+export function ReportSheet({ post, onClose }: { post: Post; onClose: () => void }) {
   const [other, setOther] = useState('');
   const report = async (reason: string) => {
     if (!reason.trim()) return;
     try { await reportPost(post.id, reason.trim().slice(0, 200)); notify('Report sent'); onClose(); } catch (e) { notify('Error', (e as Error).message); }
   };
   return (
-    <Sheet title="Post options" onClose={onClose}>
-      {!reporting ? (
-        <View style={{ gap: 8 }}>
-          <Pressable style={[s.item, s.irow]} onPress={onSound}><Icon name="music" size={18} color={colors.primary} /><Text style={s.text}>Open sound</Text></Pressable>
-          {isMine && <Pressable style={[s.item, s.irow]} onPress={onBoost}><Icon name="rocket" size={18} color={colors.primary} /><Text style={s.text}>Boost</Text></Pressable>}
-          {!isMine && <Pressable style={[s.item, s.irow]} onPress={() => setReporting(true)}><Icon name="flag" size={18} color="#E53935" /><Text style={[s.text, { color: '#E53935' }]}>Report</Text></Pressable>}
-        </View>
-      ) : (
-        <View style={{ gap: 8 }}>
-          {REASONS.map((r) => <Pressable key={r} style={s.item} onPress={() => void report(r)}><Text style={s.text}>{r}</Text></Pressable>)}
-          <TextInput value={other} onChangeText={setOther} placeholder="Other reason…" placeholderTextColor="#777" style={s.input} maxLength={200} />
-          <Pressable style={s.btn} onPress={() => void report(other)}><Text style={s.btnT}>Send</Text></Pressable>
-        </View>
-      )}
+    <Sheet title="Report video" onClose={onClose}>
+      <View style={{ gap: 8 }}>
+        {REASONS.map((r) => <Pressable key={r} style={s.item} onPress={() => void report(r)}><Text style={s.text}>{r}</Text></Pressable>)}
+        <TextInput value={other} onChangeText={setOther} placeholder="Other reason…" placeholderTextColor="#777" style={s.input} maxLength={200} />
+        <Pressable style={s.btn} onPress={() => void report(other)}><Text style={s.btnT}>Send</Text></Pressable>
+      </View>
     </Sheet>
   );
 }

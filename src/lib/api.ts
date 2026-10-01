@@ -9,7 +9,7 @@ export interface Profile { id: string; public_id?: number | null; username: stri
 export interface Post {
   id: string; user_id: string; kind: 'photos' | 'video'; media_urls: string[]; caption: string;
   status: 'draft' | 'scheduled' | 'published'; publish_at: string; edit: MediaEdit | null;
-  like_count: number; comment_count: number; save_count: number; view_count?: number; share_count?: number;
+  like_count: number; comment_count: number; save_count: number; view_count?: number; share_count?: number; gift_count?: number;
   author?: Pick<Profile, 'username' | 'display_name' | 'avatar_url'> | null;
   sound_name?: string | null; boosted_until?: string | null;
   caption_html?: string; thumbnail_url?: string | null; privacy?: 'everyone' | 'friends' | 'only_me';
