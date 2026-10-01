@@ -562,5 +562,6 @@ export async function fetchReactedPosts(kind: 'like' | 'save'): Promise<Post[]> 
   return must(await supabase.from(T.posts).select('*').in('id', ids).eq('status', 'published').order('publish_at', { ascending: false })) as Post[];
 }
 export async function fetchUserPosts(id: string): Promise<Post[]> {
-  return must(await supabase.from(T.posts).select('*').eq('user_id', id).eq('status', 'published').order('publish_at', { ascending: false }).limit(30)) as Post[];
+  return must(await supabase.from(T.posts).select('*').eq('user_id', id).eq('status', 'published')
+    .order('pinned', { ascending: false, nullsFirst: false }).order('publish_at', { ascending: false }).limit(30)) as Post[];
 }

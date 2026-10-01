@@ -96,7 +96,7 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
         </View>
       )}
       <View>
-        <VideoGrid posts={posts} onOpen={setPlayAt} />
+        <VideoGrid posts={posts} onOpen={setPlayAt} showPinned />
         {p && !posts.length && <Text style={s.muted}>No posts</Text>}
       </View>
       {playAt !== null && <FullscreenPlayer posts={posts} index={playAt} onClose={() => setPlayAt(null)} onUser={onUser} onRemoved={(id) => setPosts((a) => a.filter((x) => x.id !== id))} />}
