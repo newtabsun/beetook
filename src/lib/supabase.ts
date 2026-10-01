@@ -14,7 +14,7 @@ const P = 'app_9e1318caf6_';
 export const T = {
   profiles: `${P}profiles`, posts: `${P}posts`, likes: `${P}likes`, saves: `${P}saves`,
   comments: `${P}comments`, live: `${P}live_rooms`, wagers: `${P}wagers`,
-  messages: `${P}messages`, notifications: `${P}notifications`, groups: `${P}groups`,
+  messages: `${P}messages`, messageHides: `${P}message_hides`, notifications: `${P}notifications`, groups: `${P}groups`,
   groupMembers: `${P}group_members`, market: `${P}market_items`, follows: `${P}follows`, views: `${P}post_views`, shares: `${P}shares`,
   gifts: `${P}gifts`, boosts: `${P}boosts`, reports: `${P}reports`, liveEvents: `${P}live_events`, liveSeats: `${P}live_seats`, liveViewers: `${P}live_viewers`,
   groupMessages: `${P}group_messages`, groupEarnings: `${P}group_earnings`, marketOrders: `${P}market_orders`, marketBalances: `${P}market_balances`,

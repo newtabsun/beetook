@@ -201,19 +201,50 @@ export async function placeRaceWager(pick: number, stake: number): Promise<{ win
   return must(await supabase.rpc(RPC.race, { p_pick: pick, p_stake: stake })) as { winner: number; payout: number; coins: number };
 }
 export async function myId(): Promise<string> { return uid(); }
-type Who = Pick<Profile, 'id' | 'username' | 'display_name'>;
+type Who = Pick<Profile, 'id' | 'username' | 'display_name'> & { avatar_url?: string | null; links?: Record<string, string> | null };
+const WHO_COLS = 'id,username,display_name,avatar_url,links';
 async function profilesById(ids: string[]): Promise<Map<string, Who>> {
   if (!ids.length) return new Map();
-  const rows = must(await supabase.from(T.profiles).select('id,username,display_name').in('id', ids)) as Who[];
+  const rows = must(await supabase.from(T.profiles).select(WHO_COLS).in('id', ids)) as Who[];
   return new Map(rows.map((p) => [p.id, p]));
 }
 export const whoName = (p?: Who | null) => p?.display_name || p?.username || 'User';
+/** Rich (formatted) display name stored in links._profile.nameHtml; falls back to escaped plain name. */
+export function whoNameHtml(p?: Who | null): string {
+  try { const n = (JSON.parse(p?.links?._profile ?? '{}') as { nameHtml?: string }).nameHtml; if (n) return n; } catch { /* plain */ }
+  return whoName(p).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+async function hiddenIds(): Promise<Set<string>> {
+  const { data, error } = await supabase.from(T.messageHides).select('message_id');
+  if (error) return new Set(); // table missing until migration 013 is applied
+  return new Set((data as { message_id: string }[]).map((r) => r.message_id));
+}
+export async function deleteMessageForMe(id: string) {
+  const me = await uid();
+  must(await supabase.from(T.messageHides).upsert({ user_id: me, message_id: String(id) }, { onConflict: 'user_id,message_id' }));
+}
+export async function deleteMessageForEveryone(id: string) {
+  const me = await uid();
+  const rows = must(await supabase.from(T.messages).delete().eq('id', id).eq('sender_id', me).select('id')) as { id: string }[];
+  if (!rows.length) throw new Error('Only the sender can delete this message for everyone.');
+}
+export async function fetchPostById(id: string): Promise<Post | null> {
+  const row = must(await supabase.from(T.posts).select('*').eq('id', id).maybeSingle()) as Post | null;
+  return row ? (await attachAuthors([row]))[0] : null;
+}
+export async function fetchLiveRoomById(id: string): Promise<(LiveRoom & { is_live?: boolean }) | null> {
+  return must(await supabase.from(T.live).select('*').eq('id', id).maybeSingle()) as (LiveRoom & { is_live?: boolean }) | null;
+}
+export async function groupExists(id: string): Promise<boolean> {
+  return !!must(await supabase.from(T.groups).select('id').eq('id', id).maybeSingle());
+}
 
 export interface Message { id: string; sender_id: string; recipient_id: string; body: string; read: boolean; created_at: string }
 export interface Conversation { peer: Who; last: Message; unread: number }
 export async function fetchConversations(): Promise<Conversation[]> {
   const me = await uid();
-  const msgs = must(await supabase.from(T.messages).select('*').order('created_at', { ascending: false }).limit(300)) as Message[];
+  const hidden = await hiddenIds();
+  const msgs = (must(await supabase.from(T.messages).select('*').order('created_at', { ascending: false }).limit(300)) as Message[]).filter((m) => !hidden.has(String(m.id)));
   const byPeer = new Map<string, { last: Message; unread: number }>();
   for (const m of msgs) {
     const peer = m.sender_id === me ? m.recipient_id : m.sender_id;
@@ -230,7 +261,8 @@ export async function fetchThread(peer: string): Promise<Message[]> {
     .or(`and(sender_id.eq.${me},recipient_id.eq.${peer}),and(sender_id.eq.${peer},recipient_id.eq.${me})`)
     .order('created_at', { ascending: true }).limit(200)) as Message[];
   await supabase.from(T.messages).update({ read: true }).eq('sender_id', peer).eq('recipient_id', me).eq('read', false);
-  return rows;
+  const hidden = await hiddenIds();
+  return rows.filter((m) => !hidden.has(String(m.id)));
 }
 export async function sendMessage(peer: string, body: string) {
   const me = await uid();
@@ -239,7 +271,7 @@ export async function sendMessage(peer: string, body: string) {
 export async function findUser(username: string): Promise<Who | null> {
   const u = username.trim().replace(/^@/, '');
   if (!u) return null;
-  return must(await supabase.from(T.profiles).select('id,username,display_name').ilike('username', u).maybeSingle()) as Who | null;
+  return must(await supabase.from(T.profiles).select(WHO_COLS).ilike('username', u).maybeSingle()) as Who | null;
 }
 
 export interface Notification { id: string; actor_id: string | null; kind: string; text: string; read: boolean; created_at: string; actor?: Who | null }

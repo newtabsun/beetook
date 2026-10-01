@@ -266,11 +266,11 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
   );
 }
 
-export function GroupsScreen({ onBack }: { onBack: () => void }) {
+export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; initialGroupId?: string | null }) {
   const [list, setList] = useState<Group[] | null>(null);
   const [me, setMe] = useState('');
   const [tab, setTab] = useState<Tab>('all');
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(initialGroupId ?? null);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
