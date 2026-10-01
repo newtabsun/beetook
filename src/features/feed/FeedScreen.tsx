@@ -4,10 +4,11 @@ import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { addComment, fetchComments, fetchFeed, formatNum, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
+import { addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, PostOptions } from '../social/Sheets';
 import { FeedCaption } from '../../components/FeedCaption';
+import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
 import { PostMedia } from '../editor/PostMedia';
 import { Icon } from '../../components/Icons';
@@ -15,33 +16,93 @@ import { MarketScreen } from '../social/MarketScreen';
 
 function CommentVip({ id }: { id: string }) { return useIsVip(id) ? <VipBadge /> : null; }
 
-function Comments({ post, onClose, onAdded }: { post: Post; onClose: () => void; onAdded: () => void }) {
+function CommentRow({ c, reply, mine, onReply, onDelete }: { c: Comment; reply?: boolean; mine: boolean; onReply: () => void; onDelete: () => void }) {
+  const size = reply ? 24 : 32;
+  return (
+    <View style={[s.cRow, { flexDirection: 'row', gap: 10, marginLeft: reply ? 42 : 0 }]}>
+      <VipAvatar userId={c.user_id} uri={c.author?.avatar_url} name={c.author?.username} size={size} />
+      <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={s.cUser}>@{c.author?.username ?? 'user'}</Text><CommentVip id={c.user_id} /></View>
+        <RichTextView html={c.body_html || c.body.replace(/&/g, '&').replace(/</g, '<')} style={s.cText} />
+        <View style={{ flexDirection: 'row', gap: 14, marginTop: 3 }}>
+          <Text style={s.cUser}>{new Date(c.created_at).toLocaleDateString()}</Text>
+          <Pressable onPress={onReply} accessibilityLabel="Reply"><Text style={[s.cUser, { fontWeight: '800' }]}>Reply</Text></Pressable>
+          {mine && <Pressable onPress={onDelete} accessibilityLabel="Delete comment"><Text style={[s.cUser, { fontWeight: '800' }]}>Delete</Text></Pressable>}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void; onCount: (n: number) => void }) {
   const [list, setList] = useState<Comment[] | null>(null);
   const [err, setErr] = useState('');
-  const [text, setText] = useState('');
+  const [html, setHtml] = useState('');
+  const [key, setKey] = useState(0);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => fetchComments(post.id).then(setList).catch((e: Error) => setErr(e.message)), [post.id]);
+  const [count, setCount] = useState(post.comment_count);
+  const [me, setMe] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<Comment | null>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  useEffect(() => { void supabase.auth.getUser().then((r) => setMe(r.data.user?.id ?? null)); }, []);
+  const load = useCallback(async () => {
+    try {
+      const rows = await fetchComments(post.id); setList(rows);
+      const n = await fetchCommentCount(post.id).catch(() => rows.length); setCount(n); onCount(n);
+    } catch (e) { setErr((e as Error).message); }
+  }, [post.id, onCount]);
   useEffect(() => { void load(); }, [load]);
+  const tops = (list ?? []).filter((c) => !c.parent_id).reverse();
+  const repliesOf = (id: string) => (list ?? []).filter((c) => c.parent_id === id);
+  const startReply = (c: Comment) => {
+    const root = c.parent_id ?? c.id;
+    setReplyTo(c); setOpen((o) => ({ ...o, [root]: true }));
+    setHtml(`<span style="color: #3FA9FF; font-weight: bold;">@${c.author?.username ?? 'user'}</span> `); setKey((k) => k + 1);
+  };
   const send = async () => {
-    if (!text.trim()) return;
+    const plainText = richToPlain(html);
+    if (!plainText) return;
     setBusy(true);
-    try { await addComment(post.id, text); setText(''); onAdded(); await load(); } catch (e) { notify('Error', (e as Error).message); }
+    try {
+      await addComment(post.id, plainText, { html, parentId: replyTo ? (replyTo.parent_id ?? replyTo.id) : undefined, replyTo: replyTo?.user_id });
+      setHtml(''); setKey((k) => k + 1); setReplyTo(null); await load();
+    } catch (e) { notify('Error', (e as Error).message); }
     setBusy(false);
+  };
+  const remove = async (c: Comment) => {
+    try { await deleteComment(c.id); await load(); } catch (e) { notify('Error', (e as Error).message); }
   };
   return (
     <AppModal onRequestClose={onClose}>
       <Pressable style={s.backdrop} onPress={onClose} />
       <View style={s.sheet}>
-        <Text style={s.sheetT}>Comments</Text>
+        <Text style={s.sheetT} testID="comments-title">{formatNum(count)} Comments</Text>
         {!list && !err && <ActivityIndicator color={colors.primary} />}
         {!!err && <Text style={s.err}>{err}</Text>}
-        <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={list ?? []} keyExtractor={(c) => c.id} style={{ maxHeight: 320 }}
+        <FlatList showsVerticalScrollIndicator={false} data={tops} keyExtractor={(c) => c.id} style={{ maxHeight: 340 }}
           ListEmptyComponent={list ? <Text style={s.cUser}>No comments yet</Text> : null}
-          renderItem={({ item: c }) => (
-            <View style={[s.cRow, { flexDirection: 'row', gap: 10 }]}><VipAvatar userId={c.user_id} uri={c.author?.avatar_url} name={c.author?.username} size={32} /><View style={{ flex: 1 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={s.cUser}>@{c.author?.username ?? 'user'}</Text><CommentVip id={c.user_id} /><Text style={s.cUser}> · {new Date(c.created_at).toLocaleDateString()}</Text></View><Text style={s.cText}>{c.body}</Text></View></View>
-          )} />
-        <View style={s.cInputRow}>
-          <TextInput value={text} onChangeText={setText} placeholder="Add a comment…" placeholderTextColor="rgba(255,255,255,0.4)" style={s.cInput} maxLength={500} />
+          renderItem={({ item: c }) => {
+            const reps = repliesOf(c.id); const shown = open[c.id];
+            return (
+              <View>
+                <CommentRow c={c} mine={c.user_id === me} onReply={() => startReply(c)} onDelete={() => void remove(c)} />
+                {shown && reps.map((r) => <CommentRow key={r.id} c={r} reply mine={r.user_id === me} onReply={() => startReply(r)} onDelete={() => void remove(r)} />)}
+                {reps.length > 0 && (
+                  <Pressable onPress={() => setOpen((o) => ({ ...o, [c.id]: !shown }))} style={{ marginLeft: 42, paddingVertical: 4 }}>
+                    <Text style={[s.cUser, { fontWeight: '800' }]}>{shown ? 'Hide' : `View ${reps.length} ${reps.length === 1 ? 'reply' : 'replies'}`}</Text>
+                  </Pressable>
+                )}
+              </View>
+            );
+          }} />
+        {replyTo && (
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingTop: 6 }}>
+            <Text style={s.cUser}>Replying to @{replyTo.author?.username ?? 'user'}</Text>
+            <Pressable onPress={() => { setReplyTo(null); setHtml(''); setKey((k) => k + 1); }}><Text style={[s.cUser, { fontWeight: '800' }]}>Cancel</Text></Pressable>
+          </View>
+        )}
+        <View style={[s.cInputRow, { alignItems: 'flex-end' }]}>
+          <View style={{ flex: 1 }}><RichTextInput key={key} value={html} onChange={setHtml} placeholder={replyTo ? 'Add a reply…' : 'Add a comment…'} /></View>
           <Pressable disabled={busy} onPress={() => void send()}><Text style={s.send}>{busy ? '…' : 'Send'}</Text></Pressable>
         </View>
       </View>
@@ -118,7 +179,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         <FeedCaption html={p.caption_html || p.caption} />
         <Pressable style={s.soundRow} onPress={() => onSound(soundOf(p))}><Icon name="music" size={13} /><Text style={s.soundT} numberOfLines={1}>{soundOf(p)}</Text></Pressable>
       </View>
-      {open && <Comments post={p} onClose={() => setOpen(false)} onAdded={() => setComments((n) => n + 1)} />}
+      {open && <Comments post={p} onClose={() => setOpen(false)} onCount={setComments} />}
       {opts && <PostOptions post={p} isMine={p.user_id === me} onClose={() => setOpts(false)} onBoost={() => { setOpts(false); setBoost(true); }} onSound={() => { setOpts(false); onSound(soundOf(p)); }} />}
       {boost && <BoostSheet post={p} onClose={() => setBoost(false)} />}
       {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} onBoost={mine ? () => setBoost(true) : undefined} onDuet={onDuet} />}

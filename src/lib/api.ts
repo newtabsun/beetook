@@ -16,7 +16,7 @@ export interface Post {
   allow_download?: boolean; allow_comments?: boolean; allow_duet?: boolean; age_restricted?: boolean; location?: string;
   liked?: boolean; saved?: boolean; pinned?: boolean;
 }
-export interface Comment { id: string; body: string; created_at: string; user_id: string; author?: { username: string | null; avatar_url?: string | null } | null }
+export interface Comment { id: string; body: string; body_html?: string | null; parent_id?: string | null; reply_to_user?: string | null; created_at: string; user_id: string; author?: { username: string | null; avatar_url?: string | null } | null }
 export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2'; host?: { display_name: string | null; username: string | null } | null }
 
 export function formatNum(n: number): string {
@@ -82,12 +82,22 @@ export async function toggleReaction(kind: 'like' | 'save', postId: string, on: 
 }
 
 export async function fetchComments(postId: string): Promise<Comment[]> {
-  const rows = must(await supabase.from(T.comments).select('*').eq('post_id', postId).order('created_at', { ascending: false }).limit(50)) as Comment[];
+  const rows = must(await supabase.from(T.comments).select('*').eq('post_id', postId).order('created_at', { ascending: true }).limit(500)) as Comment[];
   return attachAuthors(rows);
 }
-export async function addComment(postId: string, body: string) {
+/** Adds a (formatted) comment or reply. Falls back to plain text if migration 010 is not applied yet. */
+export async function addComment(postId: string, body: string, opts: { html?: string; parentId?: string; replyTo?: string } = {}) {
   const me = await uid();
-  must(await supabase.from(T.comments).insert({ post_id: postId, user_id: me, body: body.trim().slice(0, 500) }));
+  const base = { post_id: postId, user_id: me, body: body.trim().slice(0, 500) };
+  const full = { ...base, body_html: opts.html ?? null, parent_id: opts.parentId ?? null, reply_to_user: opts.replyTo ?? null };
+  const r = await supabase.from(T.comments).insert(full);
+  if (r.error && /body_html|parent_id|reply_to_user|schema cache/i.test(r.error.message) && !opts.parentId) must(await supabase.from(T.comments).insert(base));
+  else if (r.error) throw new Error(r.error.message);
+}
+export async function deleteComment(id: string) { must(await supabase.from(T.comments).delete().eq('id', id)); }
+export async function fetchCommentCount(postId: string): Promise<number> {
+  const r = must(await supabase.from(T.posts).select('comment_count').eq('id', postId).single()) as { comment_count: number };
+  return r.comment_count ?? 0;
 }
 
 /** Uploads a local file (photos are resized/compressed first). Remote URLs are returned as-is. */
