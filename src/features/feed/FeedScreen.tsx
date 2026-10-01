@@ -170,7 +170,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
           )}
         </View>
         <Rail label={formatNum(likes)} a11y="Like" onPress={() => void react('like')}><Icon name="heart" size={28} color={liked ? '#FF2D55' : '#fff'} fill={liked ? '#FF2D55' : 'none'} /></Rail>
-        <Rail label={formatNum(gifts)} a11y="Gift" testID="gift-rail" onPress={() => (mine ? notify("You can't send a gift to yourself") : setGiftOpen(true))}><View style={s.giftCircle}><Icon name="gift" size={22} color="#fff" /></View></Rail>
+        <Rail label={formatNum(gifts)} a11y="Gift" testID="gift-rail" onPress={() => (mine ? notify("You can't send a gift to yourself") : setGiftOpen(true))}><Icon name="giftRound" size={28} color="#FF2D55" fill="rgba(255,45,85,0.18)" /></Rail>
         <Rail label={formatNum(comments)} a11y="Comments" onPress={() => (p.allow_comments === false && !mine ? notify('Comments are turned off for this video') : setOpen(true))}><Icon name="comment" size={28} fill="rgba(255,255,255,0.1)" /></Rail>
         <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={28} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
         <Rail label={formatNum(shares)} a11y="Share" onPress={() => setShareOpen(true)}><Icon name="share" size={28} strokeWidth={2.5} flip /></Rail>
@@ -290,7 +290,6 @@ const s = StyleSheet.create({
   avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   avatarT: { color: '#000', fontWeight: '900', fontSize: 18 },
   act: { alignItems: 'center', gap: 2 },
-  giftCircle: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
   moreBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
   actI: { fontSize: 28 },
   actN: { color: '#fff', fontSize: 12, fontWeight: '700' },
