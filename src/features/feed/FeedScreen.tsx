@@ -7,6 +7,7 @@ import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshContr
 import { addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, GiftSheet, PostOptions } from '../social/Sheets';
+import { loadFollowing, useIsFollowing } from '../../lib/follows';
 import { FeedCaption } from '../../components/FeedCaption';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
@@ -125,9 +126,8 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   const [boost, setBoost] = useState(false);
   const [shares, setShares] = useState(p.share_count ?? 0);
   const [gone, setGone] = useState(false);
-  const [views, setViews] = useState(p.view_count ?? 0);
-  const [giftOpen, setGiftOpen] = useState(false);
-  useEffect(() => { recordView(p.id).then((n) => { if (n !== null) setViews(n); }).catch(() => undefined); }, [p.id]);
+    const [giftOpen, setGiftOpen] = useState(false);
+  useEffect(() => { recordView(p.id).catch(() => undefined); }, [p.id]);
   const mine = p.user_id === me;
   const [liked, setLiked] = useState(!!p.liked);
   const [saved, setSaved] = useState(!!p.saved);
@@ -146,7 +146,8 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       setOn(!on); setN((n) => n + (on ? -1 : 1)); notify('Error', (e as Error).message);
     }
   };
-  const [followed, setFollowed] = useState(false);
+  const [followedLocal, setFollowed] = useState(false);
+  const followed = useIsFollowing(p.user_id) || followedLocal;
   const follow = async () => {
     setFollowed(true);
     try { await setFollow(p.user_id, true); } catch (e) { setFollowed(false); notify('Error', (e as Error).message); }
@@ -163,7 +164,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       <View style={s.rail}>
         <View style={{ marginBottom: 8 }}>
           <Pressable accessibilityLabel="Open profile" onPress={() => onUser(p.user_id)}><VipAvatar userId={p.user_id} uri={p.author?.avatar_url} name={name} size={48} color={colors.primary} /></Pressable>
-          {p.user_id !== me && !followed && (
+          {!!me && p.user_id !== me && !followed && (
             <Pressable accessibilityLabel="Follow" style={s.follow} onPress={() => void follow()}><Icon name="plus" size={14} color="#000" strokeWidth={3} /></Pressable>
           )}
         </View>
@@ -172,7 +173,6 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         <Rail label={formatNum(comments)} a11y="Comments" onPress={() => (p.allow_comments === false && !mine ? notify('Comments are turned off for this video') : setOpen(true))}><Icon name="comment" size={30} fill="rgba(255,255,255,0.1)" /></Rail>
         <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={30} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
         <Rail label={formatNum(shares)} a11y="Share" onPress={() => setShareOpen(true)}><Icon name="share" size={30} strokeWidth={2.5} flip /></Rail>
-        <Rail label={formatNum(views)} a11y="Views" onPress={() => undefined}><Icon name="play" size={26} color="#fff" /></Rail>
         {mine
           ? <Pressable accessibilityLabel="Video options" testID="owner-options" onPress={() => setOwner(true)} style={s.moreBtn}><Icon name="more" size={20} /></Pressable>
           : <Rail label="" a11y="More options" testID="post-options" onPress={() => setOpts(true)}><Icon name="more" size={28} /></Rail>}
@@ -221,7 +221,7 @@ export function FeedScreen({ onUser, onSound, onDuet }: { onUser: (id: string) =
 
   useEffect(() => { void load(true).finally(() => setLoading(false)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const refresh = async () => { setRefreshing(true); await load(true); setRefreshing(false); };
+  const refresh = async () => { setRefreshing(true); await Promise.all([load(true), loadFollowing(true)]); setRefreshing(false); };
 
   return (
     <View style={{ flex: 1 }} onLayout={(e) => setH(e.nativeEvent.layout.height)}>

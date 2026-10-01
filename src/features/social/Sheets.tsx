@@ -3,7 +3,7 @@ import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
 // Gift / Boost / Post-options sheets. Coin changes happen only in server RPCs.
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View , Platform } from 'react-native';
 import { BOOST_TYPES, basePriceFor, boostVideo, customLimits, discountFor, priceFor, type BoostKind } from '../../lib/boost';
 import { GIFTS, fetchSoundPosts, formatNum, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
 import { colors } from '../../theme';
@@ -13,7 +13,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   return (
     <AppModal onRequestClose={onClose}>
       <Pressable style={s.backdrop} onPress={onClose} />
-      <View style={s.sheet}><Text style={s.title}>{title}</Text>{children}</View>
+      <View style={[s.sheet, { paddingHorizontal: 20, paddingBottom: Platform.OS === 'ios' ? 34 : 24 }]}><Text style={s.title}>{title}</Text>{children}</View>
     </AppModal>
   );
 }
@@ -46,7 +46,7 @@ export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, o
     } catch (e) { notify('Error', (e as Error).message); }
     setBusy(false);
   };
-  const W = { flex: 1, height: 44, borderRadius: 22, backgroundColor: '#FFA500', alignItems: 'center' as const, justifyContent: 'center' as const };
+  const W = { alignSelf: 'stretch' as const, minHeight: 48, marginHorizontal: 4, marginTop: 4, paddingHorizontal: 16, borderRadius: 24, backgroundColor: '#FFA500', alignItems: 'center' as const, justifyContent: 'center' as const };
   return (
     <Sheet title={`Send a gift to ${recipientName ?? 'user'}`} onClose={onClose}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>

@@ -6,6 +6,7 @@ import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, subscr
 import { T } from '../../lib/supabase';
 import { colors, radius } from '../../theme';
 import { GiftSheet } from '../social/Sheets';
+import { VideoGrid } from '../../components/VideoGrid';
 import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 import { Icon } from '../../components/Icons';
 import { RichTextView } from '../../components/RichText';
@@ -94,15 +95,8 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
           )}
         </View>
       )}
-      <View style={s.grid}>
-        {posts.map((x, i) => (
-          <Pressable key={x.id} onPress={() => setPlayAt(i)} accessibilityLabel="Open video">
-            <Image source={{ uri: x.thumbnail_url || x.media_urls[0] }} style={s.thumb} />
-            <View style={{ position: 'absolute', left: 6, bottom: 4, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-              <Icon name="play" size={12} color="#fff" /><Text style={{ color: '#fff', fontSize: 12, fontWeight: '800', textShadowColor: '#000', textShadowRadius: 3 }}>{formatNum(x.view_count ?? 0)}</Text>
-            </View>
-          </Pressable>
-        ))}
+      <View>
+        <VideoGrid posts={posts} onOpen={setPlayAt} />
         {p && !posts.length && <Text style={s.muted}>No posts</Text>}
       </View>
       {playAt !== null && <FullscreenPlayer posts={posts} index={playAt} onClose={() => setPlayAt(null)} onUser={onUser} onRemoved={(id) => setPosts((a) => a.filter((x) => x.id !== id))} />}

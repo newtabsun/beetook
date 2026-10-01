@@ -399,6 +399,7 @@ export async function fetchProfile(id: string): Promise<(Profile & { followed: b
 }
 export async function setFollow(id: string, on: boolean) {
   const me = await uid();
+  markFollowing(id, on);
   if (on) {
     const r = await supabase.from(T.follows).insert({ follower_id: me, following_id: id });
     if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
@@ -420,6 +421,7 @@ export async function recordShare(postId: string) {
   if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
 }
 export { GIFTS } from './gifts';
+import { markFollowing } from './follows';
 export async function sendGift(recipient: string, gift: string, qty: number, roomId?: string, postId?: string): Promise<{ coins: number; spent: number }> {
   return must(await supabase.rpc(RPC.gift, { p_recipient: recipient, p_gift: gift, p_qty: qty, p_room: roomId ?? null, p_post: postId ?? null })) as { coins: number; spent: number };
 }

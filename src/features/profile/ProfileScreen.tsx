@@ -13,6 +13,7 @@ import { supabase } from '../../lib/supabase';
 import { APP_VERSION, type MenuSheet } from './ProfileMenuSheets';
 import { MarqueeRich, RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { PublicId } from '../../components/PublicId';
+import { VideoGrid } from '../../components/VideoGrid';
 import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 import { linkHref, readStyle, telHref, writeStyle, type ActionButton, type ProfileStyle } from '../../lib/profileStyle';
 
@@ -160,15 +161,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
                 <Text style={s.emptyS}>{EMPTY[tab][1]}</Text>
               </View>
             ) : (
-              <View style={s.pgrid}>
-                {posts.map((x, i) => (
-                  <Pressable key={x.id} style={s.cell} accessibilityLabel="Open video" onPress={() => setPlayAt(i)}>
-                    {x.media_urls[0] ? <Image source={{ uri: x.media_urls[0] }} style={StyleSheet.absoluteFill} /> : null}
-                    <View style={s.cellV}><Icon name="play" size={11} color="#fff" fill="#fff" /><Text style={s.cellT}>{formatNum(x.view_count ?? 0)}</Text></View>
-                    {x.pinned && <View style={[s.cellV, { top: 4, bottom: undefined, backgroundColor: O, borderRadius: 4, paddingHorizontal: 4 }]}><Text style={[s.cellT, { color: '#000' }]}>Pinned</Text></View>}
-                  </Pressable>
-                ))}
-              </View>
+              <VideoGrid posts={posts} onOpen={setPlayAt} showPinned />
             )}
           </>
         )}
