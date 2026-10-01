@@ -2,8 +2,9 @@ import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
 // Gift / Boost / Post-options sheets. Coin changes happen only in server RPCs.
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { BOOST_OPTIONS, GIFTS, boostPost, fetchSoundPosts, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
+import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BOOST_TYPES, basePriceFor, boostVideo, customLimits, discountFor, priceFor, type BoostKind } from '../../lib/boost';
+import { GIFTS, fetchSoundPosts, formatNum, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
 import { colors } from '../../theme';
 import { Icon, type IconName } from '../../components/Icons';
 
@@ -55,30 +56,115 @@ export function GiftSheet({ recipient, roomId, onClose, onSent }: { recipient: s
   );
 }
 
+const REASONS = ['Spam', 'Harassment', 'Nudity', 'Violence', 'False information'];
+const CUSTOM = -1;
 export function BoostSheet({ post, onClose }: { post: Post; onClose: () => void }) {
   const [coins, setCoins] = useCoins();
-  const [hours, setHours] = useState<number>(24);
+  const [kind, setKind] = useState<BoostKind>('views');
+  const [amount, setAmount] = useState(BOOST_TYPES[0].amounts[0]);
+  const [custom, setCustom] = useState('');
   const [busy, setBusy] = useState(false);
+  const type = BOOST_TYPES.find((t) => t.kind === kind)!;
+  const limits = customLimits(type);
+  const isCustom = amount === CUSTOM;
+  const customN = Math.floor(Number(custom) || 0);
+  const customValid = customN >= limits.min && customN <= limits.max;
+  const qty = isCustom ? customN : amount;
+  const valid = !isCustom || customValid;
+  const price = valid ? priceFor(type, qty) : 0;
+  const balance = coins ?? 0;
+  const short = coins !== null && valid && price > balance;
+  const fmt = (n: number) => n.toLocaleString('en-US');
+  const pick = (k: BoostKind) => { setKind(k); setAmount(BOOST_TYPES.find((t) => t.kind === k)!.amounts[0]); setCustom(''); };
   const go = async () => {
+    if (!valid) return;
     setBusy(true);
-    try { const r = await boostPost(post.id, hours); setCoins(r.coins); notify('Boost started', `until ${new Date(r.boosted_until).toLocaleString()}`); onClose(); }
-    catch (e) { notify('Error', (e as Error).message); }
+    try {
+      const r = await boostVideo(post.id, kind, qty); setCoins(r.coins);
+      notify(kind === 'liveViewers' ? `+${formatNum(qty)} live viewers will be added when you start your next live` : `Boost applied — +${formatNum(qty)} ${type.unit}`);
+      onClose();
+    } catch (e) { notify('Error', (e as Error).message); }
     setBusy(false);
   };
   return (
-    <Sheet title="Boost post" onClose={onClose}>
-      <Text style={s.muted}>Balance: {coins ?? '…'} coins · 10 coins/hour</Text>
-      <View style={s.row}>
-        {BOOST_OPTIONS.map((h) => (
-          <Pressable key={h} onPress={() => setHours(h)} style={[s.chip, hours === h && s.on]}><Text style={[s.text, hours === h && { color: '#000' }]}>{h}h · {h * 10}</Text></Pressable>
-        ))}
+    <AppModal onRequestClose={onClose}>
+      <Pressable style={s.backdrop} onPress={onClose} />
+      <View style={b.sheet} testID="boost-sheet">
+        <View style={b.head}><Text style={b.title}>Boost</Text><Pressable accessibilityLabel="Close" onPress={onClose} style={b.x}><Icon name="x" size={16} color="rgba(255,255,255,0.7)" /></Pressable></View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={b.tabs}>
+          {BOOST_TYPES.map((t) => (
+            <Pressable key={t.kind} onPress={() => pick(t.kind)} style={[b.tab, t.kind === kind && b.tabOn]}><Text style={[b.tabT, t.kind === kind && b.tabTOn]}>{t.tab}</Text></Pressable>
+          ))}
+        </ScrollView>
+        <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 12 }}>
+          <Text style={b.hint}>{`${type.example[1]} coins = ${fmt(type.example[0])} ${type.unit}`}{kind === 'liveViewers' ? ' · added to your next live' : ''}</Text>
+          <View style={b.grid}>
+            {type.amounts.map((a) => {
+              const d = discountFor(type, a); const sel = amount === a;
+              return (
+                <Pressable key={a} testID={`boost-pkg-${a}`} onPress={() => setAmount(a)} style={[b.card, sel && b.cardOn]}>
+                  {d > 0 && <Text style={b.off}>-{d}%</Text>}
+                  <Text style={b.qty}>{formatNum(a)}</Text>
+                  <Text style={b.unit} numberOfLines={1}>{type.unit}</Text>
+                  {d > 0 && <Text style={b.strike}>{formatNum(basePriceFor(type, a))}</Text>}
+                  <Text style={b.price}>🪙 {formatNum(priceFor(type, a))}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Pressable onPress={() => setAmount(CUSTOM)} style={[b.custom, isCustom && b.cardOn]}>
+            <Text style={b.customT}>Custom</Text>
+            {isCustom && (<>
+              <TextInput autoFocus keyboardType="number-pad" value={custom} onChangeText={(v) => setCustom(v.replace(/\D/g, '').slice(0, 9))}
+                placeholder={`${fmt(limits.min)} – ${fmt(limits.max)} ${type.unit}`} placeholderTextColor="rgba(255,255,255,0.4)" style={b.input} />
+              <Text style={[b.hint, { marginTop: 4 }, custom && !customValid ? { color: '#FF3B30' } : null]}>
+                {custom && !customValid ? `Enter between ${fmt(limits.min)} and ${fmt(limits.max)}`
+                  : customValid ? `🪙 ${fmt(price)} coins${discountFor(type, customN) ? ` (-${discountFor(type, customN)}%)` : ''}` : 'Price updates as you type'}
+              </Text>
+            </>)}
+          </Pressable>
+        </ScrollView>
+        <View style={b.foot}>
+          <Text style={[b.hint, { textAlign: 'center' }]}>Balance: 🪙 {coins === null ? '…' : fmt(balance)}</Text>
+          {short
+            ? <View style={b.btn}><Text style={b.btnT}>Recharge — need 🪙 {fmt(price - balance)} more</Text></View>
+            : <Pressable disabled={!valid || busy} style={[b.btn, (!valid || busy) && { opacity: 0.4 }]} onPress={() => void go()}>
+                {busy ? <ActivityIndicator color="#000" /> : <Text style={b.btnT}>{valid ? `Boost for ${fmt(price)} coins` : 'Enter an amount'}</Text>}
+              </Pressable>}
+        </View>
       </View>
-      <Pressable disabled={busy} style={s.btn} onPress={() => void go()}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>Boost</Text>}</Pressable>
-    </Sheet>
+    </AppModal>
   );
 }
 
-const REASONS = ['Spam', 'Harassment', 'Nudity', 'Violence', 'False information'];
+const O = '#FFA500';
+const b = StyleSheet.create({
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '88%', alignSelf: 'center', width: '100%', maxWidth: 448, backgroundColor: '#0A0A0B', borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
+  head: { paddingVertical: 16, borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.1)', alignItems: 'center' },
+  title: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  x: { position: 'absolute', right: 16, top: 12, width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  tabs: { gap: 8, paddingHorizontal: 20, paddingTop: 12 },
+  tab: { borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 14, paddingVertical: 6 },
+  tabOn: { backgroundColor: O },
+  tabT: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '700' },
+  tabTOn: { color: '#000', fontWeight: '800' },
+  hint: { color: 'rgba(255,255,255,0.5)', fontSize: 11, fontWeight: '600', marginBottom: 8 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  card: { width: '31.5%', borderRadius: 12, padding: 8, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)' },
+  cardOn: { borderWidth: 2, borderColor: O, backgroundColor: 'rgba(255,165,0,0.1)' },
+  off: { position: 'absolute', top: -6, right: 4, backgroundColor: '#FF3B30', color: '#fff', fontSize: 9, fontWeight: '800', borderRadius: 999, paddingHorizontal: 6, overflow: 'hidden' },
+  qty: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  unit: { color: 'rgba(255,255,255,0.5)', fontSize: 10, fontWeight: '600' },
+  strike: { color: 'rgba(255,255,255,0.4)', fontSize: 9, textDecorationLine: 'line-through' },
+  price: { color: O, fontSize: 11, fontWeight: '700' },
+  custom: { marginTop: 8, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)' },
+  customT: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  input: { marginTop: 8, height: 40, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.4)', paddingHorizontal: 12, color: '#fff', fontSize: 14 },
+  foot: { borderTopWidth: 1, borderColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24 },
+  btn: { height: 44, borderRadius: 999, backgroundColor: O, alignItems: 'center', justifyContent: 'center' },
+  btnT: { color: '#000', fontSize: 14, fontWeight: '800' },
+});
+
 export function PostOptions({ post, isMine, onClose, onBoost, onSound }: { post: Post; isMine: boolean; onClose: () => void; onBoost: () => void; onSound: () => void }) {
   const [reporting, setReporting] = useState(false);
   const [other, setOther] = useState('');

@@ -1,6 +1,7 @@
 import { DialogHost } from './src/components/DialogHost';
+import { Splash } from './src/components/Splash';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { FeedScreen } from './src/features/feed/FeedScreen';
@@ -105,15 +106,14 @@ function Main({ userId }: { userId: string }) {
 export default function App() {
   const [splash, setSplash] = useState(true);
   const session = useSession();
-  useEffect(() => { const t = setTimeout(() => setSplash(false), 1000); return () => clearTimeout(t); }, []);
+  const done = useCallback(() => setSplash(false), []);
 
-  if (splash || session.loading) {
+  if (splash) return <View style={s.full}><StatusBar style="light" /><Splash onDone={done} /></View>;
+  if (session.loading) {
     return (
       <View style={[s.root, s.center]}>
         <StatusBar style="light" />
-        <Image source={require('./assets/logo.png')} style={{ width: 120, height: 120 }} resizeMode="contain" />
-        <Text style={s.brand}>Bee Took</Text>
-        {!splash && <ActivityIndicator color={colors.primary} />}
+        <ActivityIndicator color={colors.primary} />
       </View>
     );
   }
@@ -129,6 +129,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  full: { flex: 1, width: '100%', backgroundColor: '#000' },
   root: { flex: 1, backgroundColor: colors.background, width: '100%', maxWidth: 430, alignSelf: 'center' },
   body: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center', gap: 8 },

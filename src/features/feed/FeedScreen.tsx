@@ -7,6 +7,7 @@ import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshContr
 import { addComment, fetchComments, fetchFeed, formatNum, recordView, setFollow, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, PostOptions } from '../social/Sheets';
+import { FeedCaption } from '../../components/FeedCaption';
 import { colors } from '../../theme';
 import { PostMedia } from '../editor/PostMedia';
 import { Icon } from '../../components/Icons';
@@ -114,7 +115,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       </View>
       <View style={s.meta}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.user} onPress={() => onUser(p.user_id)}>@{p.author?.username ?? 'user'}</Text><VipTag id={p.user_id} /></View>
-        <Text style={s.cap}>{p.caption}</Text>
+        <FeedCaption html={p.caption_html || p.caption} />
         <Pressable style={s.soundRow} onPress={() => onSound(soundOf(p))}><Icon name="music" size={13} /><Text style={s.soundT} numberOfLines={1}>{soundOf(p)}</Text></Pressable>
       </View>
       {open && <Comments post={p} onClose={() => setOpen(false)} onAdded={() => setComments((n) => n + 1)} />}
