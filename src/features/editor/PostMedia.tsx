@@ -10,7 +10,7 @@ import { activeFx, fxFrame } from './ObjTools';
 import { Theme105Stage } from './themes105/Theme105Stage';
 
 type Editable = ComponentProps<typeof EditedFrame>['editable'];
-type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean };
+type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean };
 
 const rateAt = (edit: MediaEdit | undefined, t: number) => {
   const f = activeFx(edit?.fx, t);
@@ -59,7 +59,7 @@ function Controls({ width, now, dur, paused, onToggle, onSeek, tap }: { width: n
 }
 
 /** Web: native <video> element; a rAF loop enforces trim, speed ramps and feeds time to timed FX/overlays. */
-function WebVideo({ uri, edit, width, height, onProgress, editable, sound }: VideoProps) {
+function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true }: VideoProps) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const ref = useRef<HTMLVideoElement | null>(null);
@@ -69,16 +69,19 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound }: Vid
   const [paused, setPaused] = useState(false);
   const cfg = useRef({ edit, onProgress });
   cfg.current = { edit, onProgress };
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
+    if (!active) { v.pause(); v.muted = true; return; }
     v.muted = !!edit?.muted || !soundOn;
-    if (!v.muted && !paused) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
-  }, [edit?.muted, soundOn, paused]);
+    if (!paused) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
+  }, [edit?.muted, soundOn, paused, active]);
   useEffect(() => {
     const v = ref.current;
     if (!v) return undefined;
-    void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
+    if (activeRef.current) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
     let raf = 0;
     let last = -1;
     const loop = () => {
@@ -131,7 +134,9 @@ function SoundVideo(props: VideoProps & { soundUrl: string }) {
   const last = useRef(-1);
   useEffect(() => { audio.loop = true; audio.muted = !soundOn; }, [audio, soundOn]);
   useEffect(() => () => { try { audio.pause(); } catch { /* released */ } }, [audio]);
+  useEffect(() => { if (props.active === false) { try { audio.pause(); } catch { /* released */ } } }, [audio, props.active]);
   const sync = (now: number, dur: number) => {
+    if (props.active === false) { if (audio.playing) audio.pause(); return; }
     onProgress?.(now, dur);
     const ad = audio.duration || 0;
     const target = ad > 0 ? now % ad : now;
@@ -151,24 +156,26 @@ export function EditedVideo(props: VideoProps) {
   return Platform.OS === 'web' ? <WebVideo {...props} /> : <NativeVideo {...props} />;
 }
 
-function NativeVideo({ uri, edit, width, height, onProgress, editable, sound }: VideoProps) {
+function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true }: VideoProps) {
   const [soundOn, setSoundOn] = useSound(sound ?? true);
   const [now, setNow] = useState(0);
   const [dur, setDur] = useState(0);
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
-  const player = useVideoPlayer(uri, (p) => { p.loop = true; p.muted = false; p.volume = 1; p.play(); });
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const player = useVideoPlayer(uri, (p) => { p.loop = true; p.muted = !active; p.volume = 1; if (active) p.play(); });
   const cfg = useRef({ edit, onProgress });
   cfg.current = { edit, onProgress };
-  useEffect(() => { player.muted = !!edit?.muted || !soundOn; player.volume = 1; }, [player, edit?.muted, soundOn]);
+  useEffect(() => { player.muted = !active || !!edit?.muted || !soundOn; player.volume = 1; if (!active) player.pause(); }, [player, edit?.muted, soundOn, active]);
   useEffect(() => {
     const t = setInterval(() => {
       const { edit: e, onProgress: cb } = cfg.current;
       const start = e?.trimStart ?? 0;
       if (player.currentTime < start || (e?.trimEnd && player.currentTime >= e.trimEnd)) player.currentTime = start;
       player.playbackRate = rateAt(e, player.currentTime);
-      if (!player.playing && !pausedRef.current) player.play();
+      if (!player.playing && !pausedRef.current && activeRef.current) player.play();
       setNow(player.currentTime);
       setDur(player.duration || 0);
       cb?.(player.currentTime, player.duration || 0);
@@ -190,10 +197,10 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound }: 
   );
 }
 
-export function PostMedia({ kind, sources, edit, width, height }: {
-  kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number;
+export function PostMedia({ kind, sources, edit, width, height, active = true }: {
+  kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean;
 }) {
-  if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} />;
+  if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} active={active} />;
   const w = Math.min(width, (height * 720) / 1280);
   return (
     <EditedFrame edit={edit} width={width} height={height}>

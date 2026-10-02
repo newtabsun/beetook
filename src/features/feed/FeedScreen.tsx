@@ -1,7 +1,7 @@
 import { VipAvatar, VipBadge, VipTag, useIsVip } from '../../components/Vip';
 import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
-import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, subscribeTables, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
@@ -128,7 +128,7 @@ function Rail({ children, label, onPress, a11y, testID }: { children: ReactNode;
 const TABS = ['Following', 'For You', 'Market'] as const;
 type FeedTab = typeof TABS[number];
 
-export const Card = memo(function Card({ p: initial, height, onUser, onSound, me, onDuet, onRemoved }: { p: Post; height: number; onUser: (id: string) => void; onSound: (p: Post) => void; me?: string; onDuet?: () => void; onRemoved?: (id: string) => void }) {
+export const Card = memo(function Card({ p: initial, height, onUser, onSound, me, onDuet, onRemoved, active = true }: { p: Post; height: number; onUser: (id: string) => void; onSound: (p: Post) => void; me?: string; onDuet?: () => void; onRemoved?: (id: string) => void; active?: boolean }) {
   const [p, setP] = useState(initial);
   const [opts, setOpts] = useState(false);
   const [owner, setOwner] = useState(false);
@@ -170,7 +170,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       {p.kind === 'photos'
         ? <FlatList horizontal pagingEnabled data={p.media_urls} keyExtractor={(u, i) => u + i} showsHorizontalScrollIndicator={false}
             renderItem={({ item }) => <Image source={{ uri: item }} style={{ width, height }} resizeMode="cover" />} />
-        : <PostMedia kind="video" sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} />}
+        : <PostMedia kind="video" sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} active={active && !open && !shareOpen && !giftOpen} />}
       <View style={s.shade} pointerEvents="none" />
       <View style={s.rail}>
         <View style={{ marginBottom: 8 }}>
@@ -202,7 +202,9 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   );
 });
 
-export function FeedScreen({ onUser, onSound, onDuet }: { onUser: (id: string) => void; onSound: (p: Post) => void; onDuet?: () => void }) {
+export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser: (id: string) => void; onSound: (p: Post) => void; onDuet?: () => void; visible?: boolean }) {
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const onViewable = useRef(({ viewableItems }: { viewableItems: { item: Post }[] }) => { if (viewableItems[0]) setActiveId(viewableItems[0].item.id); }).current;
   const [me, setMe] = useState<string>();
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
   const [h, setH] = useState(0);
@@ -239,7 +241,8 @@ export function FeedScreen({ onUser, onSound, onDuet }: { onUser: (id: string) =
           <View style={s.center}><Text style={s.err}>{err}</Text><Pressable style={s.retry} onPress={() => { setLoading(true); void load(true).finally(() => setLoading(false)); }}><Text style={s.retryT}>Try again</Text></Pressable></View>
         ) : h > 0 && (
           <FlatList data={shown} keyExtractor={(v) => v.id} pagingEnabled showsVerticalScrollIndicator={false}
-            renderItem={({ item }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} onDuet={onDuet} />}
+            renderItem={({ item, index }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} onDuet={onDuet} active={visible && tab !== 'Market' && (activeId ? activeId === item.id : index === 0)} />}
+            extraData={`${activeId}-${visible}-${tab}`} onViewableItemsChanged={onViewable} viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
             getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
             windowSize={3} initialNumToRender={2} maxToRenderPerBatch={2} removeClippedSubviews
             onEndReachedThreshold={1.5} onEndReached={() => { if (more && !refreshing) void load(false); }}

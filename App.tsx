@@ -77,7 +77,7 @@ function Main({ userId }: { userId: string }) {
   else if (sub === 'auth') body = <AuthScreen onBack={back} session={session} />;
   else if (sub) body = <ProfileMenuPage kind={sub} onBack={back} onNavigate={setSub} />;
   else if (notesOpen) body = <NotesScreen onBack={() => setNotesOpen(false)} />;
-  else if (tab === 'home') body = <FeedScreen key={feedKey} onUser={setViewUser} onSound={setSound} onDuet={() => setCreateOpen(true)} />;
+  else if (tab === 'home') body = <FeedScreen key={feedKey} visible={!createOpen} onUser={setViewUser} onSound={setSound} onDuet={() => setCreateOpen(true)} />;
   else if (tab === 'live') body = <LiveScreen key={liveCreate} autoCreate={liveCreate > 0} onFull={setLiveFull} />;
   else if (tab === 'post') body = (
     <PostFlowScreen key={`${postMode}-${postKey}`} mode={postMode} initial={captured ?? undefined} drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
