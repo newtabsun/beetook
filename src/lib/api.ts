@@ -121,8 +121,8 @@ export async function uploadAudio(uri: string, name?: string, file?: Blob | null
   }
   if (!buf.byteLength) throw new Error('The audio file is empty. Please choose it again.');
   const head = (file?.type || res?.headers.get('content-type'))?.split(';')[0].trim() ?? '';
-  const ext = (name?.match(/\.([a-z0-9]{2,4})$/i)?.[1] ?? (head.includes('wav') ? 'wav' : head.includes('ogg') ? 'ogg' : head.includes('mp4') || head.includes('aac') ? 'm4a' : 'mp3')).toLowerCase();
-  const type = ext === 'm4a' || ext === 'aac' || head === 'audio/x-m4a' ? 'audio/mp4' : head.startsWith('audio/') ? head : ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg';
+  const ext = (name?.match(/\.([a-z0-9]{2,4})$/i)?.[1] ?? (head.includes('wav') ? 'wav' : head.includes('ogg') ? 'ogg' : head.includes('amr') ? 'amr' : head.includes('mp4') || head.includes('aac') ? 'm4a' : 'mp3')).toLowerCase();
+  const type = ext === 'm4a' || ext === 'aac' || head === 'audio/x-m4a' ? 'audio/mp4' : head.startsWith('audio/') ? head : ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : ext === 'amr' ? 'audio/amr' : ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg';
   const path = `${me}/audio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   must(await supabase.storage.from(BUCKET).upload(path, buf, { contentType: type, upsert: false }));
   return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;

@@ -5,7 +5,7 @@ import { createElement, useEffect, useRef, useState, type ComponentProps } from 
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
-import { useSlideshowAudio } from '../../lib/slideAudio';
+import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
 import { DEFAULT_THEME_ID, type MediaEdit } from './edit';
 import { EditedFrame } from './EditTools';
@@ -80,7 +80,7 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
     if (!v) return;
     if (!active) { v.pause(); v.muted = true; return; }
     v.muted = !!edit?.muted || !soundOn;
-    v.volume = Math.max(0, Math.min(1, edit?.volume ?? 1));
+    applyGain(v, edit?.volume ?? 1);
     if (!paused) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
   }, [edit?.muted, edit?.volume, soundOn, paused, active]);
   useEffect(() => {
@@ -128,7 +128,7 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
         </Pressable>
       )}
     </>}>
-      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, autoPlay: true, muted: true, loop: true, playsInline: true, preload: 'auto', onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'cover', background: '#000', display: 'block' } })}
+      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, crossOrigin: /^https?:/.test(uri) ? 'anonymous' : undefined, autoPlay: true, muted: true, loop: true, playsInline: true, preload: 'auto', onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'cover', background: '#000', display: 'block' } })}
     </EditedFrame>
   );
 }

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { notify } from '../../lib/notify';
 import { useAudible } from '../../lib/media';
 import { uploadAudio } from '../../lib/api';
+import { MAX_GAIN, useAudioDebug } from '../../lib/slideAudio';
 import { useSlideshowAudio } from '../../lib/slideAudio';
 import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { showConfirm } from '../../components/DialogHost';
@@ -133,17 +134,23 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
     const a = r.assets[0];
     // Upload right away so the editor, preview, feed and "Use this sound" all play the same https file
     // (the path that already works for sounds taken from feed videos).
+    const info = { name: a.name, size: a.size ?? 0, mime: a.mimeType || '(empty)' };
+    setPick({ ...info, upload: 'uploading…' });
     notify('Uploading audio…');
     try {
       const url = await uploadAudio(a.uri, a.name, (a as { file?: Blob }).file ?? null);
       set(isVideo ? { soundUrl: url, soundTitle: a.name, soundId: undefined, soundDuration: undefined, mix: true, soundVolume: edit.soundVolume ?? 1 }
         : { soundUrl: url, soundTitle: a.name, soundId: undefined, muted: false });
       setAudioPaused(false);
+      setPick({ ...info, upload: 'ok', https: /^https:/.test(url) });
       notify(`Audio added: ${a.name}`);
     } catch (e) {
+      setPick({ ...info, upload: `error: ${(e as Error).message}` });
       notify('Audio upload failed', (e as Error).message);
     }
   };
+  const [pick, setPick] = useState<{ name: string; size: number; mime: string; upload: string; https?: boolean } | null>(null);
+  const dbg = useAudioDebug(!!pick);
   const audioUrl = !isVideo ? edit.soundUrl ?? null : null;
   const [audioPaused, setAudioPaused] = useState(false);
   const audioMuted = !isVideo && !!edit.muted;
@@ -293,7 +300,12 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
               </View>
             )}
             {tool === 'audio' && isVideo && <VolumeSwipe label="Original" value={edit.muted ? 0 : edit.volume ?? 1} onChange={(v) => set({ volume: v, muted: v === 0 })} />}
-            {tool === 'audio' && isVideo && !!edit.soundUrl && edit.mix && <VolumeSwipe label="Added audio" value={edit.soundVolume ?? 1} onChange={(v) => set({ soundVolume: v })} />}
+            {tool === 'audio' && isVideo && !!edit.soundUrl && edit.mix && <VolumeSwipe label="Added" value={edit.soundVolume ?? 1} onChange={(v) => set({ soundVolume: v })} />}
+            {tool === 'audio' && !!pick && (
+              <Text testID="audio-debug" style={[st.muted, { marginTop: 8 }]}>
+                {`${pick.name} · ${pick.size} B · ${pick.mime} · upload ${pick.upload}${pick.https !== undefined ? ` · https ${pick.https ? 'yes' : 'NO'}` : ''} · player ${dbg.state}${dbg.error ? ` (${dbg.error})` : ''} · ${dbg.t.toFixed(1)}s${dbg.gain !== undefined ? ` · gain ${dbg.gain.toFixed(2)}` : ''}`}
+              </Text>
+            )}
           </ScrollView>
         </View>
       )}
@@ -443,19 +455,24 @@ const st = StyleSheet.create({
   fill: { height: 6, backgroundColor: colors.primary },
 });
 
-/** Swipe left/right anywhere on the bar to lower/raise the level (0–100%). */
+/** Label + % above a thin draggable bar; 0–200%, 100% default (marked). */
 function VolumeSwipe({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
   const [w, setW] = useState(1);
-  const start = useRef({ x: 0, v: value });
-  const at = (dx: number) => Math.round(Math.max(0, Math.min(1, start.current.v + dx / w)) * 100) / 100;
+  const at = (x: number) => Math.round(Math.max(0, Math.min(1, x / w)) * MAX_GAIN * 100) / 100;
+  const pct = Math.round(value * 100);
   return (
-    <View testID={`vol-${label}`} accessibilityLabel={`${label} volume ${Math.round(value * 100)}%`} onLayout={(e) => setW(Math.max(1, e.nativeEvent.layout.width))}
-      onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true} onResponderTerminationRequest={() => false}
-      onResponderGrant={(e) => { start.current = { x: e.nativeEvent.pageX, v: value }; }}
-      onResponderMove={(e) => onChange(at(e.nativeEvent.pageX - start.current.x))}
-      style={{ marginTop: 10, height: 40, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden', justifyContent: 'center' }}>
-      <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${value * 100}%`, backgroundColor: 'rgba(255,165,0,0.55)' }} />
-      <Text pointerEvents="none" style={{ color: '#fff', fontWeight: '800', marginLeft: 12 }}>{`${label} · ${Math.round(value * 100)}%  ‹ swipe ›`}</Text>
+    <View style={{ marginTop: 12 }}>
+      <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12, marginBottom: 6 }}>{`${label} · ${pct}%`}</Text>
+      <View testID={`vol-${label}`} accessibilityLabel={`${label} volume ${pct}%`} onLayout={(e) => setW(Math.max(1, e.nativeEvent.layout.width))}
+        onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true} onResponderTerminationRequest={() => false}
+        onResponderGrant={(e) => onChange(at(e.nativeEvent.locationX))} onResponderMove={(e) => onChange(at(e.nativeEvent.locationX))}
+        style={{ height: 22, justifyContent: 'center' }}>
+        <View pointerEvents="none" style={{ height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)' }}>
+          <View style={{ height: 3, borderRadius: 2, width: `${(value / MAX_GAIN) * 100}%`, backgroundColor: '#FFA500' }} />
+        </View>
+        <View pointerEvents="none" style={{ position: 'absolute', left: '50%', width: 1, height: 9, backgroundColor: 'rgba(255,255,255,0.6)' }} />
+        <View pointerEvents="none" style={{ position: 'absolute', left: `${(value / MAX_GAIN) * 100}%`, marginLeft: -6, width: 12, height: 12, borderRadius: 6, backgroundColor: '#fff' }} />
+      </View>
     </View>
   );
 }

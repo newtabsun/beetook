@@ -14,7 +14,7 @@ const P = src.match(/const P = '([^']+)'/)[1];
 const state = JSON.parse(readFileSync('/tmp/pw/state.json', 'utf8'));
 
 const b = await pw.chromium.launch({ args: ['--autoplay-policy=user-gesture-required'] });
-const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, storageState: '/tmp/pw/state.json' });
+const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36', storageState: '/tmp/pw/state.json' });
 const pg = await ctx.newPage();
 pg.on('pageerror', (e) => console.log('PAGEERR', e.message));
 const st = () => pg.evaluate(() => ({
@@ -26,8 +26,8 @@ const step = async (name, fn) => { try { await fn(); } catch (e) { console.log('
 const swipe = async (id, frac) => {
   const bb = await pg.getByTestId(id).last().boundingBox();
   const y = bb.y + bb.height / 2;
-  await pg.mouse.move(bb.x + bb.width * 0.95, y); await pg.mouse.down();
-  await pg.mouse.move(bb.x + bb.width * (0.95 - frac), y, { steps: 8 }); await pg.mouse.up();
+  await pg.mouse.move(bb.x + bb.width * 0.5, y); await pg.mouse.down();
+  await pg.mouse.move(bb.x + bb.width * frac, y, { steps: 8 }); await pg.mouse.up();
 };
 
 await pg.goto('http://localhost:3000', { waitUntil: 'networkidle' });
@@ -54,18 +54,20 @@ console.log(mode, 'PICKED', url?.split('/').pop());
 if (url) console.log('STORAGE', JSON.stringify(await pg.evaluate(async (u) => { const r = await fetch(u); return { status: r.status, type: r.headers.get('content-type'), bytes: (await r.arrayBuffer()).byteLength }; }, url)));
 await pg.mouse.click(195, 300); await pg.waitForTimeout(600);
 await span('EDITOR before');
+console.log('DEFAULT', (await pg.$$eval('[aria-label*="volume"]', (e) => e.map((x) => x.getAttribute('aria-label')))).join(' | '));
 if (mode === 'video') {
   await step('mute-orig', () => pg.getByText('Mute original', { exact: true }).last().click());
   await pg.waitForTimeout(500); console.log('AFTER MUTE ORIGINAL', JSON.stringify(await st()));
   await step('unmute-orig', () => pg.getByText('Unmute original', { exact: true }).last().click());
   await pg.waitForTimeout(300);
-  await step('swipe-orig', () => swipe('vol-Original', 0.7));
+  await step('swipe-orig', () => swipe('vol-Original', 0.35));
   await pg.waitForTimeout(500); console.log('AFTER SWIPE ORIGINAL -70%', JSON.stringify(await st()));
-  await step('swipe-added', () => swipe('vol-Added audio', 0.5));
-} else await step('swipe-audio', () => swipe('vol-Audio', 0.5));
+  await step('swipe-added', () => swipe('vol-Added', 0.999));
+} else await step('swipe-audio', () => swipe('vol-Audio', 0.999));
 await pg.waitForTimeout(500);
 console.log('LABELS', (await pg.$$eval('[aria-label*="volume"]', (e) => e.map((x) => x.getAttribute('aria-label')))).join(' | '));
 await span('EDITOR after swipes');
+console.log('DEBUGLINE', await pg.locator('[data-testid="audio-debug"]').first().textContent().catch(() => 'none'));
 await step('apply', () => pg.getByLabel('Apply', { exact: true }).first().click());
 await pg.waitForTimeout(800);
 await step('next', () => pg.getByText('Next', { exact: true }).last().click());
