@@ -36,11 +36,37 @@ const VIDEO_TOOLS: ToolDef[] = [
   { k: 'overlay', label: 'Overlay', icon: 'layers' }, { k: 'audio', label: 'Sound', icon: 'music' },
 ];
 const MAX_PHOTOS = 15;
-const QUICK_THEMES = [
-  { name: 'Celebrate', cat: 'ethio_flag' }, { name: 'Travel', cat: 'exaggerated' },
-  { name: 'Neon Night', cat: 'nightclub' }, { name: 'Soft Love', cat: 'heart_visualizer' },
-];
 const SPEED_STEPS = [0.5, 0.75, 1, 1.5, 2, 3, 4, 5];
+const SPEED_MIN = 0.5;
+const SPEED_MAX = 5;
+
+/** Thin draggable slideshow speed slider (0.5x–5x). */
+function SpeedSlider({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const [w, setW] = useState(0);
+  const pct = Math.max(0, Math.min(1, (value - SPEED_MIN) / (SPEED_MAX - SPEED_MIN)));
+  const at = (x: number) => {
+    if (!w) return;
+    const p = Math.max(0, Math.min(1, x / w));
+    onChange(Math.round((SPEED_MIN + p * (SPEED_MAX - SPEED_MIN)) * 10) / 10);
+  };
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <Icon name="gauge" size={14} />
+      <View testID="speed-slider" style={{ flex: 1, height: 28, justifyContent: 'center' }}
+        onLayout={(e) => setW(e.nativeEvent.layout.width)}
+        onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true}
+        onResponderTerminationRequest={() => false}
+        onResponderGrant={(e) => at(e.nativeEvent.locationX)}
+        onResponderMove={(e) => at(e.nativeEvent.locationX)}>
+        <View pointerEvents="none" style={{ height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)' }}>
+          <View style={{ width: `${pct * 100}%`, height: 3, borderRadius: 2, backgroundColor: colors.primary }} />
+        </View>
+        <View pointerEvents="none" style={{ position: 'absolute', left: pct * w - 8, width: 16, height: 16, borderRadius: 8, backgroundColor: '#fff' }} />
+      </View>
+      <Text style={{ color: '#fff', fontSize: 12, width: 34, textAlign: 'right' }}>{value.toFixed(1)}x</Text>
+    </View>
+  );
+}
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
 
 function confirmDiscard(onYes: () => void) {
@@ -204,13 +230,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
           </View>
           <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
             {tool === 'theme' && (<>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                {QUICK_THEMES.map((q) => {
-                  const id = THEMES_105.find((t) => t.cat === q.cat)?.id ?? DEFAULT_THEME_ID;
-                  return <Chip key={q.name} on={edit.themeId === id} label={q.name} onPress={() => { set({ themeId: id }); setCat(q.cat); }} />;
-                })}
-              </ScrollView>
-              <Text style={st.muted}>Swipe the preview left/right to change slideshow speed.</Text>
+              <SpeedSlider value={2 / (edit.seconds ?? 2)} onChange={(v) => set({ seconds: Math.round((2 / v) * 100) / 100 })} />
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
                 {THEME105_CATS.map((c) => <Chip key={c} on={cat === c} label={catLabel(c)} onPress={() => setCat(c)} />)}
               </ScrollView>
