@@ -267,9 +267,10 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     return (
       <Pressable key={idx} testID={`seat-${idx}`} accessibilityLabel={x.user_id ? `${nameOf(u)} seat` : x.locked ? 'Locked seat' : 'Empty seat'}
         onPress={() => onSeatTap(idx)} onLongPress={() => isHost && idx > 0 && x.user_id && (setMoveFrom(idx), notify('Tap another seat to move this guest'))}
-        style={[s.seat, o.tall ? { flex: 1 } : { aspectRatio: 1 }, x.user_id ? s.seatOn : s.seatEmpty, moveFrom === idx && { borderColor: '#34D399', borderWidth: 2 }]}>
+        style={[s.seat, { overflow: 'hidden' }, o.tall ? { flex: 1 } : { aspectRatio: 1 }, x.user_id ? s.seatOn : s.seatEmpty, moveFrom === idx && { borderColor: '#34D399', borderWidth: 2 }]}>
         {x.user_id ? (
           <>
+            {isMe && mode === 'video' && !x.cam_off ? <HostCamera /> : null}
             <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
             <View style={[s.pill, { position: 'absolute', right: 4, top: 20 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}

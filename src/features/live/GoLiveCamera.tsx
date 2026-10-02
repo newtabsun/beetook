@@ -2,10 +2,10 @@
 // big Go Live button with a 3-2-1 countdown, then the existing createLiveRoom flow.
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
-import { createLiveRoom, type LiveRoom } from '../../lib/api';
+import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
 import { FILTERS } from '../editor/EditTools';
@@ -45,6 +45,13 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const toggle = (p: Panel) => setPanel((x) => (x === p ? 'none' : p));
+  useEffect(() => {
+    void lastLiveSetup().then((r) => {
+      if (!r) return;
+      setTitle((t) => t || r.title || '');
+      if (r.cover_url) setCover((c) => c ?? r.cover_url!);
+    }).catch(() => undefined);
+  }, []);
 
   const pickCover = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9, allowsEditing: true, aspect: [1, 1] });

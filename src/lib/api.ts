@@ -213,8 +213,14 @@ export async function fetchLiveRooms(category: string): Promise<LiveRoom[]> {
 }
 export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' = 'fullscreen'): Promise<LiveRoom> {
   const me = await uid();
-  const cover_url = cover ? await uploadMedia(cover, 'photo') : null;
+  const cover_url = cover ? (/^https?:\/\//.test(cover) ? cover : await uploadMedia(cover, 'photo')) : null;
   return must(await supabase.from(T.live).insert({ host_id: me, title: title.trim(), category, cover_url, mode, layout }).select().single()) as LiveRoom;
+}
+/** Host's most recent live title/cover, reused to prefill the next Go Live. */
+export async function lastLiveSetup(): Promise<{ title: string; cover_url: string | null } | null> {
+  const me = await uid();
+  const { data } = await supabase.from(T.live).select('title, cover_url').eq('host_id', me).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  return (data as { title: string; cover_url: string | null } | null) ?? null;
 }
 export async function endLiveRoom(id: string) { must(await supabase.from(T.live).update({ is_live: false }).eq('id', id)); }
 
