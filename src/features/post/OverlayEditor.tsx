@@ -1,0 +1,244 @@
+// Full-screen overlay editor: media fills the screen, tools stack on the right edge, each opens a translucent
+// bottom panel with live preview (✓ keep / ✕ revert). Swipe = next filter. Next → Details sheet → Post.
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Icon, type IconName } from '../../components/Icons';
+import { RichTextInput, richToPlain } from '../../components/RichText';
+import { colors } from '../../theme';
+import { DEFAULT_THEME_ID, SLIDE_SECONDS, VIDEO_SPEEDS, type MediaEdit } from '../editor/edit';
+import { AdjustPanel, Chip, EditedFrame, FILTERS, FilterPanel, TextPanel } from '../editor/EditTools';
+import { CropPanel, OverlayPanel, Stepper, StickersPanel, TransitionPanel, useOverlays } from '../editor/ObjTools';
+import { EditedVideo } from '../editor/PostMedia';
+import { catLabel, THEME105_CATS, THEMES_105 } from '../editor/themes105';
+import { Theme105Stage } from '../editor/themes105/Theme105Stage';
+import { DEFAULT_PUBLISH_OPTIONS, parseSchedule, PostOptionsPanel, scheduleError } from './PostOptions';
+import type { PostDraft } from './usePosts';
+
+type Tool = 'theme' | 'duration' | 'filters' | 'adjust' | 'trim' | 'crop' | 'fx' | 'speed' | 'text' | 'stickers' | 'overlay' | 'audio';
+type ToolDef = { k: Tool; label: string; icon: IconName };
+const PHOTO_TOOLS: ToolDef[] = [
+  { k: 'theme', label: 'Theme', icon: 'palette' }, { k: 'duration', label: 'Timing', icon: 'wand' },
+  { k: 'filters', label: 'Filters', icon: 'sparkles' }, { k: 'adjust', label: 'Adjust', icon: 'sliders' },
+  { k: 'crop', label: 'Crop', icon: 'crop' }, { k: 'text', label: 'Text', icon: 'type' },
+  { k: 'stickers', label: 'Stickers', icon: 'smile' }, { k: 'overlay', label: 'Overlay', icon: 'layers' },
+];
+const VIDEO_TOOLS: ToolDef[] = [
+  { k: 'filters', label: 'Filters', icon: 'sparkles' }, { k: 'adjust', label: 'Adjust', icon: 'sliders' },
+  { k: 'trim', label: 'Trim', icon: 'film' }, { k: 'crop', label: 'Crop', icon: 'crop' },
+  { k: 'fx', label: 'Transition', icon: 'wand' }, { k: 'speed', label: 'Speed', icon: 'gauge' },
+  { k: 'text', label: 'Text', icon: 'type' }, { k: 'stickers', label: 'Stickers', icon: 'smile' },
+  { k: 'overlay', label: 'Overlay', icon: 'layers' }, { k: 'audio', label: 'Sound', icon: 'music' },
+];
+const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
+
+function confirmDiscard(onYes: () => void) {
+  const msg = 'Discard edits and go back to the camera?';
+  if (Platform.OS === 'web') { if (window.confirm(msg)) onYes(); return; }
+  Alert.alert('Discard edits?', msg, [{ text: 'Keep editing', style: 'cancel' }, { text: 'Discard', style: 'destructive', onPress: onYes }]);
+}
+
+export function OverlayEditor({ post, update, busy, progress, onBack, onPublish, onDraft }: {
+  post: PostDraft;
+  update: (fn: (p: PostDraft) => PostDraft) => void;
+  busy: boolean;
+  progress: number | null;
+  onBack: () => void;
+  onPublish: (scheduleAt?: PostDraft['scheduleAt']) => void;
+  onDraft: (scheduleAt?: PostDraft['scheduleAt']) => void;
+}) {
+  const { width: W, height: H } = useWindowDimensions();
+  const isVideo = post.kind === 'video';
+  const edit: MediaEdit = { ...(isVideo ? { speed: 1 } : { themeId: DEFAULT_THEME_ID, seconds: 2 }), ...post.edit };
+  const set = (p: Partial<MediaEdit>) => update((x) => ({ ...x, edit: { ...x.edit, ...p } }));
+  const [tool, setTool] = useState<Tool | null>(null);
+  const [snap, setSnap] = useState<MediaEdit | undefined>();
+  const [details, setDetails] = useState(false);
+  const [sel, setSel] = useState<string | null>(null);
+  const [now, setNow] = useState(0);
+  const [dur, setDur] = useState(0);
+  const [fxDur, setFxDur] = useState(0.8);
+  const [toast, setToast] = useState('');
+  const [cat, setCat] = useState(THEMES_105.find((t) => t.id === edit.themeId)?.cat ?? THEME105_CATS[0]);
+  const touch = useRef({ x: 0, y: 0 });
+  const ov = useOverlays(edit, set, sel, setSel, now, dur);
+  const tools = isVideo ? VIDEO_TOOLS : PHOTO_TOOLS;
+
+  const open = (t: Tool) => { setSnap(post.edit); setTool(t); };
+  const keep = () => setTool(null);
+  const revert = () => { update((x) => ({ ...x, edit: snap })); setTool(null); setSel(null); };
+  const flash = (t: string) => { setToast(t); setTimeout(() => setToast(''), 900); };
+
+  const editable = {
+    selected: sel,
+    onSelect: (id: string | null) => {
+      setSel(id);
+      const o = ov.list.find((x) => x.id === id);
+      if (o) open(o.kind === 'media' ? 'overlay' : 'stickers');
+    },
+    onMove: (id: string, x: number, y: number) => ov.patch(id, { x, y }),
+  };
+  const swipe = (dx: number, dy: number) => {
+    if (tool || details || sel || Math.abs(dx) < 70 || Math.abs(dy) > 60) return;
+    const i = Math.max(0, FILTERS.findIndex((f) => f.id === (edit.filter ?? 'none')));
+    const n = FILTERS[(i + (dx < 0 ? 1 : -1) + FILTERS.length) % FILTERS.length];
+    set({ filter: n.id });
+    flash(n.name);
+  };
+
+  const opts = post.options ?? DEFAULT_PUBLISH_OPTIONS;
+  const schedErr = scheduleError(opts);
+  const scheduleAt = parseSchedule(opts.scheduleAt) ?? undefined;
+  const captionOk = post.caption.trim().length > 0 && !schedErr;
+  const start = edit.trimStart ?? 0;
+  const end = edit.trimEnd ?? dur;
+  const label = tools.find((t) => t.k === tool)?.label;
+
+  return (
+    <View style={st.root}>
+      <View style={StyleSheet.absoluteFill}
+        onTouchStart={(e) => { touch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }; }}
+        onTouchEnd={(e) => swipe(e.nativeEvent.pageX - touch.current.x, e.nativeEvent.pageY - touch.current.y)}>
+        {isVideo ? (
+          <EditedVideo uri={post.sources[0]} edit={edit} width={W} height={H} editable={editable}
+            onProgress={(n, d) => { setNow(n); if (d && d !== dur) setDur(d); }} />
+        ) : (
+          <EditedFrame edit={edit} width={W} height={H} editable={editable}>
+            <Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.min(W, (H * 720) / 1280)} playing />
+          </EditedFrame>
+        )}
+      </View>
+      <View pointerEvents="none" style={st.scrimTop} />
+      <View pointerEvents="none" style={st.scrimBottom} />
+
+      <View style={st.top}>
+        <Pressable accessibilityLabel="Back to camera" onPress={() => confirmDiscard(onBack)} style={st.round}><Icon name="back" size={20} /></Pressable>
+        <Text style={st.title}>{isVideo ? 'Edit video' : post.sources.length > 1 ? `Edit · ${post.sources.length} photos` : 'Edit photo'}</Text>
+        {isVideo ? (
+          <Pressable accessibilityLabel="Sound" onPress={() => open('audio')} style={st.round}><Icon name={edit.muted ? 'mute' : 'volume'} size={18} /></Pressable>
+        ) : <View style={{ width: 44 }} />}
+      </View>
+      {!!toast && <View pointerEvents="none" style={st.toast}><Text style={st.toastT}>{toast}</Text></View>}
+
+      {!tool && !details && (
+        <ScrollView style={[st.rail, { maxHeight: H - 230 }]} contentContainerStyle={{ gap: 10, paddingVertical: 4 }} showsVerticalScrollIndicator={false}>
+          {tools.map((t) => (
+            <Pressable key={t.k} accessibilityLabel={t.label} onPress={() => open(t.k)} style={st.side}>
+              <View style={st.sideIc}><Icon name={t.icon} size={20} /></View>
+              <Text style={st.sideT}>{t.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
+
+      {tool && (
+        <View style={[st.panel, { maxHeight: H * 0.46 }]}>
+          <View style={st.panelHead}>
+            <Pressable accessibilityLabel="Cancel" onPress={revert} style={st.round}><Icon name="x" size={18} /></Pressable>
+            <Text style={st.panelT}>{label}</Text>
+            <Pressable accessibilityLabel="Apply" onPress={keep} style={[st.round, { backgroundColor: colors.primary }]}><Icon name="check" size={18} color="#000" strokeWidth={3} /></Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
+            {tool === 'theme' && (<>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {THEME105_CATS.map((c) => <Chip key={c} on={cat === c} label={catLabel(c)} onPress={() => setCat(c)} />)}
+              </ScrollView>
+              <FlatList horizontal data={THEMES_105.filter((t) => t.cat === cat)} keyExtractor={(t) => String(t.id)} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}
+                renderItem={({ item }) => (
+                  <Pressable onPress={() => set({ themeId: item.id })} style={[st.theme, edit.themeId === item.id && st.themeOn]}>
+                    <Text style={st.themeId}>#{item.id}</Text>
+                    <Text style={st.themeName} numberOfLines={2}>{item.name}</Text>
+                  </Pressable>
+                )} />
+            </>)}
+            {tool === 'duration' && <View style={st.row}>{SLIDE_SECONDS.map((sec) => <Chip key={sec} on={edit.seconds === sec} label={`${sec}s / photo`} onPress={() => set({ seconds: sec })} />)}</View>}
+            {tool === 'filters' && <FilterPanel edit={edit} set={set} />}
+            {tool === 'adjust' && <AdjustPanel edit={edit} set={set} />}
+            {tool === 'crop' && <CropPanel edit={edit} set={set} isVideo={isVideo} />}
+            {tool === 'text' && <TextPanel edit={edit} set={set} />}
+            {tool === 'stickers' && <StickersPanel ov={ov} />}
+            {tool === 'overlay' && <OverlayPanel ov={ov} isVideo={isVideo} />}
+            {tool === 'fx' && <TransitionPanel edit={edit} set={set} time={now} dur={dur} fxDur={fxDur} setFxDur={setFxDur} />}
+            {tool === 'speed' && <View style={st.row}>{VIDEO_SPEEDS.map((v) => <Chip key={v} on={(edit.speed ?? 1) === v} label={`${v}x`} onPress={() => set({ speed: v })} />)}</View>}
+            {tool === 'trim' && (dur > 0 ? (<>
+              <Stepper label="Start" value={start} unit="s" step={0.5} min={0} max={Math.max(0, end - 1)} onSet={(v) => set({ trimStart: v })} />
+              <Stepper label="End" value={Math.round(end * 10) / 10} unit="s" step={0.5} min={Math.min(dur, start + 1)} max={Math.round(dur * 10) / 10} onSet={(v) => set({ trimEnd: v })} />
+              <Text style={st.muted}>{fmt(start)} → {fmt(end)} · now {fmt(now)}</Text>
+            </>) : <Text style={st.muted}>Loading video…</Text>)}
+            {tool === 'audio' && (
+              <View style={st.row}>
+                <Chip on={!edit.muted} label="Original sound" onPress={() => set({ muted: false })} />
+                <Chip on={!!edit.muted} label="Mute" onPress={() => set({ muted: true })} />
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      )}
+
+      {!tool && !details && (
+        <View style={st.bottom}>
+          <Pressable onPress={() => onDraft(scheduleAt)} disabled={busy} style={st.draft}><Text style={st.draftT}>Save draft</Text></Pressable>
+          <Pressable onPress={() => { setSel(null); setDetails(true); }} style={st.next}><Text style={st.nextT}>Next</Text></Pressable>
+        </View>
+      )}
+
+      {details && (
+        <View style={StyleSheet.absoluteFill}>
+          <Pressable accessibilityLabel="Close details" style={{ flex: 1 }} onPress={() => !busy && setDetails(false)} />
+          <View style={[st.sheet, { maxHeight: H * 0.78 }]}>
+            <View style={st.handle} />
+            <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 8 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <RichTextInput label="Caption" multiline value={post.captionHtml ?? post.caption} placeholder="Write a caption… #tags"
+                onChange={(h) => update((x) => ({ ...x, captionHtml: h, caption: richToPlain(h) }))} />
+              <PostOptionsPanel value={opts} onChange={(o) => update((x) => ({ ...x, options: o }))} captionHtml={post.captionHtml ?? post.caption}
+                images={isVideo ? undefined : post.sources} />
+            </ScrollView>
+            {!post.caption.trim() && <Text style={st.muted}>Add a caption to post.</Text>}
+            {progress !== null && (
+              <View style={st.track}><View style={[st.fill, { width: `${progress}%` }]} /></View>
+            )}
+            <View style={st.row}>
+              <Pressable disabled={busy} onPress={() => setDetails(false)} style={[st.draft, { flex: 1 }]}><Text style={st.draftT}>Back</Text></Pressable>
+              <Pressable disabled={!captionOk || busy} onPress={() => onPublish(scheduleAt)} style={[st.next, { flex: 2, justifyContent: 'center' }, (!captionOk || busy) && { opacity: 0.45 }]}>
+                {busy ? <ActivityIndicator color="#000" /> : <Text style={st.nextT}>{scheduleAt ? 'Schedule' : 'Post'}{progress !== null ? ` · ${progress}%` : ''}</Text>}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const shadow = { textShadowColor: 'rgba(0,0,0,0.65)', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } };
+const st = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#000' },
+  scrimTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 120, backgroundColor: 'rgba(0,0,0,0.3)' },
+  scrimBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 120, backgroundColor: 'rgba(0,0,0,0.3)' },
+  top: { position: 'absolute', top: 44, left: 14, right: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  title: { color: '#fff', fontWeight: '800', fontSize: 15, ...shadow },
+  round: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
+  toast: { position: 'absolute', top: '42%', alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 18, paddingVertical: 8, borderRadius: 18 },
+  toastT: { color: '#fff', fontWeight: '900', fontSize: 18 },
+  rail: { position: 'absolute', right: 8, top: 100 },
+  side: { alignItems: 'center', gap: 2, minWidth: 54 },
+  sideIc: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
+  sideT: { color: '#fff', fontSize: 11, fontWeight: '700', ...shadow },
+  panel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(12,12,12,0.82)', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 14, paddingBottom: 26, gap: 10 },
+  panelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  panelT: { color: '#fff', fontWeight: '900', fontSize: 15 },
+  bottom: { position: 'absolute', left: 16, right: 16, bottom: 28, flexDirection: 'row', gap: 10, alignItems: 'center' },
+  draft: { minHeight: 48, paddingHorizontal: 18, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)', backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center' },
+  draftT: { color: '#fff', fontWeight: '800' },
+  next: { flex: 1, minHeight: 48, borderRadius: 24, backgroundColor: colors.primary, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
+  nextT: { color: '#000', fontWeight: '900', fontSize: 16 },
+  sheet: { backgroundColor: 'rgba(16,16,16,0.94)', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 16, paddingBottom: 28, gap: 10 },
+  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  muted: { color: 'rgba(255,255,255,0.6)', fontSize: 12 },
+  theme: { width: 92, height: 64, borderRadius: 12, padding: 8, backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 2, borderColor: 'transparent' },
+  themeOn: { borderColor: colors.primary },
+  themeId: { color: colors.primary, fontWeight: '900', fontSize: 11 },
+  themeName: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  track: { height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
+  fill: { height: 6, backgroundColor: colors.primary },
+});

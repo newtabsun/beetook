@@ -2,9 +2,8 @@
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { PhotoEditorScreen } from '../editor/PhotoEditorScreen';
 import { PostMedia } from '../editor/PostMedia';
-import { VideoEditorScreen } from '../editor/VideoEditorScreen';
+import { OverlayEditor } from './OverlayEditor';
 import { colors } from '../../theme';
 import type { PostDraft } from './usePosts';
 import { Icon } from '../../components/Icons';
@@ -17,8 +16,9 @@ const STEPS = ['Edit', 'Details', 'Review'] as const;
 
 export type PostMode = 'upload' | 'record' | 'photo';
 
-export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDraft, onDeleteDraft, onClose }: {
+export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDraft, onDeleteDraft, onClose, onRetake }: {
   mode?: PostMode;
+  onRetake?: () => void;
   initial?: Pick<PostDraft, 'kind' | 'sources' | 'edit'>;
   drafts: PostDraft[];
   onPost: (p: PostDraft, onProgress?: (done: number, total: number) => void) => Promise<'scheduled' | 'posted'>;
@@ -55,10 +55,16 @@ export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDra
   };
 
   if (post && editing) {
-    const done = (edit: typeof post.edit) => { setPost({ ...post, edit }); setEditing(false); };
-    return post.kind === 'photos'
-      ? <PhotoEditorScreen sources={post.sources} initial={post.edit} onDone={done} onCancel={() => setEditing(false)} />
-      : <VideoEditorScreen uri={post.sources[0]} initial={post.edit} onDone={done} onCancel={() => setEditing(false)} />;
+    return (
+      <OverlayEditor post={post} busy={busy} progress={progress}
+        update={(fn) => setPost((p) => (p ? fn(p) : p))}
+        onBack={() => (onRetake ? onRetake() : onClose())}
+        onDraft={(scheduleAt) => void run(async () => { await onDraft({ ...post, scheduleAt }); notify('Draft saved'); onClose(); })}
+        onPublish={(scheduleAt) => void run(async () => {
+          const r = await onPost({ ...post, scheduleAt }, (d, t) => setProgress(Math.round((d / t) * 100)));
+          onClose(r === 'scheduled' ? `Scheduled for ${new Date(scheduleAt!).toLocaleString()}` : 'Posted');
+        })} />
+    );
   }
 
   if (!post) {

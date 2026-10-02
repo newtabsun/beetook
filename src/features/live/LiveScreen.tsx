@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { createLiveRoom, fetchLiveRooms, initSeats, type LiveRoom } from '../../lib/api';
 import { LiveRoomView } from './LiveRoom';
+import { GoLiveCamera } from './GoLiveCamera';
 
 import { supabase } from '../../lib/supabase';
 import { notify } from '../../lib/notify';
@@ -141,7 +142,7 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { onFull?.(!!open || creating); return () => onFull?.(false); }, [open, creating, onFull]);
   if (open) return <LiveRoomView room={open} onClose={() => { setOpen(null); void load(); }} />;
-  if (creating) return <GoLive onClose={() => setCreating(false)} onCreated={(r) => { void initSeats(r.id).finally(() => { setCreating(false); setOpen(r); }); }} />;
+  if (creating) return <GoLiveCamera onClose={() => setCreating(false)} onCreated={(r) => { void initSeats(r.id).finally(() => { setCreating(false); setOpen(r); }); }} />;
   const list = (rooms ?? []).filter((r) => `${r.title} ${hostName(r)} ${r.host?.username ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
   const [featured, ...rest] = list;
   const Cover = ({ r }: { r: LiveRoom }) => r.cover_url ? <Image source={{ uri: r.cover_url }} style={s.poster} /> : <View style={[s.poster, { backgroundColor: '#222' }]} />;

@@ -79,6 +79,7 @@ function Main({ userId }: { userId: string }) {
   else if (tab === 'live') body = <LiveScreen key={liveCreate} autoCreate={liveCreate > 0} onFull={setLiveFull} />;
   else if (tab === 'post') body = (
     <PostFlowScreen key={`${postMode}-${postKey}`} mode={postMode} initial={captured ?? undefined} drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
+      onRetake={() => { setCaptured(null); setTab('home'); setCreateOpen(true); }}
       onClose={(msg) => { setCaptured(null); setTab('home'); if (msg) { setToast(msg); setFeedKey((k) => k + 1); } }} />
   );
   else if (tab === 'inbox') body = <InboxScreen key={chatPeer?.id ?? 'inbox'} onUser={setViewUser} initialPeer={chatPeer} initialDraft={chatDraft} onPeerClosed={closeChat} />;

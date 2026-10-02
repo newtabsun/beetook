@@ -1,8 +1,10 @@
 // Full-screen camera-first create entry: tap = photo, hold = video, upload, Go Live, filters, theme slideshows.
+// WYSIWYG: what the preview shows (incl. front-camera mirroring) is exactly what gets saved.
 import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { useRef, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
@@ -15,6 +17,10 @@ export interface CapturedMedia { kind: PostDraft['kind']; sources: string[]; edi
 
 const MAX_THEME_PHOTOS = 15;
 const MAX_VIDEO_SECONDS = 180;
+const MIN_VIDEO_MS = 1000;
+const RING_R = 44;
+const RING_C = 2 * Math.PI * RING_R;
+const isWeb = Platform.OS === 'web';
 const themeFor = (cats: string[]) => THEMES_105.find((t) => cats.includes(t.cat))?.id ?? DEFAULT_THEME_ID;
 const THEMES = [
   { key: 'celebrate', name: 'Celebrate', cats: ['ethio_flag'], img: require('../../../assets/themes/theme-celebrate-1.jpg') },
@@ -22,8 +28,28 @@ const THEMES = [
   { key: 'neon', name: 'Neon Night', cats: ['nightclub', 'neon_curtain'], img: require('../../../assets/themes/theme-neon-1.jpg') },
   { key: 'soft', name: 'Soft Love', cats: ['heart_visualizer'], img: require('../../../assets/themes/theme-soft-2.jpg') },
 ];
+const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-type Panel = 'none' | 'filters' | 'themes';
+/** Web: the <video> CameraView renders, plus whether its preview is CSS-mirrored. */
+function webPreview(): { video: HTMLVideoElement; mirrored: boolean } | null {
+  if (!isWeb || typeof document === 'undefined') return null;
+  const video = document.querySelector('#create-camera video') as HTMLVideoElement | null;
+  if (!video || !video.videoWidth) return null;
+  return { video, mirrored: getComputedStyle(video).transform.startsWith('matrix(-1') };
+}
+
+/** Full-resolution still that matches the on-screen preview orientation. */
+function captureWeb({ video, mirrored }: { video: HTMLVideoElement; mirrored: boolean }): string {
+  const c = document.createElement('canvas');
+  c.width = video.videoWidth;
+  c.height = video.videoHeight;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('Canvas is not available.');
+  if (mirrored) { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(video, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.95);
+}
 
 export function CreateCamera({ onMedia, onLive, onClose }: {
   onMedia: (m: CapturedMedia) => void; onLive: () => void; onClose: () => void;
@@ -36,45 +62,126 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
   const [timer, setTimer] = useState(0);
   const [count, setCount] = useState(0);
   const [filter, setFilter] = useState('none');
-  const [panel, setPanel] = useState<Panel>('none');
+  const [panel, setPanel] = useState<'none' | 'filters' | 'themes'>('none');
   const [mode, setMode] = useState<'picture' | 'video'>('picture');
+  const [camMode, setCamMode] = useState<'picture' | 'video'>('picture');
   const [recording, setRecording] = useState(false);
   const [secs, setSecs] = useState(0);
+  const phase = useRef<'idle' | 'starting' | 'rec'>('idle');
+  const stopWanted = useRef(false);
+  const startedAt = useRef(0);
+  const webRec = useRef<MediaRecorder | null>(null);
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
+  const ready = useRef<(() => void) | null>(null);
 
-  const edit = (): MediaEdit | undefined => (filter !== 'none' ? { filter } : undefined);
-  const delay = async () => {
-    for (let i = timer; i > 0; i--) { setCount(i); await new Promise((r) => setTimeout(r, 1000)); }
+  useEffect(() => { if (phase.current === 'idle') setCamMode(mode); }, [mode]);
+  useEffect(() => () => { if (tick.current) clearInterval(tick.current); }, []);
+
+  const edit = (extra?: MediaEdit): MediaEdit | undefined => {
+    const e = { ...(filter !== 'none' ? { filter } : {}), ...extra };
+    return Object.keys(e).length ? e : undefined;
+  };
+  const countdown = async () => {
+    for (let i = timer; i > 0; i--) { setCount(i); await sleep(1000); }
     setCount(0);
   };
 
   const takePhoto = async () => {
-    if (!cam.current) return;
-    await delay();
+    if (phase.current !== 'idle') return;
+    await countdown();
     try {
-      const p = await cam.current.takePictureAsync({ quality: 0.85 });
-      if (p?.uri) onMedia({ kind: 'photos', sources: [p.uri], edit: edit() });
+      const web = webPreview();
+      if (web) { onMedia({ kind: 'photos', sources: [captureWeb(web)], edit: edit() }); return; }
+      if (!cam.current) throw new Error('Camera is not ready yet.');
+      const p = await cam.current.takePictureAsync({ quality: 1, exif: false });
+      if (!p?.uri) throw new Error('No photo was saved.');
+      onMedia({ kind: 'photos', sources: [p.uri], edit: edit() });
     } catch (e) { notify('Could not take photo', (e as Error).message); }
   };
 
-  const startRec = async () => {
-    if (!cam.current || recording) return;
-    if (!mic?.granted && !(await askMic()).granted) { notify('Microphone access is needed to record video'); return; }
-    if (mode !== 'video') { setMode('video'); await new Promise((r) => setTimeout(r, 350)); }
-    await delay();
-    setRecording(true); setSecs(0);
-    tick.current = setInterval(() => setSecs((s) => s + 1), 1000);
-    try {
-      const v = await cam.current.recordAsync({ maxDuration: MAX_VIDEO_SECONDS });
-      if (v?.uri) onMedia({ kind: 'video', sources: [v.uri], edit: edit() });
-    } catch (e) { notify('Could not record video', (e as Error).message); }
-    if (tick.current) clearInterval(tick.current);
-    setRecording(false);
+  const finishStop = () => {
+    if (isWeb) { if (webRec.current?.state === 'recording') webRec.current.stop(); } else cam.current?.stopRecording();
   };
-  const stopRec = () => { if (recording) cam.current?.stopRecording(); };
+  const stopRec = () => {
+    if (phase.current === 'starting') { stopWanted.current = true; return; }
+    if (phase.current !== 'rec') return;
+    setTimeout(finishStop, Math.max(0, MIN_VIDEO_MS - (Date.now() - startedAt.current)));
+  };
+  const begin = () => {
+    phase.current = 'rec';
+    startedAt.current = Date.now();
+    setRecording(true); setSecs(0);
+    tick.current = setInterval(() => {
+      const s = (Date.now() - startedAt.current) / 1000;
+      setSecs(s);
+      if (s >= MAX_VIDEO_SECONDS) finishStop();
+    }, 200);
+    if (stopWanted.current) stopRec();
+  };
+
+  const recordNative = async (hold: boolean) => {
+    if (!mic?.granted && !(await askMic()).granted) throw new Error('Microphone access was denied. Allow it in Settings to record video.');
+    if (camMode !== 'video') {
+      const wait = new Promise<void>((res) => { ready.current = res; setTimeout(res, 1500); });
+      setCamMode('video');
+      await wait;
+    }
+    if (!cam.current) throw new Error('Camera is not ready yet.');
+    const p = cam.current.recordAsync({ maxDuration: MAX_VIDEO_SECONDS });
+    begin();
+    const v = await p;
+    if (hold) setCamMode('picture');
+    if (!v?.uri) throw new Error('No video was saved.');
+    onMedia({ kind: 'video', sources: [v.uri], edit: edit() });
+  };
+
+  const recordWeb = async () => {
+    const web = webPreview();
+    const stream = web?.video.srcObject as MediaStream | null | undefined;
+    if (!web || !stream) throw new Error('Camera is not ready yet.');
+    if (typeof MediaRecorder === 'undefined') throw new Error('This browser cannot record video.');
+    const tracks = [...stream.getVideoTracks()];
+    let audio: MediaStream | null = null;
+    try {
+      audio = await navigator.mediaDevices.getUserMedia({ audio: true });
+      tracks.push(...audio.getAudioTracks());
+    } catch { notify('Microphone blocked', 'Recording without sound. Allow the microphone to include audio.'); }
+    const mimeType = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(new MediaStream(tracks), { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 8_000_000 });
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    const done = new Promise<void>((res, rej) => { rec.onstop = () => res(); rec.onerror = () => rej(new Error('Recording failed.')); });
+    webRec.current = rec;
+    rec.start(250);
+    begin();
+    try { await done; } finally { audio?.getTracks().forEach((t) => t.stop()); webRec.current = null; }
+    const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+    if (!blob.size) throw new Error('No video was captured.');
+    // The recorder captures the raw stream; flipH reproduces the mirrored preview the user saw.
+    onMedia({ kind: 'video', sources: [URL.createObjectURL(blob)], edit: edit(web.mirrored ? { flipH: true } : undefined) });
+  };
+
+  const startRec = async (hold: boolean) => {
+    if (phase.current !== 'idle') return;
+    phase.current = 'starting';
+    stopWanted.current = false;
+    try {
+      if (!hold) await countdown();
+      if (isWeb) await recordWeb(); else await recordNative(hold);
+    } catch (e) {
+      notify('Could not record video', (e as Error).message || 'Please try again.');
+      if (hold) setCamMode('picture');
+    } finally {
+      if (tick.current) clearInterval(tick.current);
+      tick.current = null;
+      phase.current = 'idle';
+      stopWanted.current = false;
+      setRecording(false); setSecs(0);
+    }
+  };
 
   const upload = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: 35, quality: 0.8 });
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: 35, quality: 1 });
     if (r.canceled || !r.assets.length) return;
     const vid = r.assets.find((a) => a.type === 'video');
     if (vid) onMedia({ kind: 'video', sources: [vid.uri], edit: edit() });
@@ -82,15 +189,15 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
   };
 
   const useTheme = async (t: (typeof THEMES)[number]) => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: MAX_THEME_PHOTOS, quality: 0.8 });
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: MAX_THEME_PHOTOS, quality: 1 });
     if (r.canceled || !r.assets.length) return;
     if (r.assets.length > MAX_THEME_PHOTOS) notify(`Only the first ${MAX_THEME_PHOTOS} photos were used`);
-    onMedia({ kind: 'photos', sources: r.assets.slice(0, MAX_THEME_PHOTOS).map((a) => a.uri), edit: { themeId: themeFor(t.cats), seconds: 2, ...edit() } });
+    onMedia({ kind: 'photos', sources: r.assets.slice(0, MAX_THEME_PHOTOS).map((a) => a.uri), edit: edit({ themeId: themeFor(t.cats), seconds: 2 }) });
   };
 
   const css = FILTERS.find((f) => f.id === filter)?.css;
   const Side = ({ icon, label, on, onPress }: { icon: IconName; label: string; on?: boolean; onPress: () => void }) => (
-    <Pressable accessibilityLabel={label} onPress={onPress} style={s.side}>
+    <Pressable accessibilityLabel={label} onPress={onPress} style={s.side} disabled={recording && label !== 'Flash'}>
       <View style={[s.sideIc, on && { backgroundColor: colors.primary }]}><Icon name={icon} size={20} color={on ? '#000' : '#fff'} /></View>
       <Text style={s.sideT}>{label}</Text>
     </Pressable>
@@ -99,9 +206,10 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
   return (
     <View style={s.root}>
       {perm?.granted ? (
-        <View style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
-          <CameraView ref={cam} style={StyleSheet.absoluteFill} facing={facing} mode={mode} enableTorch={flash}
-            flash={flash ? 'on' : 'off'} mirror={facing === 'front'} />
+        <View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
+          <CameraView ref={cam} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={flash}
+            flash={flash ? 'on' : 'off'} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
+            onMountError={(e) => notify('Camera error', e.message)} />
         </View>
       ) : (
         <View style={s.perm}>
@@ -111,10 +219,13 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
           <Text style={s.permS}>You can still Upload, Go Live or use a Theme below.</Text>
         </View>
       )}
+      <View pointerEvents="none" style={s.scrimTop} />
+      <View pointerEvents="none" style={s.scrimBottom} />
 
       <View style={s.top}>
-        <Pressable accessibilityLabel="Close" onPress={onClose} style={s.close}><Icon name="x" size={22} /></Pressable>
-        {recording && <View style={s.rec}><View style={s.recDot} /><Text style={s.recT}>{Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</Text></View>}
+        <Pressable accessibilityLabel="Close" onPress={onClose} disabled={recording} style={s.close}><Icon name="x" size={22} /></Pressable>
+        {recording && <View style={s.rec}><View style={s.recDot} /><Text style={s.recT}>{fmt(secs)} / {fmt(MAX_VIDEO_SECONDS)}</Text></View>}
+        <View style={{ width: 44 }} />
       </View>
 
       <View style={s.rail}>
@@ -128,7 +239,7 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
-        {panel === 'filters' && (
+        {panel === 'filters' && !recording && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
             {FILTERS.map((f) => (
               <Pressable key={f.id} onPress={() => setFilter(f.id)} style={[s.chip, filter === f.id && s.chipOn]}>
@@ -137,7 +248,7 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
             ))}
           </ScrollView>
         )}
-        {panel === 'themes' && (
+        {panel === 'themes' && !recording && (
           <View>
             <Text style={s.themeH}>Pick a theme, then up to {MAX_THEME_PHOTOS} photos</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
@@ -150,67 +261,82 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
             </ScrollView>
           </View>
         )}
-        <View style={s.modes}>
-          {(['picture', 'video'] as const).map((m) => (
-            <Pressable key={m} disabled={recording} onPress={() => setMode(m)}><Text style={[s.mode, mode === m && s.modeOn]}>{m === 'picture' ? 'Photo' : 'Video'}</Text></Pressable>
-          ))}
-        </View>
+        {!recording && (
+          <View style={s.modes}>
+            {(['picture', 'video'] as const).map((m) => (
+              <Pressable key={m} onPress={() => setMode(m)} style={s.modeBtn}><Text style={[s.mode, mode === m && s.modeOn]}>{m === 'picture' ? 'Photo' : 'Video'}</Text></Pressable>
+            ))}
+          </View>
+        )}
         <View style={s.row}>
-          <Pressable accessibilityLabel="Upload" onPress={() => void upload()} style={s.act}>
+          <Pressable accessibilityLabel="Upload" onPress={() => void upload()} disabled={recording} style={[s.act, recording && { opacity: 0 }]}>
             <View style={s.actIc}><Icon name="image" size={22} /></View><Text style={s.actT}>Upload</Text>
           </Pressable>
-          <Pressable accessibilityLabel={mode === 'video' ? 'Record video' : 'Take photo'} disabled={!perm?.granted}
-            onPress={() => { if (recording) stopRec(); else if (mode === 'video') void startRec(); else void takePhoto(); }}
-            onLongPress={() => void startRec()} onPressOut={() => { if (recording && mode === 'picture') stopRec(); }}
+          <Pressable accessibilityLabel={recording ? 'Stop recording' : mode === 'video' ? 'Record video' : 'Take photo'} disabled={!perm?.granted}
+            delayLongPress={300}
+            onPress={() => { if (recording) stopRec(); else if (mode === 'video') void startRec(false); else void takePhoto(); }}
+            onLongPress={() => { if (mode === 'picture') void startRec(true); }}
+            onPressOut={() => { if (mode === 'picture' && phase.current !== 'idle') stopRec(); }}
             style={[s.shutter, !perm?.granted && { opacity: 0.4 }]}>
-            <View style={[s.shutterIn, (mode === 'video' || recording) && s.shutterRec, recording && s.shutterStop]} />
+            <Svg width={96} height={96} style={StyleSheet.absoluteFill}>
+              <Circle cx={48} cy={48} r={RING_R} stroke={recording ? 'rgba(255,255,255,0.35)' : '#fff'} strokeWidth={5} fill="none" />
+              {recording && (
+                <Circle cx={48} cy={48} r={RING_R} stroke="#FF2D55" strokeWidth={5} fill="none" strokeLinecap="round"
+                  strokeDasharray={`${RING_C}`} strokeDashoffset={RING_C * (1 - Math.min(1, secs / MAX_VIDEO_SECONDS))} transform="rotate(-90 48 48)" />
+              )}
+            </Svg>
+            <View style={[s.shutterIn, mode === 'video' && s.shutterRec, recording && s.shutterStop]} />
           </Pressable>
-          <Pressable accessibilityLabel="Go Live" onPress={onLive} style={s.act}>
+          <Pressable accessibilityLabel="Go Live" onPress={onLive} disabled={recording} style={[s.act, recording && { opacity: 0 }]}>
             <View style={[s.actIc, { backgroundColor: '#FF2D55' }]}><Icon name="radio" size={22} /></View><Text style={s.actT}>Go Live</Text>
           </Pressable>
         </View>
-        <Text style={s.hint}>{mode === 'video' ? 'Tap to start / stop recording' : 'Tap for photo · hold to record'}</Text>
+        <Text style={s.hint}>{recording ? 'Recording… tap / release to stop' : mode === 'video' ? 'Tap to start · tap again to stop' : 'Tap for photo · hold to record'}</Text>
       </View>
     </View>
   );
 }
 
+const shadow = { textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } };
 const s = StyleSheet.create({
-  root: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000', zIndex: 50 },
+  root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000', zIndex: 50 },
   perm: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
   permT: { color: '#fff', fontSize: 16, fontWeight: '800', textAlign: 'center' },
   permS: { color: 'rgba(255,255,255,0.6)', textAlign: 'center', fontSize: 13 },
   permBtn: { backgroundColor: colors.primary, borderRadius: 22, paddingHorizontal: 22, paddingVertical: 11 },
   permBtnT: { color: '#000', fontWeight: '900' },
+  scrimTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 130, backgroundColor: 'rgba(0,0,0,0.28)' },
+  scrimBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 230, backgroundColor: 'rgba(0,0,0,0.32)' },
   top: { position: 'absolute', top: 44, left: 16, right: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  close: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
-  rec: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16 },
+  close: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
+  rec: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16 },
   recDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF2D55' },
   recT: { color: '#fff', fontWeight: '800' },
-  rail: { position: 'absolute', right: 12, top: 100, gap: 16, alignItems: 'center' },
-  side: { alignItems: 'center', gap: 3 },
-  sideIc: { width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
-  sideT: { color: '#fff', fontSize: 11, fontWeight: '700' },
-  count: { position: 'absolute', alignSelf: 'center', top: '38%', color: '#fff', fontSize: 96, fontWeight: '900' },
-  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: 28, backgroundColor: 'rgba(0,0,0,0.25)' },
+  rail: { position: 'absolute', right: 10, top: 104, gap: 14, alignItems: 'center' },
+  side: { alignItems: 'center', gap: 3, minWidth: 48 },
+  sideIc: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
+  sideT: { color: '#fff', fontSize: 11, fontWeight: '700', ...shadow },
+  count: { position: 'absolute', alignSelf: 'center', top: '38%', color: '#fff', fontSize: 96, fontWeight: '900', ...shadow },
+  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: 28 },
   strip: { gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.55)' },
+  chip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.55)' },
   chipOn: { backgroundColor: colors.primary },
   chipT: { color: '#fff', fontWeight: '800', fontSize: 13 },
-  themeH: { color: '#fff', fontWeight: '700', fontSize: 12, paddingHorizontal: 16, paddingTop: 6 },
+  themeH: { color: '#fff', fontWeight: '700', fontSize: 12, paddingHorizontal: 16, paddingTop: 6, ...shadow },
   theme: { width: 84, alignItems: 'center', gap: 4 },
   themeImg: { width: 84, height: 120, borderRadius: 10, borderWidth: 2, borderColor: colors.primary },
-  themeT: { color: '#fff', fontSize: 12, fontWeight: '800' },
-  modes: { flexDirection: 'row', justifyContent: 'center', gap: 22, paddingVertical: 8 },
-  mode: { color: 'rgba(255,255,255,0.6)', fontWeight: '800' },
+  themeT: { color: '#fff', fontSize: 12, fontWeight: '800', ...shadow },
+  modes: { flexDirection: 'row', justifyContent: 'center', gap: 10, paddingVertical: 4 },
+  modeBtn: { minHeight: 44, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
+  mode: { color: 'rgba(255,255,255,0.6)', fontWeight: '800', ...shadow },
   modeOn: { color: '#fff', textDecorationLine: 'underline' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 20 },
   act: { alignItems: 'center', gap: 4, width: 70 },
-  actIc: { width: 46, height: 46, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' },
-  actT: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  shutter: { width: 80, height: 80, borderRadius: 40, borderWidth: 5, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  shutterIn: { width: 62, height: 62, borderRadius: 31, backgroundColor: '#fff' },
+  actIc: { width: 48, height: 48, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' },
+  actT: { color: '#fff', fontSize: 12, fontWeight: '700', ...shadow },
+  shutter: { width: 96, height: 96, alignItems: 'center', justifyContent: 'center' },
+  shutterIn: { width: 70, height: 70, borderRadius: 35, backgroundColor: '#fff' },
   shutterRec: { backgroundColor: '#FF2D55' },
-  shutterStop: { width: 30, height: 30, borderRadius: 6 },
-  hint: { color: 'rgba(255,255,255,0.7)', textAlign: 'center', fontSize: 12, marginTop: 8 },
+  shutterStop: { width: 32, height: 32, borderRadius: 7, backgroundColor: '#FF2D55' },
+  hint: { color: 'rgba(255,255,255,0.8)', textAlign: 'center', fontSize: 12, marginTop: 6, ...shadow },
 });
