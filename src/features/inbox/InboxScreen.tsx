@@ -87,10 +87,10 @@ function Bubble({ m, mine, onOpen, onLong }: { m: Message; mine: boolean; onOpen
   );
 }
 
-function Thread({ peer, onBack, onUser }: { peer: Peer; onBack: () => void; onUser?: (id: string) => void }) {
+function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => void; onUser?: (id: string) => void; draft?: string }) {
   const [msgs, setMsgs] = useState<Message[] | null>(null);
   const [me, setMe] = useState('');
-  const [text, setText] = useState('');
+  const [text, setText] = useState(draft ?? '');
   const [error, setError] = useState('');
   const [menu, setMenu] = useState<Message | null>(null);
   const [shared, setShared] = useState<Shared | null>(null);
@@ -130,7 +130,7 @@ function Thread({ peer, onBack, onUser }: { peer: Peer; onBack: () => void; onUs
       <FlatList showsVerticalScrollIndicator={false} data={msgs ?? []} keyExtractor={(m) => String(m.id)} contentContainerStyle={{ padding: 12, gap: 8 }}
         renderItem={({ item }) => <Bubble m={item} mine={item.sender_id === me} onOpen={setShared} onLong={() => setMenu(item)} />} />
       <View style={s.composer}>
-        <TextInput value={text} onChangeText={setText} placeholder="Message…" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} onSubmitEditing={send} />
+        <TextInput value={text} onChangeText={setText} placeholder="Message…" placeholderTextColor="rgba(255,255,255,0.4)" style={[s.input, text.includes('\n') && { minHeight: 72, textAlignVertical: 'top' }]} multiline={text.includes('\n')} accessibilityLabel="Message" onSubmitEditing={send} />
         <Pressable onPress={send} style={s.send}><Icon name="send" size={18} color="#000" /></Pressable>
       </View>
       {menu && (
@@ -152,7 +152,7 @@ const preview = (body: string) => {
   return l ? `${txt ? `${txt} · ` : ''}${l.kind === 'video' ? '🎬 Video' : l.kind === 'live' ? '🔴 Live' : '👥 Group'}` : body;
 };
 
-export function InboxScreen({ onUser, initialPeer, onPeerClosed }: { onUser?: (id: string) => void; initialPeer?: Peer | null; onPeerClosed?: () => void } = {}) {
+export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }: { onUser?: (id: string) => void; initialPeer?: Peer | null; initialDraft?: string; onPeerClosed?: () => void } = {}) {
   const [tab, setTab] = useState<Tab>('messages');
   const [convos, setConvos] = useState<Conversation[] | null>(null);
   const [notes, setNotes] = useState<Notification[] | null>(null);
@@ -169,7 +169,7 @@ export function InboxScreen({ onUser, initialPeer, onPeerClosed }: { onUser?: (i
   useEffect(() => { if (!open) void load(); }, [load, open]);
   useEffect(() => (open || tab !== 'messages' ? undefined : subscribeTables('inbox', [{ table: T.messages }, { table: T.messageHides }, { table: T.profiles }], () => void load())), [open, tab, load]);
 
-  if (open) return <Thread peer={open} onBack={() => { setOpen(null); onPeerClosed?.(); }} onUser={onUser} />;
+  if (open) return <Thread peer={open} onBack={() => { setOpen(null); onPeerClosed?.(); }} onUser={onUser} draft={open.id === initialPeer?.id ? initialDraft : undefined} />;
   const markAll = async () => {
     try { await markNotificationsRead(); setNotes((n) => n?.map((x) => ({ ...x, read: true })) ?? n); } catch (e) { setError((e as Error).message); }
   };

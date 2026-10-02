@@ -2,6 +2,7 @@ import { DialogHost } from './src/components/DialogHost';
 import { Splash } from './src/components/Splash';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
+import { setInboxNavigator } from './src/lib/inboxNav';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { FeedScreen } from './src/features/feed/FeedScreen';
@@ -48,8 +49,18 @@ function Main({ userId }: { userId: string }) {
   const [postMode, setPostMode] = useState<PostMode>('upload');
   const [liveCreate, setLiveCreate] = useState(0);
   const [liveFull, setLiveFull] = useState(false);
+  const [chatDraft, setChatDraft] = useState<string | undefined>(undefined);
+  const [chatReturn, setChatReturn] = useState<{ tab: Tab; sub: typeof sub } | null>(null);
   const posts = usePosts();
   const session = useSession();
+  useEffect(() => setInboxNavigator((peer, draft) => {
+    setChatReturn({ tab, sub }); setViewUser(null); setSound(null); setSub(null); setNotesOpen(false);
+    setChatDraft(draft); setChatPeer(peer); setTab('inbox');
+  }), [tab, sub]);
+  const closeChat = () => {
+    setChatPeer(null); setChatDraft(undefined);
+    if (chatReturn) { setTab(chatReturn.tab); setSub(chatReturn.sub); setChatReturn(null); }
+  };
 
   let body;
   const back = () => setSub(null);
@@ -67,7 +78,7 @@ function Main({ userId }: { userId: string }) {
     <PostFlowScreen key={postMode} mode={postMode} drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
       onClose={(msg) => { setTab('home'); if (msg) { setToast(msg); setFeedKey((k) => k + 1); } }} />
   );
-  else if (tab === 'inbox') body = <InboxScreen key={chatPeer?.id ?? 'inbox'} onUser={setViewUser} initialPeer={chatPeer} onPeerClosed={() => setChatPeer(null)} />;
+  else if (tab === 'inbox') body = <InboxScreen key={chatPeer?.id ?? 'inbox'} onUser={setViewUser} initialPeer={chatPeer} initialDraft={chatDraft} onPeerClosed={closeChat} />;
   else body = <ProfileScreen key={userId} onOpenNotes={() => setNotesOpen(true)} onOpen={setSub} />;
 
   return (
@@ -77,7 +88,7 @@ function Main({ userId }: { userId: string }) {
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
       </View>
       {!notesOpen && !sub && !viewUser && !sound && !(tab === 'live' && liveFull) && (
-        <BottomNav tab={tab} onTab={(t) => { if (t === 'post') return setCreateOpen(true); if (t === 'live') setLiveCreate(0); setTab(t); }} />
+        <BottomNav tab={tab} onTab={(t) => { if (t === 'post') return setCreateOpen(true); if (t === 'live') setLiveCreate(0); setChatReturn(null); setTab(t); }} />
       )}
       {createOpen && (
         <Pressable style={s.sheetBg} onPress={() => setCreateOpen(false)}>

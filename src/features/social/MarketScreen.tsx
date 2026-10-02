@@ -5,9 +5,10 @@ import * as ImagePicker from 'expo-image-picker';
 import { Icon } from '../../components/Icons';
 import {
   amIAdmin, createMarketItem, deleteMarketItem, fetchMarket, fetchOrders, getMarketBalance, marketTransfer, myId, orderAction,
-  requestPurchase, runMarketTimers, sendMessage, sellerRating, subscribeTables, type MarketItem, type Order, type OrderAction, type OrderStatus,
+  requestPurchase, runMarketTimers, sellerRating, subscribeTables, type MarketItem, type Order, type OrderAction, type OrderStatus,
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
+import { openInbox } from '../../lib/inboxNav';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
 
@@ -284,16 +285,9 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
   const [topUp, setTopUp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rating, setRating] = useState<{ avg: number; count: number } | null>(null);
-  const [compose, setCompose] = useState(false);
-  const [sent, setSent] = useState(false);
   const name = l.seller ?? 'seller';
   const item = richToPlain(l.title).trim();
   const inquiry = `Hello, ${name} I am interested in buying the '${item}' for ${coins(l.price_etb)} coins. Is it still available?\nሰላም፣ ${name} '${item}' በ (${coins(l.price_etb)} ሳንቲሞች) የመግዛት ፍላጎት አለኝ። አሁንም አለ?`;
-  const [msg, setMsg] = useState(inquiry);
-  const sendInbox = async () => {
-    setBusy(true); setErr('');
-    try { await sendMessage(l.user_id, msg); setSent(true); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
-  };
   useEffect(() => { sellerRating(l.user_id).then(setRating).catch(() => undefined); }, [l.user_id]);
   const buy = async () => {
     setBusy(true); setErr('');
@@ -322,19 +316,8 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
                 <Icon name="phone" size={16} color={A} /><Text style={s.callT}>Call</Text>
               </Pressable>
             )}
-            <Pressable accessibilityLabel="Message seller in Inbox" style={[s.call, { flex: 1 }, compose && { borderColor: A }]} onPress={() => { setCompose(!compose); setSent(false); setMsg(inquiry); }}>
+            <Pressable accessibilityLabel="Message seller in Inbox" style={[s.call, { flex: 1 }]} onPress={() => openInbox({ id: l.user_id, username: null, display_name: l.seller ?? null }, inquiry)}>
               <Icon name="send" size={16} color={A} /><Text style={s.callT}>Inbox</Text>
-            </Pressable>
-          </View>
-        )}
-        {!mine && compose && (
-          <View style={s.sheet}>
-            <Text style={s.lbl}>Message to {l.seller ?? 'seller'} · sent to Inbox</Text>
-            <TextInput value={msg} onChangeText={(v) => { setMsg(v.slice(0, 1000)); setSent(false); }} multiline accessibilityLabel="Message to seller"
-              style={[s.input, { minHeight: 110, textAlignVertical: 'top' }]} />
-            {sent ? <Text style={{ color: '#6EE7B7', fontSize: 12, fontWeight: '700' }}>✓ Sent to {l.seller ?? 'seller'}'s Inbox — continue the chat in Inbox</Text> : null}
-            <Pressable style={[s.cta, (busy || !msg.trim()) && { opacity: 0.5 }]} disabled={busy || !msg.trim()} onPress={() => void sendInbox()}>
-              {busy ? <ActivityIndicator color="#000" /> : <Text style={s.ctaT}>Send</Text>}
             </Pressable>
           </View>
         )}
