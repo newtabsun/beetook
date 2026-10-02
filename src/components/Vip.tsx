@@ -1,8 +1,9 @@
 // VIP RGB ring + badge — mirrors web UserAvatar `.vip-ring` (conic RGB, 2.4s spin) and VipExtras VipBadge.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, Image, Platform, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Stop, Circle } from 'react-native-svg';
 import { supabase } from '../lib/supabase';
+import { openLive, useUserStatus } from '../lib/presence';
 import { Icon } from './Icons';
 
 const RGB = ['#ff0040', '#ff8a00', '#ffe600', '#00ff6a', '#00c8ff', '#7a00ff', '#ff00c8', '#ff0040'];
@@ -69,21 +70,56 @@ function Ring({ size }: { size: number }) {
   );
 }
 
-/** Avatar with web-identical VIP ring (padding = max(2, size/20)). */
-export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip }: { userId?: string | null; uri?: string | null; name?: string | null; size: number; color?: string; vip?: boolean }) {
+/** Pulsing red ripple + solid red ring around a live user's avatar. */
+function LivePulse({ size }: { size: number }) {
+  const t = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const a = Animated.loop(Animated.timing(t, { toValue: 1, duration: 1400, easing: Easing.out(Easing.ease), isInteraction: false, useNativeDriver: Platform.OS !== 'web' }), { iterations: -1, resetBeforeIteration: true });
+    a.start();
+    return () => a.stop();
+  }, [t]);
+  const bw = Math.max(2, Math.round(size / 18));
+  const box = { position: 'absolute' as const, left: -bw - 1, top: -bw - 1, width: size + (bw + 1) * 2, height: size + (bw + 1) * 2, borderRadius: size, borderWidth: bw, borderColor: '#FF1744' };
+  return (
+    <>
+      <Animated.View pointerEvents="none" style={[box, { opacity: t.interpolate({ inputRange: [0, 1], outputRange: [0.8, 0] }), transform: [{ scale: t.interpolate({ inputRange: [0, 1], outputRange: [1, 1.35] }) }] }]} />
+      <View pointerEvents="none" style={box} />
+    </>
+  );
+}
+
+/** Avatar with web-identical VIP ring (padding = max(2, size/20)) + live ring/LIVE label or online dot. */
+export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip, status = true }: { userId?: string | null; uri?: string | null; name?: string | null; size: number; color?: string; vip?: boolean; status?: boolean }) {
   const fetched = useIsVip(vip === undefined ? userId : null);
+  const { online, room } = useUserStatus(status ? userId : null);
   const on = vip ?? fetched;
   const pad = on ? Math.max(2, Math.round(size / 20)) : 0;
   const inner = size - pad * 2;
   const letter = (name ?? '').replace(/<[^>]+>/g, '').trim().charAt(0).toUpperCase() || '?';
-  return (
-    <View testID={on ? 'vip-ring' : undefined} style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
-      {on && <Ring size={size} />}
-      <View style={{ width: inner, height: inner, borderRadius: inner / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: uri ? '#0A0A0B' : color }}>
-        {uri ? <Image source={{ uri }} style={{ width: inner, height: inner }} /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: Math.max(10, inner * 0.4) }}>{letter}</Text>}
+  const dot = Math.max(8, Math.round(size * 0.24));
+  // Dot centre on the circle edge at ~-35° (right side, above centre).
+  const ang = (-35 * Math.PI) / 180;
+  const cx = size / 2 + (size / 2) * Math.cos(ang);
+  const cy = size / 2 + (size / 2) * Math.sin(ang);
+  const avatar = (
+    <View style={{ width: size, height: size }}>
+      {room && <LivePulse size={size} />}
+      <View testID={on ? 'vip-ring' : undefined} style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+        {on && <Ring size={size} />}
+        <View style={{ width: inner, height: inner, borderRadius: inner / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: uri ? '#0A0A0B' : color }}>
+          {uri ? <Image source={{ uri }} style={{ width: inner, height: inner }} /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: Math.max(10, inner * 0.4) }}>{letter}</Text>}
+        </View>
       </View>
+      {room ? (
+        <View testID="live-label" pointerEvents="none" style={[b.live, { bottom: -Math.max(5, size * 0.12) }]}>
+          <Text style={[b.liveT, { fontSize: size < 36 ? 7 : 9 }]}>LIVE</Text>
+        </View>
+      ) : online ? (
+        <View testID="online-dot" pointerEvents="none" style={{ position: 'absolute', left: cx - dot / 2, top: cy - dot / 2, width: dot, height: dot, borderRadius: dot / 2, backgroundColor: '#22C55E', borderWidth: Math.max(1.5, dot / 6), borderColor: '#0A0A0B' }} />
+      ) : null}
     </View>
   );
+  return room ? <Pressable accessibilityLabel="Open live" hitSlop={4} onPress={() => openLive(room)}>{avatar}</Pressable> : avatar;
 }
 
 /** Orange pill: black crown + black "VIP", placed beside the display name. */
@@ -99,6 +135,8 @@ export function VipBadge(): ReactNode {
 const b = StyleSheet.create({
   wrap: { flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'center', backgroundColor: '#FF8C00', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
   t: { color: '#000', fontSize: 11, fontWeight: '800' },
+  live: { position: 'absolute', alignSelf: 'center', backgroundColor: '#FF1744', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1, borderWidth: 1.5, borderColor: '#0A0A0B' },
+  liveT: { color: '#fff', fontWeight: '900', letterSpacing: 0.5 },
 });
 
 /** Shared: shows the orange VIP label only when user `id` is VIP (batched vip_ids). */

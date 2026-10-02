@@ -1,0 +1,95 @@
+// Online presence + live status, shared by every avatar.
+// Online = in the global Realtime Presence channel (app open & foreground, any screen)
+// OR server heartbeat last_seen_at within 2 min (RPC, covers brief socket drops).
+// No touch/activity requirement: idle users (e.g. long Live sessions) stay online.
+import { useEffect, useState } from 'react';
+import { AppState } from 'react-native';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { supabase, T } from './supabase';
+import type { LiveRoom } from './api';
+
+const RPC_TOUCH = 'app_9e1318caf6_touch_presence';
+const RPC_ONLINE = 'app_9e1318caf6_online_ids';
+const HEARTBEAT_MS = 45_000;
+const RECHECK_MS = 60_000;
+
+const present = new Set<string>();
+const recent = new Set<string>();
+const watched = new Set<string>();
+const live = new Map<string, LiveRoom>();
+const subs = new Set<() => void>();
+const emit = () => subs.forEach((f) => f());
+
+let liveHandler: ((room: LiveRoom) => void) | null = null;
+export function setLiveNavigator(h: (room: LiveRoom) => void): () => void {
+  liveHandler = h;
+  return () => { if (liveHandler === h) liveHandler = null; };
+}
+export function openLive(room: LiveRoom): void { liveHandler?.(room); }
+
+async function refreshRecent() {
+  const ids = [...watched];
+  if (!ids.length) return;
+  const { data, error } = await supabase.rpc(RPC_ONLINE, { p_ids: ids });
+  if (error) return; // migration 015 not applied → Presence alone decides
+  recent.clear();
+  ((data as string[] | null) ?? []).forEach((id) => recent.add(id));
+  emit();
+}
+
+async function refreshLive() {
+  const { data } = await supabase.from(T.live).select('*').eq('is_live', true).limit(500);
+  live.clear();
+  ((data as LiveRoom[] | null) ?? []).forEach((r) => { if (!live.has(r.host_id)) live.set(r.host_id, r); });
+  emit();
+}
+
+let watchTimer: ReturnType<typeof setTimeout> | null = null;
+function watch(id: string) {
+  if (watched.has(id)) return;
+  watched.add(id);
+  if (!watchTimer) watchTimer = setTimeout(() => { watchTimer = null; void refreshRecent(); }, 50);
+}
+
+/** Starts presence for the logged-in user; returns cleanup (call on logout/unmount). */
+export function startPresence(userId: string): () => void {
+  const touch = (online: boolean) => void supabase.rpc(RPC_TOUCH, { p_online: online }).then(() => undefined, () => undefined);
+  const ch: RealtimeChannel = supabase.channel('app-online-users', { config: { presence: { key: userId } } });
+  let tracked = false;
+  ch.on('presence', { event: 'sync' }, () => {
+    present.clear();
+    Object.keys(ch.presenceState()).forEach((k) => present.add(k));
+    emit();
+  });
+  const goOnline = () => { if (!tracked) { tracked = true; void ch.track({ at: Date.now() }); } touch(true); };
+  const goOffline = () => { if (tracked) { tracked = false; void ch.untrack(); } touch(false); };
+  ch.subscribe((status) => { if (status === 'SUBSCRIBED' && AppState.currentState !== 'background') goOnline(); });
+
+  const liveCh = supabase.channel(`live-status-${Math.random().toString(36).slice(2, 8)}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: T.live }, () => void refreshLive())
+    .subscribe();
+  void refreshLive();
+
+  const beat = setInterval(() => { if (tracked) touch(true); }, HEARTBEAT_MS);
+  const recheck = setInterval(() => { void refreshRecent(); void refreshLive(); }, RECHECK_MS);
+  const app = AppState.addEventListener('change', (s) => (s === 'active' ? goOnline() : s === 'background' ? goOffline() : undefined));
+  return () => {
+    clearInterval(beat); clearInterval(recheck); app.remove();
+    goOffline();
+    void supabase.removeChannel(ch); void supabase.removeChannel(liveCh);
+    present.clear(); recent.clear(); live.clear(); emit();
+  };
+}
+
+/** Realtime status of a user: live room (takes precedence) and online flag. */
+export function useUserStatus(id?: string | null): { online: boolean; room: LiveRoom | null } {
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const f = () => bump((n) => n + 1);
+    subs.add(f);
+    if (id) watch(id);
+    return () => { subs.delete(f); };
+  }, [id]);
+  if (!id) return { online: false, room: null };
+  return { online: present.has(id) || recent.has(id), room: live.get(id) ?? null };
+}

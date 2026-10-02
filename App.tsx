@@ -3,6 +3,9 @@ import { Splash } from './src/components/Splash';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { setInboxNavigator } from './src/lib/inboxNav';
+import { setLiveNavigator, startPresence } from './src/lib/presence';
+import { LiveRoomView } from './src/features/live/LiveRoom';
+import type { LiveRoom } from './src/lib/api';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { FeedScreen } from './src/features/feed/FeedScreen';
@@ -53,6 +56,9 @@ function Main({ userId }: { userId: string }) {
   const [chatReturn, setChatReturn] = useState<{ tab: Tab; sub: typeof sub } | null>(null);
   const posts = usePosts();
   const session = useSession();
+  const [liveRoom, setLiveRoom] = useState<LiveRoom | null>(null);
+  useEffect(() => startPresence(userId), [userId]);
+  useEffect(() => setLiveNavigator(setLiveRoom), []);
   useEffect(() => setInboxNavigator((peer, draft) => {
     setChatReturn({ tab, sub }); setViewUser(null); setSound(null); setSub(null); setNotesOpen(false);
     setChatDraft(draft); setChatPeer(peer); setTab('inbox');
@@ -64,7 +70,8 @@ function Main({ userId }: { userId: string }) {
 
   let body;
   const back = () => setSub(null);
-  if (sound) body = <SoundScreen sound={sound} onBack={() => setSound(null)} onUser={(id) => { setSound(null); setViewUser(id); }} />;
+  if (liveRoom) body = <LiveRoomView room={liveRoom} onClose={() => setLiveRoom(null)} />;
+  else if (sound) body = <SoundScreen sound={sound} onBack={() => setSound(null)} onUser={(id) => { setSound(null); setViewUser(id); }} />;
   else if (viewUser) body = <UserProfileScreen userId={viewUser} onBack={() => setViewUser(null)} onUser={setViewUser} onMessage={(peer) => { setViewUser(null); setSound(null); setSub(null); setChatPeer(peer); setTab('inbox'); }} />;
   else if (sub === 'wallet') body = <WalletScreen onBack={back} />;
   else if (sub === 'groups') body = <GroupsScreen onBack={back} />;
@@ -87,7 +94,7 @@ function Main({ userId }: { userId: string }) {
         {body}
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
       </View>
-      {!notesOpen && !sub && !viewUser && !sound && !(tab === 'live' && liveFull) && (
+      {!liveRoom && !notesOpen && !sub && !viewUser && !sound && !(tab === 'live' && liveFull) && (
         <BottomNav tab={tab} onTab={(t) => { if (t === 'post') return setCreateOpen(true); if (t === 'live') setLiveCreate(0); setChatReturn(null); setTab(t); }} />
       )}
       {createOpen && (
