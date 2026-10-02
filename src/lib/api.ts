@@ -102,6 +102,20 @@ export async function fetchCommentCount(postId: string): Promise<number> {
 }
 
 /** Uploads a local file (photos are resized/compressed first). Remote URLs are returned as-is. */
+/** Uploads a picked audio file to the media bucket and returns its public URL. */
+export async function uploadAudio(uri: string, name?: string): Promise<string> {
+  const me = await uid();
+  const res = await fetch(uri);
+  const buf = await res.arrayBuffer();
+  if (!buf.byteLength) throw new Error('The audio file is empty. Please choose it again.');
+  const head = res.headers.get('content-type')?.split(';')[0].trim() ?? '';
+  const ext = (name?.match(/\.([a-z0-9]{2,4})$/i)?.[1] ?? (head.includes('wav') ? 'wav' : head.includes('ogg') ? 'ogg' : head.includes('mp4') || head.includes('aac') ? 'm4a' : 'mp3')).toLowerCase();
+  const type = head.startsWith('audio/') ? head : ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg';
+  const path = `${me}/audio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  must(await supabase.storage.from(BUCKET).upload(path, buf, { contentType: type, upsert: false }));
+  return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
 export async function uploadMedia(uri: string, kind: 'photo' | 'video'): Promise<string> {
   if (/^https?:/.test(uri)) return uri;
   const me = await uid();
@@ -150,10 +164,13 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
     if (frame) thumbnail_url = await uploadMedia(frame, 'photo').catch(() => null);
   }
   if (p.settings.thumbnail) tick();
+  // Local audio (blob:/file:/content:) must live in Storage, otherwise the feed can never play it.
+  let edit = p.edit ?? null;
+  if (edit?.soundUrl && !/^https?:/.test(edit.soundUrl)) edit = { ...edit, soundUrl: await uploadAudio(edit.soundUrl, edit.soundTitle) };
   const scheduled = mode === 'publish' && !!p.scheduleAt && p.scheduleAt > Date.now();
   const st = p.settings;
   const row = {
-    user_id: me, kind: p.kind, media_urls, caption: p.caption.trim(), caption_html: p.captionHtml, edit: p.edit ?? null,
+    user_id: me, kind: p.kind, media_urls, caption: p.caption.trim(), caption_html: p.captionHtml, edit,
     thumbnail_url, privacy: st.privacy, allow_download: st.download, allow_comments: st.comments, allow_duet: st.duet,
     age_restricted: st.ageRestricted,
     status: mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'published',
@@ -360,7 +377,7 @@ export async function fetchGroupMessages(id: string): Promise<GroupMessage[]> {
 /** Uploads media (photo or recorded voice) then sends; server charges the per-kind fee. */
 export async function sendGroupMessage(id: string, kind: GroupFeeKind, body: string, localMedia?: string): Promise<number> {
   let media: string | null = null;
-  if (localMedia) media = kind === 'photo' ? await uploadMedia(localMedia, 'photo') : await uploadAudio(localMedia);
+  if (localMedia) media = kind === 'photo' ? await uploadMedia(localMedia, 'photo') : await uploadVoice(localMedia);
   return must(await supabase.rpc(RPC.grpSend, { p_group: id, p_kind: kind, p_body: body, p_media: media })) as number;
 }
 export async function fetchGroupEarnings(id: string): Promise<GroupEarning[]> {
@@ -368,7 +385,7 @@ export async function fetchGroupEarnings(id: string): Promise<GroupEarning[]> {
   const people = await profilesById([...new Set(rows.map((r) => r.from_user))]);
   return rows.map((r) => ({ ...r, from: whoName(people.get(r.from_user)) }));
 }
-async function uploadAudio(uri: string): Promise<string> {
+async function uploadVoice(uri: string): Promise<string> {
   const me = await uid();
   const blob = await (await fetch(uri)).blob();
   const type = blob.type || 'audio/m4a';

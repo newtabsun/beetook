@@ -33,14 +33,16 @@ export function useAudible(want: boolean, nonce = 0): boolean {
   return want && on;
 }
 
-/** Dev check (web): number of unmuted, playing <video>/<audio> elements; warns when more than one. */
-export function auditMedia(): number {
-  if (typeof document === 'undefined') return 0;
-  const n = Array.from(document.querySelectorAll('video,audio')).filter((m) => {
+export type MediaAuditItem = { tag: string; slide: boolean; paused: boolean; muted: boolean; volume: number; currentTime: number; loop: boolean; src: string };
+/** Dev check (web): every <video>/<audio> element's state; warns when more than one is audible. */
+export function auditMedia(): { audible: number; items: MediaAuditItem[] } {
+  if (typeof document === 'undefined') return { audible: 0, items: [] };
+  const items = Array.from(document.querySelectorAll('video,audio')).map((m) => {
     const el = m as HTMLMediaElement;
-    return !el.paused && !el.muted && el.volume > 0;
-  }).length;
-  if (n > 1) console.warn(`[media] ${n} audible media elements playing at once`);
-  return n;
+    return { tag: el.tagName.toLowerCase(), slide: el.hasAttribute('data-slide-audio'), paused: el.paused, muted: el.muted, volume: el.volume, currentTime: el.currentTime, loop: el.loop, src: el.currentSrc.slice(-60) };
+  });
+  const audible = items.filter((i) => !i.paused && !i.muted && i.volume > 0).length;
+  if (audible > 1) console.warn(`[media] ${audible} audible media elements playing at once`);
+  return { audible, items };
 }
 if (Platform.OS === 'web' && typeof window !== 'undefined') (window as unknown as { __mediaAudit: typeof auditMedia }).__mediaAudit = auditMedia;

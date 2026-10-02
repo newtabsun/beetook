@@ -2,11 +2,11 @@
 // bottom panel with live preview (✓ keep / ✕ revert). Swipe = next filter. Next → Details sheet → Post.
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import { useAudioPlayer } from 'expo-audio';
 import { useEffect, useRef, useState } from 'react';
 import { notify } from '../../lib/notify';
 import { useAudible } from '../../lib/media';
-import { ActivityIndicator, FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSlideshowAudio } from '../../lib/slideAudio';
+import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { showConfirm } from '../../components/DialogHost';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, richToPlain } from '../../components/RichText';
@@ -68,39 +68,6 @@ function SpeedSlider({ value, onChange }: { value: number; onChange: (v: number)
   );
 }
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
-
-/** Looping slideshow soundtrack. Web uses a real <audio> element (blob/file URIs, autoplay retry); native uses expo-audio. */
-function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean) {
-  const web = Platform.OS === 'web';
-  const player = useAudioPlayer(web ? null : url);
-  const el = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => {
-    if (!web || !url) return;
-    const a = new Audio(url);
-    a.loop = true; a.volume = 1; a.preload = 'auto';
-    el.current = a;
-    return () => { a.pause(); a.removeAttribute('src'); a.load(); el.current = null; };
-  }, [web, url]);
-  useEffect(() => {
-    if (web) {
-      const a = el.current;
-      if (!a) return;
-      a.muted = muted;
-      if (!playing) { a.pause(); return; }
-      const retry = () => { void a.play().catch(() => undefined); };
-      a.play().catch(() => {
-        // Autoplay blocked: start on the next user gesture.
-        document.addEventListener('pointerdown', retry, { once: true });
-      });
-      return () => document.removeEventListener('pointerdown', retry);
-    }
-    try {
-      player.loop = true; player.volume = 1; player.muted = muted;
-      if (playing && url) player.play(); else player.pause();
-    } catch { /* released */ }
-  }, [web, url, playing, muted, player]);
-  useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
-}
 
 function confirmDiscard(onYes: () => void) {
   void showConfirm({ title: 'Discard edits?', message: 'Discard edits and go back to the camera?', ok: 'Discard', cancel: 'Keep editing', destructive: true })
@@ -171,7 +138,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   const [audioPaused, setAudioPaused] = useState(false);
   const audioMuted = !isVideo && !!edit.muted;
   // Plays in the editor (incl. fullscreen) and the final post preview; silent on caption/audience steps.
-  const audible = useAudible(!!audioUrl && !audioPaused && (step === 0 || step === 3));
+  const audible = useAudible(!!audioUrl && !audioPaused);
   useSlideshowAudio(audioUrl, audible, audioMuted);
 
   const open = (t: Tool) => { setSnap(post.edit); setTool(t); };

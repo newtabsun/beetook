@@ -169,10 +169,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   if (gone) return <View style={{ height, alignItems: 'center', justifyContent: 'center' }}><Text style={s.endT}>Video deleted</Text></View>;
   return (
     <View style={{ height, overflow: 'hidden', backgroundColor: '#000' }} onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w && Math.abs(w - width) > 1) setWidth(w); }}>
-      {p.kind === 'photos'
-        ? <FlatList horizontal pagingEnabled data={p.media_urls} keyExtractor={(u, i) => u + i} showsHorizontalScrollIndicator={false}
-            renderItem={({ item }) => <Image source={{ uri: item }} style={{ width, height }} resizeMode="cover" />} />
-        : <PostMedia kind="video" sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} active={active && !open && !shareOpen && !giftOpen && !orig} />}
+      {<PostMedia kind={p.kind} sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} active={active && !open && !shareOpen && !giftOpen && !orig} />}
       <View style={s.shade} pointerEvents="none" />
       <View style={s.rail}>
         <View style={{ marginBottom: 8 }}>

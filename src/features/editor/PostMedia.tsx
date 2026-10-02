@@ -5,6 +5,7 @@ import { createElement, useEffect, useRef, useState, type ComponentProps } from 
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
+import { useSlideshowAudio } from '../../lib/slideAudio';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
 import { DEFAULT_THEME_ID, type MediaEdit } from './edit';
 import { EditedFrame } from './EditTools';
@@ -233,10 +234,23 @@ export function PostMedia({ kind, sources, edit, width, height, active = true }:
   kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean;
 }) {
   if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} active={active} />;
+  return <PhotoSlideshow sources={sources} edit={edit} width={width} height={height} active={active} />;
+}
+
+/** Photo post: every photo through the chosen theme, with the edit (filter/adjust/crop/text) and the looping soundtrack. */
+function PhotoSlideshow({ sources, edit, width, height, active }: { sources: string[]; edit?: MediaEdit; width: number; height: number; active: boolean }) {
+  const url = edit?.soundUrl && /^https?:/.test(edit.soundUrl) ? edit.soundUrl : null;
+  const audible = useAudible(!!url && active);
+  const [soundOn, setSoundOn] = useSound();
+  useSlideshowAudio(url, audible, !soundOn || !!edit?.muted);
   const w = Math.max(width, (height * 720) / 1280);
   return (
-    <EditedFrame edit={edit} width={width} height={height}>
-      <Theme105Stage sources={sources} themeId={edit?.themeId ?? DEFAULT_THEME_ID} seconds={edit?.seconds ?? 2} width={w} />
+    <EditedFrame edit={edit} width={width} height={height} ui={url && width > 120 ? (
+      <Pressable testID="slideshow-sound" accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
+        <Icon name={soundOn ? 'volume' : 'mute'} size={16} />
+      </Pressable>
+    ) : undefined}>
+      <Theme105Stage sources={sources} themeId={edit?.themeId ?? DEFAULT_THEME_ID} seconds={edit?.seconds ?? 2} width={w} playing={active} />
     </EditedFrame>
   );
 }
