@@ -130,7 +130,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
       <FlatList showsVerticalScrollIndicator={false} data={msgs ?? []} keyExtractor={(m) => String(m.id)} contentContainerStyle={{ padding: 12, gap: 8 }}
         renderItem={({ item }) => <Bubble m={item} mine={item.sender_id === me} onOpen={setShared} onLong={() => setMenu(item)} />} />
       <View style={s.composer}>
-        <TextInput value={text} onChangeText={setText} placeholder="Message…" placeholderTextColor="rgba(255,255,255,0.4)" style={[s.input, text.includes('\n') && { minHeight: 72, textAlignVertical: 'top' }]} multiline={text.includes('\n')} accessibilityLabel="Message" onSubmitEditing={send} />
+        <TextInput value={text} onChangeText={setText} placeholder="Message…" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} multiline scrollEnabled accessibilityLabel="Message" />
         <Pressable onPress={send} style={s.send}><Icon name="send" size={18} color="#000" /></Pressable>
       </View>
       {menu && (
@@ -236,8 +236,8 @@ const s = StyleSheet.create({
   me: { alignSelf: 'flex-end', backgroundColor: colors.primary },
   them: { alignSelf: 'flex-start', backgroundColor: '#222' },
   card: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 },
-  composer: { flexDirection: 'row', gap: 8, padding: 10 },
-  input: { flex: 1, backgroundColor: '#1c1c1c', color: '#fff', borderRadius: 99, paddingHorizontal: 14, minHeight: 42 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 10 },
+  input: { flex: 1, backgroundColor: '#1c1c1c', color: '#fff', borderRadius: 12, paddingHorizontal: 12, paddingTop: 11, paddingBottom: 11, minHeight: 44, maxHeight: 140, fontSize: 15, lineHeight: 21, textAlignVertical: 'top' },
   send: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   sheetBg: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: '#0A0A0B', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 32, gap: 8 },

@@ -44,7 +44,7 @@ function Field({ label, icon, error, right, value, onChange, placeholder, secure
   const [focus, setFocus] = useState(false);
   return (
     <View>
-      <View style={st.labelRow}><Text style={st.label}>{label}</Text>{extra}</View>
+      <View style={st.labelRow}><Text style={st.label}>{label}</Text></View>
       <View>
         <View style={st.iconL}>{icon}</View>
         <TextInput value={value} onChangeText={onChange} placeholder={placeholder} placeholderTextColor="rgba(255,255,255,0.3)"
@@ -53,6 +53,7 @@ function Field({ label, icon, error, right, value, onChange, placeholder, secure
         {right ? <View style={st.iconR}>{right}</View> : null}
       </View>
       {error ? <Text style={st.err}>{error}</Text> : null}
+      {extra ? <View style={{ alignItems: 'flex-end', marginTop: 8 }}>{extra}</View> : null}
     </View>
   );
 }
