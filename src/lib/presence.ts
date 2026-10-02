@@ -18,6 +18,7 @@ const recent = new Set<string>();
 const watched = new Set<string>();
 const live = new Map<string, LiveRoom>();
 const subs = new Set<() => void>();
+let self: string | null = null;
 const emit = () => subs.forEach((f) => f());
 
 let liveHandler: ((room: LiveRoom) => void) | null = null;
@@ -53,6 +54,7 @@ function watch(id: string) {
 
 /** Starts presence for the logged-in user; returns cleanup (call on logout/unmount). */
 export function startPresence(userId: string): () => void {
+  self = userId;
   const touch = (online: boolean) => void supabase.rpc(RPC_TOUCH, { p_online: online }).then(() => undefined, () => undefined);
   const ch: RealtimeChannel = supabase.channel('app-online-users', { config: { presence: { key: userId } } });
   let tracked = false;
@@ -77,6 +79,7 @@ export function startPresence(userId: string): () => void {
     clearInterval(beat); clearInterval(recheck); app.remove();
     goOffline();
     void supabase.removeChannel(ch); void supabase.removeChannel(liveCh);
+    if (self === userId) self = null;
     present.clear(); recent.clear(); live.clear(); emit();
   };
 }
@@ -91,5 +94,6 @@ export function useUserStatus(id?: string | null): { online: boolean; room: Live
     return () => { subs.delete(f); };
   }, [id]);
   if (!id) return { online: false, room: null };
-  return { online: present.has(id) || recent.has(id), room: live.get(id) ?? null };
+  // Own online dot is hidden from oneself (others still see it); own LIVE ring stays.
+  return { online: id !== self && (present.has(id) || recent.has(id)), room: live.get(id) ?? null };
 }
