@@ -274,8 +274,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
             <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
             <View style={[s.pill, { position: 'absolute', right: 4, top: 20 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
-            <View>
-              <Avatar p={u} size={o.big ? 56 : 36} />
+            <View style={isMe && mode === 'video' && !x.cam_off ? { position: 'absolute', right: 4, bottom: 26 } : undefined}>
+              {!(isMe && mode === 'video' && !x.cam_off) && <Avatar p={u} size={o.big ? 56 : 36} />}
               {x.muted && <View style={[s.dot, { right: -2, backgroundColor: RED }]}><Icon name="micOff" size={10} /></View>}
               {mode === 'video' && x.cam_off && <View style={[s.dot, { left: -2, backgroundColor: 'rgba(255,255,255,0.8)' }]}><Icon name="videoOff" size={10} color="#000" /></View>}
             </View>
