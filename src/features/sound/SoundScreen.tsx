@@ -1,7 +1,10 @@
 // TikTok-style Sound page: header with preview, grid of every video using the sound, sticky "Use this sound".
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useAudioPlayer, useAudioPlayerStatus, type AudioPlayer } from 'expo-audio';
+import { createElement } from 'react';
+import { Platform } from 'react-native';
+import { videoThumb } from '../../lib/videoThumb';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { VipAvatar } from '../../components/Vip';
 import { fetchSoundPosts, formatNum, soundForPost, SOUND_PAGE, type Post, type Sound } from '../../lib/api';
@@ -10,10 +13,47 @@ import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 
 export interface PickedSound { id: string; url: string; title: string }
 
+let previewPlayer: AudioPlayer | null = null;
+/** Stops the Sound page preview so it never overlaps the camera's sound. */
+export function stopSoundPreview() { try { previewPlayer?.pause(); } catch { /* released */ } previewPlayer = null; }
+
+function Shimmer() {
+  const a = useState(() => new Animated.Value(0.35))[0];
+  useEffect(() => { const l = Animated.loop(Animated.sequence([Animated.timing(a, { toValue: 0.8, duration: 700, useNativeDriver: Platform.OS !== 'web' }), Animated.timing(a, { toValue: 0.35, duration: 700, useNativeDriver: Platform.OS !== 'web' })])); l.start(); return () => l.stop(); }, [a]);
+  return <Animated.View style={[s.thumb, { position: 'absolute', backgroundColor: '#3a3a3a', opacity: a }]} />;
+}
+
+/** Own thumbnail, else first-second frame; shimmer while loading — never a black tile. */
+function Thumb({ post }: { post: Post }) {
+  const src = post.media_urls?.[0];
+  const [uri, setUri] = useState<string | null>(post.thumbnail_url ?? null);
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (post.thumbnail_url || !src || post.kind !== 'video') return;
+    let on = true;
+    void videoThumb(src).then((u) => { if (!on) return; if (u) setUri(u); else setFailed(true); });
+    return () => { on = false; };
+  }, [post.thumbnail_url, post.kind, src]);
+  const photo = post.kind === 'photos' ? src : null;
+  const img = uri ?? photo;
+  if (!img && failed && Platform.OS === 'web' && src) {
+    // CORS blocked canvas capture: let the browser paint the first second directly.
+    return createElement('video', { src: `${src}#t=0.5`, muted: true, playsInline: true, preload: 'metadata', style: { width: '100%', height: '100%', objectFit: 'cover', background: '#2a2a2a' } });
+  }
+  return (
+    <>
+      {!loaded && <Shimmer />}
+      {!!img && <Image source={{ uri: img }} style={s.thumb} resizeMode="cover" onLoad={() => setLoaded(true)} />}
+    </>
+  );
+}
+
 function Preview({ url }: { url: string }) {
   const player = useAudioPlayer(url);
+  previewPlayer = player;
   const st = useAudioPlayerStatus(player);
-  useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
+  useEffect(() => () => { try { player.pause(); } catch { /* released */ } if (previewPlayer === player) previewPlayer = null; }, [player]);
   return (
     <Pressable testID="sound-preview" accessibilityLabel={st.playing ? 'Pause sound' : 'Play sound'} style={s.cover}
       onPress={() => { if (st.playing) player.pause(); else { if (st.didJustFinish || (st.duration && st.currentTime >= st.duration - 0.1)) void player.seekTo(0); player.loop = true; player.play(); } }}>
@@ -72,17 +112,15 @@ export function SoundScreen({ post, onBack, onUser, onUse }: { post: Post; onBac
           ListEmptyComponent={busy ? <ActivityIndicator color={colors.primary} /> : <Text style={[s.muted, { textAlign: 'center' }]}>No videos yet</Text>}
           ListFooterComponent={busy && items.length ? <ActivityIndicator color={colors.primary} style={{ margin: 12 }} /> : null}
           renderItem={({ item, index }) => (
-            <Pressable testID="sound-video" style={s.cell} onPress={() => setOpen(index)}>
-              {item.thumbnail_url
-                ? <Image source={{ uri: item.thumbnail_url }} style={s.thumb} />
-                : <View style={[s.thumb, { alignItems: 'center', justifyContent: 'center' }]}><Icon name="play" size={22} /></View>}
+            <Pressable testID="sound-video" style={s.cell} onPress={() => { stopSoundPreview(); setOpen(index); }}>
+              <Thumb post={item} />
               {item.id === sound.original_post_id && <View style={s.orig}><Text style={s.origT}>Original</Text></View>}
               <View style={s.views}><Icon name="play" size={11} /><Text style={s.viewsT}>{formatNum(item.view_count ?? 0)}</Text></View>
             </Pressable>
           )} />
       )}
       {sound && (
-        <Pressable testID="use-sound" accessibilityLabel="Use this sound" style={s.use} onPress={() => onUse({ id: sound.id, url: sound.audio_url, title: sound.title })}>
+        <Pressable testID="use-sound" accessibilityLabel="Use this sound" style={s.use} onPress={() => { stopSoundPreview(); onUse({ id: sound.id, url: sound.audio_url, title: sound.title }); }}>
           <Icon name="music" size={18} color="#000" /><Text style={s.useT}>Use this sound</Text>
         </Pressable>
       )}
@@ -100,8 +138,8 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   muted: { color: 'rgba(255,255,255,0.6)', fontSize: 13 },
   err: { color: '#E53935', textAlign: 'center', marginTop: 70, padding: 16 },
-  cell: { width: '33%', aspectRatio: 9 / 16, backgroundColor: '#111' },
-  thumb: { width: '100%', height: '100%', backgroundColor: '#1a1a1a' },
+  cell: { width: '33%', aspectRatio: 9 / 16, backgroundColor: '#2a2a2a', overflow: 'hidden' },
+  thumb: { width: '100%', height: '100%', backgroundColor: '#2a2a2a' },
   orig: { position: 'absolute', top: 4, left: 4, backgroundColor: colors.primary, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 },
   origT: { color: '#000', fontSize: 10, fontWeight: '900' },
   views: { position: 'absolute', left: 4, bottom: 4, flexDirection: 'row', alignItems: 'center', gap: 3 },

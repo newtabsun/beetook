@@ -57,6 +57,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
   onMedia: (m: CapturedMedia) => void; onLive: () => void; onClose: () => void; sound?: PickedSound | null; onClearSound?: () => void;
 }) {
   const music = useAudioPlayer(sound?.url ?? null);
+  useEffect(() => { try { music.pause(); music.loop = true; } catch { /* noop */ } }, [music]);
   useEffect(() => () => { try { music.pause(); } catch { /* released */ } }, [music]);
   const cam = useRef<CameraView>(null);
   const [perm, askPerm] = useCameraPermissions();
@@ -113,7 +114,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
   };
   const begin = () => {
     phase.current = 'rec';
-    if (sound) { music.loop = true; void music.seekTo(0); music.play(); }
+    if (sound) { music.pause(); void music.seekTo(0).then(() => { if (phase.current === 'rec') music.play(); }); }
     startedAt.current = Date.now();
     setRecording(true); setSecs(0);
     tick.current = setInterval(() => {
@@ -125,7 +126,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
   };
 
   const recordNative = async (hold: boolean) => {
-    if (!mic?.granted && !(await askMic()).granted) throw new Error('Microphone access was denied. Allow it in Settings to record video.');
+    if (!sound && !mic?.granted && !(await askMic()).granted) throw new Error('Microphone access was denied. Allow it in Settings to record video.');
     if (camMode !== 'video') {
       const wait = new Promise<void>((res) => { ready.current = res; setTimeout(res, 1500); });
       setCamMode('video');
@@ -148,8 +149,8 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
     const tracks = [...stream.getVideoTracks()];
     let audio: MediaStream | null = null;
     try {
-      audio = await navigator.mediaDevices.getUserMedia({ audio: true });
-      tracks.push(...audio.getAudioTracks());
+      // With a picked sound the mic is not recorded (playback uses the sound), so there is no echo/overlap.
+      if (!sound) { audio = await navigator.mediaDevices.getUserMedia({ audio: true }); tracks.push(...audio.getAudioTracks()); }
     } catch { notify('Microphone blocked', 'Recording without sound. Allow the microphone to include audio.'); }
     const mimeType = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
     const rec = new MediaRecorder(new MediaStream(tracks), { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 8_000_000 });
@@ -212,7 +213,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
     <View style={s.root}>
       {perm?.granted ? (
         <View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
-          <CameraView ref={cam} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={flash}
+          <CameraView ref={cam} mute={!!sound} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={flash}
             flash={flash ? 'on' : 'off'} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
             onMountError={(e) => notify('Camera error', e.message)} />
         </View>

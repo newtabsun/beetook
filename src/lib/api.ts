@@ -2,6 +2,7 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
+import { videoThumb } from './videoThumb';
 
 export const PAGE = 8;
 
@@ -143,7 +144,11 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   onProgress?.(0, total);
   const media_urls: string[] = [];
   for (const s of p.sources) { media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video')); tick(); }
-  const thumbnail_url = p.settings.thumbnail ? await uploadMedia(p.settings.thumbnail, 'photo') : null;
+  let thumbnail_url = p.settings.thumbnail ? await uploadMedia(p.settings.thumbnail, 'photo') : null;
+  if (!thumbnail_url && p.kind === 'video') {
+    const frame = await videoThumb(p.sources[0]).catch(() => null);
+    if (frame) thumbnail_url = await uploadMedia(frame, 'photo').catch(() => null);
+  }
   if (p.settings.thumbnail) tick();
   const scheduled = mode === 'publish' && !!p.scheduleAt && p.scheduleAt > Date.now();
   const st = p.settings;
