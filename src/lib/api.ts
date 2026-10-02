@@ -534,6 +534,11 @@ export async function soundForPost(p: Pick<Post, 'id' | 'sound_id' | 'edit'>): P
   const known = p.sound_id || p.edit?.soundId;
   if (known) return fetchSound(known);
   const r = await supabase.rpc(RPC.ensureSound, { p_post: p.id });
+  // Photo slideshow soundtrack (edit.soundUrl) works even before migration 018 is applied.
+  const track = p.edit?.soundUrl;
+  if (r.error && track && /^https?:/.test(track)) {
+    return { id: p.id, title: p.edit?.soundTitle || 'Original sound', original_post_id: p.id, creator_user_id: null, audio_url: track, duration: null, use_count: 1, created_at: new Date().toISOString(), creator: null } as unknown as Sound;
+  }
   if (r.error) throw new Error(/function|schema cache|does not exist/i.test(r.error.message) ? 'Sounds are not set up yet. Apply migration 016_sounds.sql.' : r.error.message);
   return fetchSound(r.data as string);
 }

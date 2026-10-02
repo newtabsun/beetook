@@ -1,13 +1,20 @@
 // Looping soundtrack for photo slideshows (editor, previews, feed).
 // Web: a real HTMLAudioElement (works with blob:/https: URLs; retries after the first user gesture when autoplay is blocked).
 // Native: expo-audio player.
-import { useAudioPlayer } from 'expo-audio';
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 
 export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean) {
   const web = Platform.OS === 'web';
   const player = useAudioPlayer(web ? null : url);
+  const status = useAudioPlayerStatus(player);
+  const loaded = web || !!status?.isLoaded;
+  useEffect(() => {
+    if (web || !url) return;
+    // Without this, iOS silent switch mutes playback and Android may route to a ducked stream.
+    void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false, interruptionMode: 'doNotMix' }).catch(() => undefined);
+  }, [web, url]);
   const el = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
     if (!web || !url) return;
@@ -31,8 +38,8 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
     }
     try {
       player.loop = true; player.volume = 1; player.muted = muted;
-      if (playing && url) player.play(); else player.pause();
+      if (playing && url && loaded) player.play(); else player.pause();
     } catch { /* released */ }
-  }, [web, url, playing, muted, player]);
+  }, [web, url, playing, muted, player, loaded]);
   useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
 }
