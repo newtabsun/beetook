@@ -43,7 +43,7 @@ export function PhotoEditorScreen({ sources, initial, onDone, onCancel }: {
       </View>
       <Pressable accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => setPlaying(!playing)}>
         <EditedFrame edit={edit} width={frameW} height={frameH}
-          editable={{ selected: sel, onSelect: (id) => { setSel(id); const o = ov.list.find((x) => x.id === id); if (o) setTool(o.kind === 'media' ? 'overlay' : 'stickers'); }, onMove: (id, x, y) => ov.patch(id, { x, y }) }}>
+          editable={{ selected: sel, onSelect: (id) => { setSel(id); const o = ov.list.find((x) => x.id === id); if (o) setTool(o.kind === 'media' ? 'overlay' : 'stickers'); }, onMove: (id, x, y) => ov.patch(id, { x, y }), crop: tool === 'crop' ? (r) => set({ cropRect: r, crop: undefined }) : undefined }}>
           <Theme105Stage sources={sources} themeId={themeId} seconds={edit.seconds ?? 2} width={stageW} playing={playing} />
           {!playing && <View style={s.paused}><Icon name="play" size={40} /></View>}
         </EditedFrame>
@@ -69,7 +69,7 @@ export function PhotoEditorScreen({ sources, initial, onDone, onCancel }: {
         {tool === 'filters' && <FilterPanel edit={edit} set={set} />}
         {tool === 'adjust' && <AdjustPanel edit={edit} set={set} />}
         {tool === 'text' && <TextPanel edit={edit} set={set} />}
-        {tool === 'crop' && <CropPanel edit={edit} set={set} />}
+        {tool === 'crop' && <CropPanel edit={edit} set={set} frame={{ w: frameW, h: frameH }} />}
         {tool === 'stickers' && <StickersPanel ov={ov} />}
         {tool === 'overlay' && <OverlayPanel ov={ov} />}
       </ScrollView>

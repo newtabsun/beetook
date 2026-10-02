@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { cropOf, cropTransform } from '../features/editor/CropTool';
 import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { formatNum, type Post } from '../lib/api';
@@ -9,6 +11,14 @@ function FirstFrame({ uri }: { uri: string }) {
   return <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false} pointerEvents="none" />;
 }
 function Poster({ p }: { p: Post }) {
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  return (
+    <View style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+      <View style={[StyleSheet.absoluteFill, { transform: cropTransform(cropOf(p.edit), box.w, box.h) }]}><PosterMedia p={p} /></View>
+    </View>
+  );
+}
+function PosterMedia({ p }: { p: Post }) {
   const url = p.thumbnail_url || (p.kind === 'photos' ? p.media_urls[0] : null);
   if (url) return <Image source={{ uri: url }} style={StyleSheet.absoluteFill} resizeMode="cover" />;
   return p.media_urls[0] ? <FirstFrame uri={p.media_urls[0]} /> : null;

@@ -69,15 +69,10 @@ export function ObjLayer({ edit, width, height, time, selected, onSelect, onMove
   edit?: MediaEdit; width: number; height: number; time?: number; selected?: string | null;
   onSelect?: (id: string) => void; onMove?: (id: string, x: number, y: number) => void;
 }) {
-  const c = edit?.crop ?? NO_CROP;
   const drag = useRef<{ id: string; x: number; y: number; px: number; py: number } | null>(null);
   const list = (edit?.overlays ?? []).filter((o) => time == null || ((o.start ?? 0) <= time + 0.01 && time <= (o.end ?? Infinity)));
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {c.t > 0 && <View pointerEvents="none" style={[s.bar, { top: 0, left: 0, right: 0, height: `${c.t}%` }]} />}
-      {c.b > 0 && <View pointerEvents="none" style={[s.bar, { bottom: 0, left: 0, right: 0, height: `${c.b}%` }]} />}
-      {c.l > 0 && <View pointerEvents="none" style={[s.bar, { top: 0, bottom: 0, left: 0, width: `${c.l}%` }]} />}
-      {c.r > 0 && <View pointerEvents="none" style={[s.bar, { top: 0, bottom: 0, right: 0, width: `${c.r}%` }]} />}
       {list.map((o) => (
         <View key={o.id} accessibilityLabel={`Overlay ${o.kind}`}
           onStartShouldSetResponder={() => !!onMove}
@@ -133,25 +128,7 @@ export function Stepper({ label, value, unit = '', step, min, max, onSet }: {
   );
 }
 
-export function CropPanel({ edit, set, isVideo }: { edit: MediaEdit; set: Set; isVideo?: boolean }) {
-  const c = edit.crop ?? NO_CROP;
-  return (
-    <View style={{ gap: 6 }}>
-      {isVideo && <Text style={s.hint}>Free ratio — trim each edge of the video</Text>}
-      <View style={s.row}>
-        <IconBtn label="Rotate left" icon="rotateL" onPress={() => set({ rotate: ((edit.rotate ?? 0) + 270) % 360 })} />
-        <IconBtn label="Rotate right" icon="rotateR" onPress={() => set({ rotate: ((edit.rotate ?? 0) + 90) % 360 })} />
-        <IconBtn label="Flip horizontal" icon="flipH" onPress={() => set({ flipH: !edit.flipH })} />
-        <IconBtn label="Flip vertical" icon="flipV" onPress={() => set({ flipV: !edit.flipV })} />
-        <Pressable style={{ marginLeft: 'auto' }} onPress={() => set({ crop: NO_CROP, rotate: 0, flipH: false, flipV: false })}><Text style={s.reset}>Reset</Text></Pressable>
-      </View>
-      {(['t', 'b', 'l', 'r'] as const).map((k) => (
-        <Stepper key={k} label={{ t: 'Top', b: 'Bottom', l: 'Left', r: 'Right' }[k]} value={c[k]} unit="%" step={5} min={0} max={40}
-          onSet={(v) => set({ crop: { ...c, [k]: v } })} />
-      ))}
-    </View>
-  );
-}
+export { CropPanel } from './CropTool';
 
 /** Applies rotate/flip to the media layer (crop bars are drawn by ObjLayer). */
 export function TransformBox({ edit, children, style }: { edit?: MediaEdit; children: ReactNode; style?: ViewStyle }) {

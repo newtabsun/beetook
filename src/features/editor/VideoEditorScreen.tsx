@@ -55,7 +55,7 @@ export function VideoEditorScreen({ uri, initial, onDone, onCancel }: {
       </View>
       <EditedVideo uri={uri} edit={edit} width={width > 430 ? 430 : width} height={previewH}
         onProgress={(n, d) => { setNow(n); if (d && !dur) setDur(d); }} onDuetMove={(d) => set({ duet: d })}
-        editable={{ selected: sel, onSelect: (id) => { setSel(id); const o = ov.list.find((x) => x.id === id); if (o) setTool(o.kind === 'media' ? 'overlay' : 'stickers'); }, onMove: (id, x, y) => ov.patch(id, { x, y }) }} />
+        editable={{ selected: sel, onSelect: (id) => { setSel(id); const o = ov.list.find((x) => x.id === id); if (o) setTool(o.kind === 'media' ? 'overlay' : 'stickers'); }, onMove: (id, x, y) => ov.patch(id, { x, y }), crop: tool === 'crop' ? (r) => set({ cropRect: r, crop: undefined }) : undefined }} />
       <View style={s.bar}>
         {dur > 0 && (<>
           <View style={[s.sel, { left: `${(start / dur) * 100}%`, width: `${((end - start) / dur) * 100}%` }]} />
@@ -68,7 +68,7 @@ export function VideoEditorScreen({ uri, initial, onDone, onCancel }: {
         {tool === 'filters' && <FilterPanel edit={edit} set={set} />}
         {tool === 'adjust' && <AdjustPanel edit={edit} set={set} />}
         {tool === 'text' && <TextPanel edit={edit} set={set} />}
-        {tool === 'crop' && <CropPanel edit={edit} set={set} isVideo />}
+        {tool === 'crop' && <CropPanel edit={edit} set={set} isVideo frame={{ w: width > 430 ? 430 : width, h: previewH }} />}
         {tool === 'fx' && <TransitionPanel edit={edit} set={set} time={now} dur={dur} fxDur={fxDur} setFxDur={setFxDur} />}
         {tool === 'stickers' && <StickersPanel ov={ov} />}
         {tool === 'overlay' && <OverlayPanel ov={ov} isVideo />}

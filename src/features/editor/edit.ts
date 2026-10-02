@@ -34,6 +34,10 @@ export interface MediaEdit {
   saturation?: number;
   text?: TextOverlay;
   crop?: Inset;
+  /** Free crop, normalized 0–1; the area is cover-scaled to fill the frame. */
+  cropRect?: { x: number; y: number; w: number; h: number };
+  /** Crop ratio lock (width/height), 0 = free. */
+  cropAspect?: number;
   rotate?: number;
   flipH?: boolean;
   flipV?: boolean;

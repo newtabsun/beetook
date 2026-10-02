@@ -1,4 +1,5 @@
 // TikTok-style Sound page: header with preview, grid of every video using the sound, sticky "Use this sound".
+import { useAudible } from '../../lib/media';
 import { useAudioPlayer, useAudioPlayerStatus, type AudioPlayer } from 'expo-audio';
 import { createElement } from 'react';
 import { Platform } from 'react-native';
@@ -53,10 +54,14 @@ function Preview({ url }: { url: string }) {
   const player = useAudioPlayer(url);
   previewPlayer = player;
   const st = useAudioPlayerStatus(player);
+  const [want, setWant] = useState(false);
+  const [req, setReq] = useState(0);
+  const on = useAudible(want, req);
+  useEffect(() => { try { if (on) { if (st.didJustFinish || (st.duration && st.currentTime >= st.duration - 0.1)) void player.seekTo(0); player.loop = true; player.play(); } else player.pause(); } catch { /* released */ } }, [on, req]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { try { player.pause(); } catch { /* released */ } if (previewPlayer === player) previewPlayer = null; }, [player]);
   return (
     <Pressable testID="sound-preview" accessibilityLabel={st.playing ? 'Pause sound' : 'Play sound'} style={s.cover}
-      onPress={() => { if (st.playing) player.pause(); else { if (st.didJustFinish || (st.duration && st.currentTime >= st.duration - 0.1)) void player.seekTo(0); player.loop = true; player.play(); } }}>
+      onPress={() => { if (st.playing) { setWant(false); player.pause(); } else { setWant(true); setReq((n) => n + 1); } }}>
       <Icon name={st.playing ? 'volume' : 'play'} size={30} color="#000" />
     </Pressable>
   );

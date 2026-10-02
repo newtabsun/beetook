@@ -81,6 +81,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
       if (o) open(o.kind === 'media' ? 'overlay' : 'stickers');
     },
     onMove: (id: string, x: number, y: number) => ov.patch(id, { x, y }),
+    crop: tool === 'crop' ? (r: NonNullable<MediaEdit['cropRect']>) => set({ cropRect: r, crop: undefined }) : undefined,
   };
   const swipe = (dx: number, dy: number) => {
     if (tool || details || sel || Math.abs(dx) < 70 || Math.abs(dy) > 60) return;
@@ -104,11 +105,11 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
         onTouchStart={(e) => { touch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }; }}
         onTouchEnd={(e) => swipe(e.nativeEvent.pageX - touch.current.x, e.nativeEvent.pageY - touch.current.y)}>
         {isVideo ? (
-          <EditedVideo sound uri={post.sources[0]} edit={edit} width={W} height={H} editable={editable}
+          <EditedVideo sound active={!details} uri={post.sources[0]} edit={edit} width={W} height={H} editable={editable}
             onProgress={(n, d) => { setNow(n); if (d && d !== dur) setDur(d); }} />
         ) : (
           <EditedFrame edit={edit} width={W} height={H} editable={editable}>
-            <Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.min(W, (H * 720) / 1280)} playing />
+            <Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing />
           </EditedFrame>
         )}
       </View>}
@@ -158,7 +159,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
             {tool === 'duration' && <View style={st.row}>{SLIDE_SECONDS.map((sec) => <Chip key={sec} on={edit.seconds === sec} label={`${sec}s / photo`} onPress={() => set({ seconds: sec })} />)}</View>}
             {tool === 'filters' && <FilterPanel edit={edit} set={set} />}
             {tool === 'adjust' && <AdjustPanel edit={edit} set={set} />}
-            {tool === 'crop' && <CropPanel edit={edit} set={set} isVideo={isVideo} />}
+            {tool === 'crop' && <CropPanel edit={edit} set={set} isVideo={isVideo} frame={{ w: W, h: H }} />}
             {tool === 'text' && <TextPanel edit={edit} set={set} />}
             {tool === 'stickers' && <StickersPanel ov={ov} />}
             {tool === 'overlay' && <OverlayPanel ov={ov} isVideo={isVideo} />}
@@ -202,7 +203,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
                     <Text style={st.muted}>{post.sources.length} item(s)</Text>
                   ) : null}
                   <View style={{ width: 90, height: 160, borderRadius: 10, overflow: 'hidden', backgroundColor: '#000' }}>
-                    {isVideo ? <EditedVideo uri={post.sources[0]} edit={edit} width={90} height={160} />
+                    {isVideo ? <EditedVideo silent uri={post.sources[0]} edit={edit} width={90} height={160} />
                       : <EditedFrame edit={edit} width={90} height={160}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={90} playing /></EditedFrame>}
                   </View>
                 </View>
@@ -217,7 +218,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
           ) : (
             <View style={{ flex: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
               {isVideo ? <EditedVideo sound uri={post.sources[0]} edit={edit} width={W} height={H} />
-                : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.min(W, (H * 720) / 1280)} playing /></EditedFrame>}
+                : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing /></EditedFrame>}
               <View pointerEvents="none" style={st.pvCap}>
                 <Text style={[st.title, { fontSize: 14 }]} numberOfLines={4}>{post.caption}</Text>
                 <Text style={st.muted}>{scheduleAt ? `Scheduled · ${opts.scheduleAt}` : 'Posts now'}</Text>

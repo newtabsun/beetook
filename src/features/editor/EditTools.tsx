@@ -1,4 +1,5 @@
 // Shared edit tools (web MediaEditor parity): filters, adjust, text overlay + the frame that renders them.
+import { CropOverlay, cropOf, cropTransform, type CropRect } from './CropTool';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
 import { activeFx, fxFrame, ObjLayer, TransformBox } from './ObjTools';
@@ -26,23 +27,29 @@ export const TEXT_COLORS = ['#FFFFFF', '#FFA500', '#FF3B30', '#34C759', '#0A84FF
 const DEFAULT_TEXT: TextOverlay = { value: '', color: '#FFFFFF', y: 0.8, bg: true };
 
 /** Renders media children with filter/adjust and the text overlay applied. */
-export function EditedFrame({ edit, width, height, children, time, editable }: {
-  edit?: MediaEdit; width: number; height: number; children: ReactNode; time?: number;
-  editable?: { selected: string | null; onSelect: (id: string) => void; onMove: (id: string, x: number, y: number) => void };
+export function EditedFrame({ edit, width, height, children, time, editable, ui }: {
+  edit?: MediaEdit; width: number; height: number; children: ReactNode; time?: number; ui?: ReactNode;
+  editable?: { selected: string | null; onSelect: (id: string) => void; onMove: (id: string, x: number, y: number) => void; crop?: (r: CropRect) => void };
 }) {
+  const cropping = !!editable?.crop;
+  const ct = cropping ? [] : cropTransform(cropOf(edit), width, height);
   const t = edit?.text;
   const fx = time != null ? activeFx(edit?.fx, time) : undefined;
   const fr = fx ? fxFrame(fx.type, (time! - fx.at) / fx.dur) : null;
   return (
     <View style={{ width, height, overflow: 'hidden', backgroundColor: '#000' }}>
-      <TransformBox edit={edit} style={{ ...(fr?.style ?? {}), filter: filterCss(edit) } as ViewStyle}>{children}</TransformBox>
+      <View style={[StyleSheet.absoluteFill, { transform: ct } as ViewStyle]}>
+        <TransformBox edit={edit} style={{ ...(fr?.style ?? {}), filter: filterCss(edit) } as ViewStyle}>{children}</TransformBox>
+      </View>
       {fr?.overlay && <View pointerEvents="none" style={[StyleSheet.absoluteFill, fr.overlay]} />}
+      {ui}
       <ObjLayer edit={edit} width={width} height={height} time={time} selected={editable?.selected} onSelect={editable?.onSelect} onMove={editable?.onMove} />
       {t?.value ? (
         <View pointerEvents="none" style={[s.textWrap, { top: `${Math.round(t.y * 88)}%` }]}>
           <Text style={[s.text, { color: t.color, backgroundColor: t.bg ? 'rgba(0,0,0,0.55)' : 'transparent' }]}>{t.value}</Text>
         </View>
       ) : null}
+      {cropping && <CropOverlay rect={cropOf(edit)} aspect={edit?.cropAspect ?? 0} W={width} H={height} onChange={editable!.crop!} />}
     </View>
   );
 }

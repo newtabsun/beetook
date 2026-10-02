@@ -4,6 +4,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { createElement, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
+import { useAudible } from '../../lib/media';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
 import { DEFAULT_THEME_ID, type MediaEdit } from './edit';
 import { EditedFrame } from './EditTools';
@@ -11,7 +12,8 @@ import { activeFx, fxFrame } from './ObjTools';
 import { Theme105Stage } from './themes105/Theme105Stage';
 
 type Editable = ComponentProps<typeof EditedFrame>['editable'];
-type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void; onDuetMove?: (d: DuetEdit) => void };
+type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void; onDuetMove?: (d: DuetEdit) => void;
+  /** Plays muted without taking audio ownership (thumbnail-size previews). */ silent?: boolean };
 
 const rateAt = (edit: MediaEdit | undefined, t: number) => {
   const f = activeFx(edit?.fx, t);
@@ -103,14 +105,14 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [uri, retry]);
+  useEffect(() => { const v = ref.current; return () => { if (v) { v.pause(); v.muted = true; v.removeAttribute('src'); v.load(); } }; }, []);
   const toggle = () => {
     const v = ref.current; if (!v) return;
     if (v.paused) { setPaused(false); onPaused?.(false); void v.play().catch(() => undefined); } else { v.pause(); setPaused(true); onPaused?.(true); }
   };
   const seek = (t: number) => { const v = ref.current; if (v) { v.currentTime = t; setNow(t); } };
   return (
-    <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable}>
-      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, autoPlay: true, muted: true, loop: true, playsInline: true, preload: 'auto', onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'contain', background: '#000', display: 'block' } })}
+    <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable} ui={<>
       <Controls width={width} now={now} dur={dur} paused={paused} onToggle={toggle} onSeek={seek} tap={width > 120} />
       {failed && (
         <Pressable onPress={() => { setFailed(false); setRetry((n) => n + 1); }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' }}>
@@ -123,6 +125,8 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
           <Icon name={soundOn ? 'volume' : 'mute'} size={16} />
         </Pressable>
       )}
+    </>}>
+      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, autoPlay: true, muted: true, loop: true, playsInline: true, preload: 'auto', onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'cover', background: '#000', display: 'block' } })}
     </EditedFrame>
   );
 }
@@ -167,16 +171,20 @@ function DuetVideo(props: VideoProps & { duet: DuetEdit }) {
   return (
     <View style={{ width, height }}>
       <Impl {...props} edit={{ ...edit, muted: true }} onProgress={sync} onPaused={setUserPaused} />
-      <DuetLayer url={duet.url} layout={duet} cw={width} ch={height} time={t} playing={active && !userPaused}
+      <DuetLayer url={duet.url} layout={duet} cw={width} ch={height} time={t} playing={active && !userPaused} muted={props.silent}
         onChange={onDuetMove ? (l) => onDuetMove({ ...duet, ...l }) : undefined} />
     </View>
   );
 }
 
+/** Every video goes through the MediaCoordinator: it plays only while it is the single audible owner. */
 export function EditedVideo(props: VideoProps) {
-  if (props.edit?.duet) return <DuetVideo {...props} duet={props.edit.duet} />;
-  if (props.edit?.soundUrl) return <SoundVideo {...props} soundUrl={props.edit.soundUrl} />;
-  return Platform.OS === 'web' ? <WebVideo {...props} /> : <NativeVideo {...props} />;
+  const want = (props.active ?? true) && !props.silent;
+  const audible = useAudible(want);
+  const p: VideoProps = props.silent ? { ...props, edit: { ...props.edit, muted: true } } : { ...props, active: audible };
+  if (p.edit?.duet) return <DuetVideo {...p} duet={p.edit.duet} />;
+  if (p.edit?.soundUrl && !props.silent) return <SoundVideo {...p} soundUrl={p.edit.soundUrl} />;
+  return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
 }
 
 function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused }: VideoProps) {
@@ -208,14 +216,15 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
   const toggle = () => { if (pausedRef.current) { player.play(); setPaused(false); onPaused?.(false); } else { player.pause(); setPaused(true); onPaused?.(true); } };
   const seek = (t: number) => { player.currentTime = t; setNow(t); };
   return (
-    <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable}>
-      <VideoView player={player} style={{ width, height }} contentFit="contain" nativeControls={false} />
+    <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable} ui={<>
       <Controls width={width} now={now} dur={dur} paused={paused} onToggle={toggle} onSeek={seek} tap={width > 120} />
       {!edit?.muted && width > 120 && (
         <Pressable accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
           <Icon name={soundOn ? 'volume' : 'mute'} size={16} />
         </Pressable>
       )}
+    </>}>
+      <VideoView player={player} style={{ width, height }} contentFit="cover" nativeControls={false} />
     </EditedFrame>
   );
 }
@@ -224,7 +233,7 @@ export function PostMedia({ kind, sources, edit, width, height, active = true }:
   kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean;
 }) {
   if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} active={active} />;
-  const w = Math.min(width, (height * 720) / 1280);
+  const w = Math.max(width, (height * 720) / 1280);
   return (
     <EditedFrame edit={edit} width={width} height={height}>
       <Theme105Stage sources={sources} themeId={edit?.themeId ?? DEFAULT_THEME_ID} seconds={edit?.seconds ?? 2} width={w} />
