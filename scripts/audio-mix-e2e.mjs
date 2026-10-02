@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { readdirSync, readFileSync } from 'node:fs';
 const pw = createRequire('/tmp/pw/package.json')('playwright');
 const mode = process.argv[2] || 'video';
-const mp3 = '/tmp/pw/assets/song.mp3';
+const mp3 = process.env.MP3 || '/tmp/pw/assets/song.mp3';
 const pngs = readdirSync('/tmp/pw/assets').filter((f) => f.endsWith('.png')).sort().map((f) => `/tmp/pw/assets/${f}`);
 const files = mode === 'video' ? ['/tmp/pw/clip.webm'] : pngs.slice(0, mode === 'photos1' ? 1 : 15);
 const src = readFileSync(new URL('../src/lib/supabase.ts', import.meta.url), 'utf8');

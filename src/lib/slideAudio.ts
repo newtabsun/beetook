@@ -44,6 +44,14 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 
 /** Live player state for the editor's diagnostics line. */
 export type AudioDebug = { state: string; t: number; dur: number; error?: string; gain?: number };
+let current: HTMLAudioElement | null = null;
+/** Manual retry for the editor's Retry button (reloads and plays the current soundtrack). */
+export function retryAudio(): void {
+  const a = current; if (!a) return;
+  setDebug({ state: 'loading', error: undefined });
+  if (a.error) a.load();
+  void a.play().catch((e: Error) => setDebug({ state: 'blocked', error: e.name }));
+}
 let debug: AudioDebug = { state: 'idle', t: 0, dur: 0 };
 const setDebug = (p: Partial<AudioDebug>) => { debug = { ...debug, ...p }; };
 export function useAudioDebug(on: boolean): AudioDebug {
@@ -88,8 +96,8 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
     setDebug({ state: 'loading', t: 0, dur: 0, error: undefined });
     a.src = url;
     document.body.appendChild(a);
-    el.current = a;
-    return () => { a.pause(); a.removeAttribute('src'); a.load(); a.remove(); el.current = null; };
+    el.current = a; current = a;
+    return () => { a.pause(); a.removeAttribute('src'); a.load(); a.remove(); el.current = null; if (current === a) current = null; };
   }, [web, url]);
   useEffect(() => {
     if (web) {
@@ -99,12 +107,25 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
       applyGain(a, volume);
       setDebug({ gain: clampGain(volume) });
       if (!playing) { a.pause(); return; }
-      const retry = () => { void a.play().then(() => setDebug({ state: 'playing' })).catch(() => undefined); };
-      a.play().catch((e: Error) => {
-        setDebug({ state: 'blocked', error: e.name });
-        document.addEventListener('pointerdown', retry, { once: true });
-      });
-      return () => document.removeEventListener('pointerdown', retry);
+      let alive = true; let tries = 0;
+      const timers: ReturnType<typeof setTimeout>[] = [];
+      const start = () => {
+        if (!alive) return;
+        a.play().then(() => setDebug({ state: 'playing', error: undefined })).catch((e: Error) => {
+          if (!alive) return;
+          // AbortError = play() interrupted by loading/pause (large files, slow network): not an autoplay block.
+          if (e.name === 'AbortError' && tries++ < 5) {
+            setDebug({ state: 'retrying', error: e.name });
+            if (a.readyState >= 3) timers.push(setTimeout(start, 500));
+            else a.addEventListener('canplay', start, { once: true });
+            return;
+          }
+          setDebug({ state: e.name === 'NotAllowedError' ? 'blocked' : 'error', error: e.name });
+          document.addEventListener('pointerdown', start, { once: true });
+        });
+      };
+      if (a.readyState >= 3) start(); else { setDebug({ state: 'loading' }); a.addEventListener('canplay', start, { once: true }); }
+      return () => { alive = false; timers.forEach(clearTimeout); a.removeEventListener('canplay', start); document.removeEventListener('pointerdown', start); };
     }
     try {
       player.loop = true; player.volume = Math.min(1, clampGain(volume)); player.muted = muted;

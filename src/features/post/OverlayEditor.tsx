@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { notify } from '../../lib/notify';
 import { useAudible } from '../../lib/media';
 import { uploadAudio } from '../../lib/api';
-import { MAX_GAIN, useAudioDebug } from '../../lib/slideAudio';
+import { MAX_GAIN, retryAudio, useAudioDebug } from '../../lib/slideAudio';
 import { useSlideshowAudio } from '../../lib/slideAudio';
 import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { showConfirm } from '../../components/DialogHost';
@@ -305,6 +305,11 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
               <Text testID="audio-debug" style={[st.muted, { marginTop: 8 }]}>
                 {`${pick.name} · ${pick.size} B · ${pick.mime} · upload ${pick.upload}${pick.https !== undefined ? ` · https ${pick.https ? 'yes' : 'NO'}` : ''} · player ${dbg.state}${dbg.error ? ` (${dbg.error})` : ''} · ${dbg.t.toFixed(1)}s${dbg.gain !== undefined ? ` · gain ${dbg.gain.toFixed(2)}` : ''}`}
               </Text>
+            )}
+            {tool === 'audio' && !!pick && (dbg.state === 'error' || dbg.state === 'blocked') && (
+              <Pressable testID="audio-retry" onPress={retryAudio} style={{ marginTop: 8, alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: '#FFA500' }}>
+                <Text style={{ color: '#000', fontWeight: '800' }}>{dbg.state === 'error' ? "Can't play this file — Retry" : 'Tap to play — Retry'}</Text>
+              </Pressable>
             )}
           </ScrollView>
         </View>
