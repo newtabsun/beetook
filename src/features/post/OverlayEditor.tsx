@@ -104,7 +104,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
         onTouchStart={(e) => { touch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }; }}
         onTouchEnd={(e) => swipe(e.nativeEvent.pageX - touch.current.x, e.nativeEvent.pageY - touch.current.y)}>
         {isVideo ? (
-          <EditedVideo uri={post.sources[0]} edit={edit} width={W} height={H} editable={editable}
+          <EditedVideo sound uri={post.sources[0]} edit={edit} width={W} height={H} editable={editable}
             onProgress={(n, d) => { setNow(n); if (d && d !== dur) setDur(d); }} />
         ) : (
           <EditedFrame edit={edit} width={W} height={H} editable={editable}>
@@ -216,7 +216,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
             </ScrollView>
           ) : (
             <View style={{ flex: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
-              {isVideo ? <EditedVideo uri={post.sources[0]} edit={edit} width={W} height={H} />
+              {isVideo ? <EditedVideo sound uri={post.sources[0]} edit={edit} width={W} height={H} />
                 : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.min(W, (H * 720) / 1280)} playing /></EditedFrame>}
               <View pointerEvents="none" style={st.pvCap}>
                 <Text style={[st.title, { fontSize: 14 }]} numberOfLines={4}>{post.caption}</Text>

@@ -145,7 +145,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   const [saves, setSaves] = useState(p.save_count);
   const [comments, setComments] = useState(p.comment_count);
   const [open, setOpen] = useState(false);
-  const width = Dimensions.get('window').width;
+  const [width, setWidth] = useState(Dimensions.get('window').width);
 
   const react = async (kind: 'like' | 'save') => {
     const on = kind === 'like' ? !liked : !saved;
@@ -166,7 +166,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   const name = p.author?.display_name || p.author?.username || 'user';
   if (gone) return <View style={{ height, alignItems: 'center', justifyContent: 'center' }}><Text style={s.endT}>Video deleted</Text></View>;
   return (
-    <View style={{ height }}>
+    <View style={{ height, overflow: 'hidden', backgroundColor: '#000' }} onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w && Math.abs(w - width) > 1) setWidth(w); }}>
       {p.kind === 'photos'
         ? <FlatList horizontal pagingEnabled data={p.media_urls} keyExtractor={(u, i) => u + i} showsHorizontalScrollIndicator={false}
             renderItem={({ item }) => <Image source={{ uri: item }} style={{ width, height }} resizeMode="cover" />} />

@@ -9,27 +9,75 @@ import { activeFx, fxFrame } from './ObjTools';
 import { Theme105Stage } from './themes105/Theme105Stage';
 
 type Editable = ComponentProps<typeof EditedFrame>['editable'];
-type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable };
+type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean };
 
 const rateAt = (edit: MediaEdit | undefined, t: number) => {
   const f = activeFx(edit?.fx, t);
   return Math.min(16, Math.max(0.1, (edit?.speed ?? 1) * (f ? (fxFrame(f.type, (t - f.at) / f.dur).rate ?? 1) : 1)));
 };
 
+/** Shared sound state: first user gesture on web unlocks sound for every video. */
+let globalSound = Platform.OS !== 'web';
+const soundSubs = new Set<(on: boolean) => void>();
+export function setGlobalSound(on: boolean) { globalSound = on; soundSubs.forEach((f) => f(on)); }
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  const unlock = () => { setGlobalSound(true); document.removeEventListener('pointerdown', unlock, true); };
+  document.addEventListener('pointerdown', unlock, true);
+}
+function useSound(forceOn?: boolean) {
+  const [on, setOn] = useState(forceOn || globalSound);
+  useEffect(() => { const f = (v: boolean) => setOn(v); soundSubs.add(f); return () => { soundSubs.delete(f); }; }, []);
+  return [on, (v: boolean) => { setOn(v); setGlobalSound(v); }] as const;
+}
+
+const fmtT = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+
+/** Tap = pause/play; bottom bar drag = seek (claims the responder so the feed list doesn't swipe). */
+function Controls({ width, now, dur, paused, onToggle, onSeek, tap }: { width: number; now: number; dur: number; paused: boolean; onToggle: () => void; onSeek: (t: number) => void; tap: boolean }) {
+  const [drag, setDrag] = useState<number | null>(null);
+  const barW = width - 24;
+  const at = (x: number) => Math.max(0, Math.min(dur, (x / barW) * dur));
+  const shown = drag ?? now;
+  return (
+    <>
+      {tap && <Pressable testID="video-tap" accessibilityLabel={paused ? 'Play' : 'Pause'} onPress={onToggle} style={StyleSheet.absoluteFill}>
+        {paused && <View style={s.play}><Icon name="play" size={34} /></View>}
+      </Pressable>}
+      {dur > 0 && (
+        <View testID="video-scrub" style={s.scrub} onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true}
+          onResponderTerminationRequest={() => false}
+          onResponderGrant={(e) => setDrag(at(e.nativeEvent.locationX))}
+          onResponderMove={(e) => setDrag(at(e.nativeEvent.locationX))}
+          onResponderRelease={(e) => { onSeek(at(e.nativeEvent.locationX)); setDrag(null); }}>
+          {drag !== null && <Text style={s.time}>{fmtT(shown)} / {fmtT(dur)}</Text>}
+          <View pointerEvents="none" style={[s.track, drag !== null && { height: 6 }]}><View style={[s.fill, { width: `${Math.min(100, (shown / dur) * 100)}%` }]} /></View>
+        </View>
+      )}
+    </>
+  );
+}
+
 /** Web: native <video> element; a rAF loop enforces trim, speed ramps and feeds time to timed FX/overlays. */
-function WebVideo({ uri, edit, width, height, onProgress, editable }: VideoProps) {
+function WebVideo({ uri, edit, width, height, onProgress, editable, sound }: VideoProps) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const ref = useRef<HTMLVideoElement | null>(null);
-  const [soundOn, setSoundOn] = useState(false);
+  const [soundOn, setSoundOn] = useSound(sound);
   const [now, setNow] = useState(0);
+  const [dur, setDur] = useState(0);
+  const [paused, setPaused] = useState(false);
   const cfg = useRef({ edit, onProgress });
   cfg.current = { edit, onProgress };
-  useEffect(() => { if (ref.current) ref.current.muted = !!edit?.muted || !soundOn; }, [edit?.muted, soundOn]);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    v.muted = !!edit?.muted || !soundOn;
+    if (!v.muted && !paused) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
+  }, [edit?.muted, soundOn, paused]);
   useEffect(() => {
     const v = ref.current;
     if (!v) return undefined;
-    void v.play().catch(() => undefined);
+    void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
     let raf = 0;
     let last = -1;
     const loop = () => {
@@ -38,27 +86,35 @@ function WebVideo({ uri, edit, width, height, onProgress, editable }: VideoProps
       if (v.currentTime < start - 0.05 || (e?.trimEnd && v.currentTime >= e.trimEnd)) v.currentTime = start;
       const r = rateAt(e, v.currentTime);
       if (Math.abs(v.playbackRate - r) > 0.01) v.playbackRate = r;
+      const d = Number.isFinite(v.duration) ? v.duration : 0;
+      setDur((o) => (o === d ? o : d));
       if (Math.abs(v.currentTime - last) > 0.03) {
         last = v.currentTime;
         setNow(last);
-        cb?.(last, Number.isFinite(v.duration) ? v.duration : 0);
+        cb?.(last, d);
       }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [uri]);
+  }, [uri, retry]);
+  const toggle = () => {
+    const v = ref.current; if (!v) return;
+    if (v.paused) { setPaused(false); void v.play().catch(() => undefined); } else { v.pause(); setPaused(true); }
+  };
+  const seek = (t: number) => { const v = ref.current; if (v) { v.currentTime = t; setNow(t); } };
   return (
     <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable}>
-      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, autoPlay: true, muted: true, loop: true, playsInline: true, onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'contain', background: '#000' } })}
+      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, autoPlay: true, muted: true, loop: true, playsInline: true, preload: 'auto', onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'contain', background: '#000', display: 'block' } })}
+      <Controls width={width} now={now} dur={dur} paused={paused} onToggle={toggle} onSeek={seek} tap={!editable && width > 120} />
       {failed && (
         <Pressable onPress={() => { setFailed(false); setRetry((n) => n + 1); }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' }}>
           <Text style={{ color: '#fff', fontWeight: '800' }}>This video can't be played</Text>
           <Text style={{ color: '#FFA500', fontWeight: '800', marginTop: 6 }}>Tap to retry</Text>
         </Pressable>
       )}
-      {!edit?.muted && !editable && (
-        <Pressable accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
+      {!edit?.muted && width > 120 && (
+        <Pressable testID="video-sound" accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
           <Icon name={soundOn ? 'volume' : 'mute'} size={16} />
         </Pressable>
       )}
@@ -70,29 +126,37 @@ export function EditedVideo(props: VideoProps) {
   return Platform.OS === 'web' ? <WebVideo {...props} /> : <NativeVideo {...props} />;
 }
 
-function NativeVideo({ uri, edit, width, height, onProgress, editable }: VideoProps) {
-  const [soundOn, setSoundOn] = useState(true);
+function NativeVideo({ uri, edit, width, height, onProgress, editable, sound }: VideoProps) {
+  const [soundOn, setSoundOn] = useSound(sound ?? true);
   const [now, setNow] = useState(0);
-  const player = useVideoPlayer(uri, (p) => { p.loop = true; p.muted = true; p.play(); });
+  const [dur, setDur] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
+  const player = useVideoPlayer(uri, (p) => { p.loop = true; p.muted = false; p.volume = 1; p.play(); });
   const cfg = useRef({ edit, onProgress });
   cfg.current = { edit, onProgress };
-  useEffect(() => { player.muted = !!edit?.muted || !soundOn; }, [player, edit?.muted, soundOn]);
+  useEffect(() => { player.muted = !!edit?.muted || !soundOn; player.volume = 1; }, [player, edit?.muted, soundOn]);
   useEffect(() => {
     const t = setInterval(() => {
       const { edit: e, onProgress: cb } = cfg.current;
       const start = e?.trimStart ?? 0;
       if (player.currentTime < start || (e?.trimEnd && player.currentTime >= e.trimEnd)) player.currentTime = start;
       player.playbackRate = rateAt(e, player.currentTime);
-      if (!player.playing) player.play();
+      if (!player.playing && !pausedRef.current) player.play();
       setNow(player.currentTime);
+      setDur(player.duration || 0);
       cb?.(player.currentTime, player.duration || 0);
     }, 100);
     return () => clearInterval(t);
   }, [player]);
+  const toggle = () => { if (pausedRef.current) { player.play(); setPaused(false); } else { player.pause(); setPaused(true); } };
+  const seek = (t: number) => { player.currentTime = t; setNow(t); };
   return (
     <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable}>
       <VideoView player={player} style={{ width, height }} contentFit="contain" nativeControls={false} />
-      {!edit?.muted && !editable && (
+      <Controls width={width} now={now} dur={dur} paused={paused} onToggle={toggle} onSeek={seek} tap={!editable && width > 120} />
+      {!edit?.muted && width > 120 && (
         <Pressable accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
           <Icon name={soundOn ? 'volume' : 'mute'} size={16} />
         </Pressable>
@@ -114,5 +178,10 @@ export function PostMedia({ kind, sources, edit, width, height }: {
 }
 
 const s = StyleSheet.create({
-  sound: { position: 'absolute', right: 10, bottom: 10, width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
+  play: { position: 'absolute', top: '50%', left: '50%', marginLeft: -32, marginTop: -32, width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
+  scrub: { position: 'absolute', left: 12, right: 12, bottom: 2, height: 28, justifyContent: 'flex-end', paddingBottom: 6 },
+  track: { height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)', overflow: 'hidden' },
+  fill: { height: '100%', backgroundColor: '#fff' },
+  time: { position: 'absolute', bottom: 18, alignSelf: 'center', color: '#fff', fontWeight: '800', fontSize: 15, textShadowColor: '#000', textShadowRadius: 4 },
+  sound: { position: 'absolute', right: 10, top: 60, width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
 });
