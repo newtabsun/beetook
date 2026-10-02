@@ -17,15 +17,16 @@ const STEPS = ['Edit', 'Details', 'Review'] as const;
 
 export type PostMode = 'upload' | 'record' | 'photo';
 
-export function PostFlowScreen({ mode = 'upload', drafts, onPost, onDraft, onDeleteDraft, onClose }: {
+export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDraft, onDeleteDraft, onClose }: {
   mode?: PostMode;
+  initial?: Pick<PostDraft, 'kind' | 'sources' | 'edit'>;
   drafts: PostDraft[];
   onPost: (p: PostDraft, onProgress?: (done: number, total: number) => void) => Promise<'scheduled' | 'posted'>;
   onDraft: (p: PostDraft) => Promise<void>;
   onDeleteDraft: (id: string) => Promise<void>;
   onClose: (posted?: string) => void;
 }) {
-  const [post, setPost] = useState<PostDraft | null>(null);
+  const [post, setPost] = useState<PostDraft | null>(initial ? { id: `p${Date.now()}`, caption: '', ...initial } : null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const run = async (fn: () => Promise<void>) => {
@@ -34,7 +35,7 @@ export function PostFlowScreen({ mode = 'upload', drafts, onPost, onDraft, onDel
     setBusy(false); setProgress(null);
   };
   const [step, setStep] = useState(0);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(!!initial);
   const { width } = useWindowDimensions();
 
   const pick = async (kind: PostDraft['kind'], camera = false) => {

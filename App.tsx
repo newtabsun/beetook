@@ -26,13 +26,7 @@ import { SoundScreen } from './src/features/social/Sheets';
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { Icon, type IconName } from './src/components/Icons';
 import type { PostMode } from './src/features/post/PostFlowScreen';
-
-const CREATE_OPTIONS: { mode: PostMode | 'live'; icon: IconName; title: string; desc: string }[] = [
-  { mode: 'upload', icon: 'video', title: 'Upload video', desc: 'Pick a reel from your gallery' },
-  { mode: 'live', icon: 'radio', title: 'Go Live', desc: 'Stream to your followers in real time' },
-  { mode: 'record', icon: 'camera', title: 'Record', desc: 'Shoot straight from your camera' },
-  { mode: 'photo', icon: 'image', title: 'Photo post', desc: 'Carousel of up to 35 photos' },
-];
+import { CreateCamera, type CapturedMedia } from './src/features/post/CreateCamera';
 
 function Toast({ label, onDone }: { label: string; onDone: () => void }) {
   useEffect(() => { const t = setTimeout(onDone, 2500); return () => clearTimeout(t); }, [onDone]);
@@ -50,6 +44,8 @@ function Main({ userId }: { userId: string }) {
   const [sound, setSound] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [postMode, setPostMode] = useState<PostMode>('upload');
+  const [captured, setCaptured] = useState<CapturedMedia | null>(null);
+  const [postKey, setPostKey] = useState(0);
   const [liveCreate, setLiveCreate] = useState(0);
   const [liveFull, setLiveFull] = useState(false);
   const [chatDraft, setChatDraft] = useState<string | undefined>(undefined);
@@ -79,11 +75,11 @@ function Main({ userId }: { userId: string }) {
   else if (sub === 'auth') body = <AuthScreen onBack={back} session={session} />;
   else if (sub) body = <ProfileMenuPage kind={sub} onBack={back} onNavigate={setSub} />;
   else if (notesOpen) body = <NotesScreen onBack={() => setNotesOpen(false)} />;
-  else if (tab === 'home') body = <FeedScreen key={feedKey} onUser={setViewUser} onSound={setSound} onDuet={() => { setPostMode('record'); setTab('post'); }} />;
+  else if (tab === 'home') body = <FeedScreen key={feedKey} onUser={setViewUser} onSound={setSound} onDuet={() => setCreateOpen(true)} />;
   else if (tab === 'live') body = <LiveScreen key={liveCreate} autoCreate={liveCreate > 0} onFull={setLiveFull} />;
   else if (tab === 'post') body = (
-    <PostFlowScreen key={postMode} mode={postMode} drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
-      onClose={(msg) => { setTab('home'); if (msg) { setToast(msg); setFeedKey((k) => k + 1); } }} />
+    <PostFlowScreen key={`${postMode}-${postKey}`} mode={postMode} initial={captured ?? undefined} drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
+      onClose={(msg) => { setCaptured(null); setTab('home'); if (msg) { setToast(msg); setFeedKey((k) => k + 1); } }} />
   );
   else if (tab === 'inbox') body = <InboxScreen key={chatPeer?.id ?? 'inbox'} onUser={setViewUser} initialPeer={chatPeer} initialDraft={chatDraft} onPeerClosed={closeChat} />;
   else body = <ProfileScreen key={userId} onOpenNotes={() => setNotesOpen(true)} onOpen={setSub} />;
@@ -98,25 +94,9 @@ function Main({ userId }: { userId: string }) {
         <BottomNav tab={tab} onTab={(t) => { if (t === 'post') return setCreateOpen(true); if (t === 'live') setLiveCreate(0); setChatReturn(null); setTab(t); }} />
       )}
       {createOpen && (
-        <Pressable style={s.sheetBg} onPress={() => setCreateOpen(false)}>
-          <Pressable style={s.sheet} onPress={() => undefined}>
-            <Text style={s.sheetH}>Create</Text>
-            <Text style={s.sheetS}>Pick how you want to post</Text>
-            <View style={s.grab} />
-            {CREATE_OPTIONS.map((o) => (
-              <Pressable key={o.mode} style={s.sheetRow} onPress={() => {
-                setCreateOpen(false);
-                if (o.mode === 'live') { setLiveCreate((k) => k + 1); setTab('live'); } else { setPostMode(o.mode); setTab('post'); }
-              }}>
-                <View style={s.sheetIc}><Icon name={o.icon} size={20} color="#000" /></View>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.sheetT}>{o.title}</Text>
-                  <Text style={s.sheetD}>{o.desc}</Text>
-                </View>
-              </Pressable>
-            ))}
-          </Pressable>
-        </Pressable>
+        <CreateCamera onClose={() => setCreateOpen(false)}
+          onLive={() => { setCreateOpen(false); setLiveCreate((k) => k + 1); setTab('live'); }}
+          onMedia={(m) => { setCreateOpen(false); setCaptured(m); setPostMode(m.kind === 'photos' ? 'photo' : 'upload'); setPostKey((k) => k + 1); setTab('post'); }} />
       )}
     </>
   );
