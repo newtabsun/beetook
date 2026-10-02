@@ -5,7 +5,7 @@ import { notify } from '../../lib/notify';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View , Platform } from 'react-native';
 import { BOOST_TYPES, basePriceFor, boostVideo, customLimits, discountFor, priceFor, type BoostKind } from '../../lib/boost';
-import { GIFTS, fetchSoundPosts, formatNum, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
+import { GIFTS, formatNum, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
 import { colors } from '../../theme';
 import { Icon, type IconName } from '../../components/Icons';
 
@@ -206,28 +206,6 @@ export function ReportSheet({ post, onClose }: { post: Post; onClose: () => void
         <Pressable style={s.btn} onPress={() => void report(other)}><Text style={s.btnT}>Send</Text></Pressable>
       </View>
     </Sheet>
-  );
-}
-
-export function SoundScreen({ sound, onBack, onUser }: { sound: string; onBack: () => void; onUser: (id: string) => void }) {
-  const [posts, setPosts] = useState<Post[] | null>(null);
-  const [err, setErr] = useState('');
-  useEffect(() => { fetchSoundPosts(sound).then(setPosts).catch((e: Error) => setErr(e.message)); }, [sound]);
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.background, padding: 14, gap: 10 }}>
-      <Pressable accessibilityLabel="Back" onPress={onBack} style={s.irow}><Icon name="back" size={20} color={colors.primary} /><Text style={{ color: colors.primary, fontWeight: '800' }}>Back</Text></Pressable>
-      <View style={s.irow}><Icon name="music" size={20} color={colors.primary} /><Text style={[s.title, { textAlign: 'left' }]}>{sound}</Text></View>
-      <Text style={s.muted}>{posts ? `${posts.length} posts` : ''}</Text>
-      {!posts && !err && <ActivityIndicator color={colors.primary} />}
-      {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
-      <FlatList showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} data={posts ?? []} numColumns={3} keyExtractor={(p) => p.id} columnWrapperStyle={{ gap: 4 }} contentContainerStyle={{ gap: 4 }}
-        ListEmptyComponent={posts ? <Text style={s.muted}>No published posts use this sound</Text> : null}
-        renderItem={({ item }) => (
-          <Pressable style={{ width: '32%' }} onPress={() => onUser(item.user_id)}>
-            <Image source={{ uri: item.media_urls[0] }} style={{ width: '100%', aspectRatio: 9 / 16, backgroundColor: '#111' }} />
-          </Pressable>
-        )} />
-    </View>
   );
 }
 

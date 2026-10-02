@@ -3,6 +3,8 @@
 import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
+import { useAudioPlayer } from 'expo-audio';
+import type { PickedSound } from '../sound/SoundScreen';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
@@ -51,9 +53,11 @@ function captureWeb({ video, mirrored }: { video: HTMLVideoElement; mirrored: bo
   return c.toDataURL('image/jpeg', 0.95);
 }
 
-export function CreateCamera({ onMedia, onLive, onClose }: {
-  onMedia: (m: CapturedMedia) => void; onLive: () => void; onClose: () => void;
+export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: {
+  onMedia: (m: CapturedMedia) => void; onLive: () => void; onClose: () => void; sound?: PickedSound | null; onClearSound?: () => void;
 }) {
+  const music = useAudioPlayer(sound?.url ?? null);
+  useEffect(() => () => { try { music.pause(); } catch { /* released */ } }, [music]);
   const cam = useRef<CameraView>(null);
   const [perm, askPerm] = useCameraPermissions();
   const [mic, askMic] = useMicrophonePermissions();
@@ -78,7 +82,7 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
   useEffect(() => () => { if (tick.current) clearInterval(tick.current); }, []);
 
   const edit = (extra?: MediaEdit): MediaEdit | undefined => {
-    const e = { ...(filter !== 'none' ? { filter } : {}), ...extra };
+    const e = { ...(filter !== 'none' ? { filter } : {}), ...(sound ? { soundId: sound.id, soundUrl: sound.url, soundTitle: sound.title } : {}), ...extra };
     return Object.keys(e).length ? e : undefined;
   };
   const countdown = async () => {
@@ -109,6 +113,7 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
   };
   const begin = () => {
     phase.current = 'rec';
+    if (sound) { music.loop = true; void music.seekTo(0); music.play(); }
     startedAt.current = Date.now();
     setRecording(true); setSecs(0);
     tick.current = setInterval(() => {
@@ -176,7 +181,7 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
       tick.current = null;
       phase.current = 'idle';
       stopWanted.current = false;
-      setRecording(false); setSecs(0);
+      setRecording(false); try { music.pause(); } catch { /* noop */ }; setSecs(0);
     }
   };
 
@@ -225,6 +230,11 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
       <View style={s.top}>
         <Pressable accessibilityLabel="Close" onPress={onClose} disabled={recording} style={s.close}><Icon name="x" size={22} /></Pressable>
         {recording && <View style={s.rec}><View style={s.recDot} /><Text style={s.recT}>{fmt(secs)} / {fmt(MAX_VIDEO_SECONDS)}</Text></View>}
+        {sound ? (
+          <Pressable testID="camera-sound-chip" onPress={recording ? undefined : onClearSound} style={s.soundChip}>
+            <Icon name="music" size={13} color="#000" /><Text numberOfLines={1} style={s.soundChipT}>{sound.title}</Text>{!recording && <Icon name="x" size={12} color="#000" />}
+          </Pressable>
+        ) : null}
         <View style={{ width: 44 }} />
       </View>
 
@@ -299,6 +309,8 @@ export function CreateCamera({ onMedia, onLive, onClose }: {
 
 const shadow = { textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } };
 const s = StyleSheet.create({
+  soundChip: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: 200, backgroundColor: '#FFA500', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 6 },
+  soundChipT: { color: '#000', fontWeight: '800', fontSize: 12, flexShrink: 1 },
   root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000', zIndex: 50 },
   perm: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
   permT: { color: '#fff', fontSize: 16, fontWeight: '800', textAlign: 'center' },

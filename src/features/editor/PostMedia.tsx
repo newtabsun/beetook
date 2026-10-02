@@ -1,4 +1,5 @@
 // Renders a post's media with every edit applied (filters/adjust/crop/text/stickers/overlays/transitions, trim/speed/sound, 105 photo themes).
+import { useAudioPlayer } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { createElement, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -122,7 +123,31 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound }: Vid
   );
 }
 
+/** "Use this sound": the video's own audio is muted and the picked sound loops in sync with video time. */
+function SoundVideo(props: VideoProps & { soundUrl: string }) {
+  const { soundUrl, edit, onProgress } = props;
+  const audio = useAudioPlayer(soundUrl);
+  const [soundOn] = useSound(props.sound);
+  const last = useRef(-1);
+  useEffect(() => { audio.loop = true; audio.muted = !soundOn; }, [audio, soundOn]);
+  useEffect(() => () => { try { audio.pause(); } catch { /* released */ } }, [audio]);
+  const sync = (now: number, dur: number) => {
+    onProgress?.(now, dur);
+    const ad = audio.duration || 0;
+    const target = ad > 0 ? now % ad : now;
+    const jumped = last.current >= 0 && (now < last.current - 0.3 || now - last.current > 0.6);
+    const paused = now === last.current;
+    last.current = now;
+    if (paused) { if (audio.playing) audio.pause(); return; }
+    if (jumped || Math.abs(audio.currentTime - target) > 0.35) void audio.seekTo(target);
+    if (!audio.playing) audio.play();
+  };
+  const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
+  return <Impl {...props} edit={{ ...edit, muted: true }} onProgress={sync} />;
+}
+
 export function EditedVideo(props: VideoProps) {
+  if (props.edit?.soundUrl) return <SoundVideo {...props} soundUrl={props.edit.soundUrl} />;
   return Platform.OS === 'web' ? <WebVideo {...props} /> : <NativeVideo {...props} />;
 }
 

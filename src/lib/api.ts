@@ -11,7 +11,7 @@ export interface Post {
   status: 'draft' | 'scheduled' | 'published'; publish_at: string; edit: MediaEdit | null;
   like_count: number; comment_count: number; save_count: number; view_count?: number; share_count?: number; gift_count?: number;
   author?: Pick<Profile, 'username' | 'display_name' | 'avatar_url'> | null;
-  sound_name?: string | null; boosted_until?: string | null;
+  sound_name?: string | null; sound_id?: string | null; boosted_until?: string | null;
   caption_html?: string; thumbnail_url?: string | null; privacy?: 'everyone' | 'friends' | 'only_me';
   allow_download?: boolean; allow_comments?: boolean; allow_duet?: boolean; age_restricted?: boolean; location?: string;
   liked?: boolean; saved?: boolean; pinned?: boolean;
@@ -154,8 +154,11 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
     status: mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'published',
     publish_at: new Date(scheduled ? p.scheduleAt! : Date.now()).toISOString(),
   };
-  if (p.id) must(await supabase.from(T.posts).update(row).eq('id', p.id));
-  else must(await supabase.from(T.posts).insert(row));
+  const full = p.edit?.soundId ? { ...row, sound_id: p.edit.soundId } : row;
+  const write = (r: typeof row) => (p.id ? supabase.from(T.posts).update(r).eq('id', p.id) : supabase.from(T.posts).insert(r));
+  const res = await write(full);
+  if (res.error && full !== row && /sound_id|schema cache/i.test(res.error.message)) must(await write(row));
+  else if (res.error) throw new Error(res.error.message);
   tick();
   return mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'posted';
 }
@@ -484,10 +487,44 @@ export async function reportPost(postId: string, reason: string) {
   if (r.error?.code === '23505') throw new Error('You already reported this post');
   if (r.error) throw new Error(r.error.message);
 }
-export const soundOf = (p: Pick<Post, 'author'> & { sound_name?: string | null }) => p.sound_name || `Original sound · @${p.author?.username ?? 'user'}`;
-export async function fetchSoundPosts(sound: string): Promise<Post[]> {
-  const rows = must(await supabase.from(T.posts).select('*').eq('status', 'published').eq('sound_name', sound).order('publish_at', { ascending: false }).limit(60)) as Post[];
-  return attachAuthors(rows);
+export const soundOf = (p: Pick<Post, 'author'> & { sound_name?: string | null; edit?: MediaEdit | null }) =>
+  p.edit?.soundTitle || p.sound_name || `Original sound · @${p.author?.username ?? 'user'}`;
+
+export interface Sound {
+  id: string; title: string; original_post_id: string | null; creator_user_id: string | null; audio_url: string;
+  duration: number | null; use_count: number; creator?: Post['author'];
+}
+export async function fetchSound(id: string): Promise<Sound> {
+  const row = must(await supabase.from(T.sounds).select('*').eq('id', id).single()) as Sound;
+  if (!row.creator_user_id) return { ...row, creator: null };
+  const [a] = await attachAuthors([{ user_id: row.creator_user_id }]);
+  return { ...row, creator: a.author };
+}
+/** Sound of a post; old videos get their original sound created lazily. */
+export async function soundForPost(p: Pick<Post, 'id' | 'sound_id' | 'edit'>): Promise<Sound> {
+  const known = p.sound_id || p.edit?.soundId;
+  if (known) return fetchSound(known);
+  const r = await supabase.rpc(RPC.ensureSound, { p_post: p.id });
+  if (r.error) throw new Error(/function|schema cache|does not exist/i.test(r.error.message) ? 'Sounds are not set up yet. Apply migration 016_sounds.sql.' : r.error.message);
+  return fetchSound(r.data as string);
+}
+export const SOUND_PAGE = 12;
+/** Published videos using a sound; page 0 starts with the original video. */
+export async function fetchSoundPosts(sound: Sound, page: number): Promise<{ posts: Post[]; total: number }> {
+  const { data: { session } } = await supabase.auth.getSession();
+  const me = session?.user.id;
+  let q = supabase.from(T.posts).select('*', { count: 'exact' }).eq('sound_id', sound.id).in('status', ['published', 'scheduled'])
+    .lte('publish_at', new Date().toISOString()).or(`privacy.is.null,privacy.eq.everyone${me ? `,user_id.eq.${me}` : ''}`)
+    .order('publish_at', { ascending: false }).range(page * SOUND_PAGE, page * SOUND_PAGE + SOUND_PAGE - 1);
+  if (sound.original_post_id) q = q.neq('id', sound.original_post_id);
+  const r = await q;
+  let rows = must(r) as Post[];
+  let total = r.count ?? rows.length;
+  if (page === 0 && sound.original_post_id) {
+    const o = (await supabase.from(T.posts).select('*').eq('id', sound.original_post_id).neq('status', 'draft').maybeSingle()).data as Post | null;
+    if (o) { rows = [o, ...rows]; total += 1; }
+  }
+  return { posts: await attachAuthors(rows), total };
 }
 export type LiveEventKind = 'sticker' | 'gift' | 'comment' | 'like' | 'request' | 'decline' | 'kick' | 'invite' | 'share';
 export interface LiveEvent { id: number; user_id: string; kind: LiveEventKind; payload: string; created_at: string }

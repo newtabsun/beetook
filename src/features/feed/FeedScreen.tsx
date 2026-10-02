@@ -128,7 +128,7 @@ function Rail({ children, label, onPress, a11y, testID }: { children: ReactNode;
 const TABS = ['Following', 'For You', 'Market'] as const;
 type FeedTab = typeof TABS[number];
 
-export const Card = memo(function Card({ p: initial, height, onUser, onSound, me, onDuet, onRemoved }: { p: Post; height: number; onUser: (id: string) => void; onSound: (s: string) => void; me?: string; onDuet?: () => void; onRemoved?: (id: string) => void }) {
+export const Card = memo(function Card({ p: initial, height, onUser, onSound, me, onDuet, onRemoved }: { p: Post; height: number; onUser: (id: string) => void; onSound: (p: Post) => void; me?: string; onDuet?: () => void; onRemoved?: (id: string) => void }) {
   const [p, setP] = useState(initial);
   const [opts, setOpts] = useState(false);
   const [owner, setOwner] = useState(false);
@@ -185,12 +185,12 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={28} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
         <Rail label={formatNum(shares)} a11y="Share" onPress={() => setShareOpen(true)}><Icon name="share" size={28} strokeWidth={2.5} flip /></Rail>
         {mine && <Pressable accessibilityLabel="Video options" testID="owner-options" onPress={() => setOwner(true)} style={s.moreBtn}><Icon name="more" size={20} /></Pressable>}
-        <Pressable accessibilityLabel="Open sound" onPress={() => onSound(soundOf(p))} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
+        <Pressable accessibilityLabel="Open sound" onPress={() => onSound(p)} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
       </View>
       <View style={s.meta}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.user} onPress={() => onUser(p.user_id)}>@{p.author?.username ?? 'user'}</Text><VipTag id={p.user_id} /></View>
         <FeedCaption html={p.caption_html || p.caption} />
-        <Pressable style={s.soundRow} onPress={() => onSound(soundOf(p))}><Icon name="music" size={13} /><Text style={s.soundT} numberOfLines={1}>{soundOf(p)}</Text></Pressable>
+        <Pressable testID="sound-marquee" style={s.soundRow} onPress={() => onSound(p)}><Icon name="music" size={13} /><Text style={s.soundT} numberOfLines={1}>{soundOf(p)}</Text></Pressable>
       </View>
       {open && <Comments post={p} onClose={() => setOpen(false)} onCount={setComments} />}
       {opts && <ReportSheet post={p} onClose={() => setOpts(false)} />}
@@ -202,7 +202,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   );
 });
 
-export function FeedScreen({ onUser, onSound, onDuet }: { onUser: (id: string) => void; onSound: (s: string) => void; onDuet?: () => void }) {
+export function FeedScreen({ onUser, onSound, onDuet }: { onUser: (id: string) => void; onSound: (p: Post) => void; onDuet?: () => void }) {
   const [me, setMe] = useState<string>();
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
   const [h, setH] = useState(0);

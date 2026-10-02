@@ -39,6 +39,10 @@ export interface MediaEdit {
   flipV?: boolean;
   overlays?: ObjOverlay[];
   fx?: VideoFx[];
+  /** "Use this sound": original video audio is muted and this sound plays in sync. */
+  soundId?: string;
+  soundUrl?: string;
+  soundTitle?: string;
 }
 
 export const NO_CROP: Inset = { t: 0, r: 0, b: 0, l: 0 };

@@ -8,7 +8,7 @@ import { supabase } from '../../lib/supabase';
 import { Card } from './FeedScreen';
 
 export function FullscreenPlayer({ posts, index, onClose, onRemoved, onUser, onSound }: {
-  posts: Post[]; index: number; onClose: () => void; onRemoved?: (id: string) => void; onUser?: (id: string) => void; onSound?: (s: string) => void;
+  posts: Post[]; index: number; onClose: () => void; onRemoved?: (id: string) => void; onUser?: (id: string) => void; onSound?: (p: Post) => void;
 }) {
   const [h, setH] = useState(0);
   const [me, setMe] = useState<string>();

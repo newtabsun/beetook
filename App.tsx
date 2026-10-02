@@ -22,7 +22,8 @@ import { GroupsScreen } from './src/features/social/GroupsScreen';
 import { MarketScreen } from './src/features/social/MarketScreen';
 import { UserProfileScreen } from './src/features/profile/UserProfileScreen';
 import { AuthScreen, useSession } from './src/features/auth/AuthScreen';
-import { SoundScreen } from './src/features/social/Sheets';
+import { SoundScreen, type PickedSound } from './src/features/sound/SoundScreen';
+import type { Post } from './src/lib/api';
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { Icon, type IconName } from './src/components/Icons';
 import type { PostMode } from './src/features/post/PostFlowScreen';
@@ -41,7 +42,8 @@ function Main({ userId }: { userId: string }) {
   const [feedKey, setFeedKey] = useState(0);
   const [viewUser, setViewUser] = useState<string | null>(null);
   const [chatPeer, setChatPeer] = useState<{ id: string; username: string | null; display_name: string | null } | null>(null);
-  const [sound, setSound] = useState<string | null>(null);
+  const [sound, setSound] = useState<Post | null>(null);
+  const [useSound, setUseSound] = useState<PickedSound | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [postMode, setPostMode] = useState<PostMode>('upload');
   const [captured, setCaptured] = useState<CapturedMedia | null>(null);
@@ -67,7 +69,7 @@ function Main({ userId }: { userId: string }) {
   let body;
   const back = () => setSub(null);
   if (liveRoom) body = <LiveRoomView room={liveRoom} onClose={() => setLiveRoom(null)} />;
-  else if (sound) body = <SoundScreen sound={sound} onBack={() => setSound(null)} onUser={(id) => { setSound(null); setViewUser(id); }} />;
+  else if (sound) body = <SoundScreen post={sound} onBack={() => setSound(null)} onUser={(id) => { setSound(null); setViewUser(id); }} onUse={(x) => { setUseSound(x); setSound(null); setCreateOpen(true); }} />;
   else if (viewUser) body = <UserProfileScreen userId={viewUser} onBack={() => setViewUser(null)} onUser={setViewUser} onMessage={(peer) => { setViewUser(null); setSound(null); setSub(null); setChatPeer(peer); setTab('inbox'); }} />;
   else if (sub === 'wallet') body = <WalletScreen onBack={back} />;
   else if (sub === 'groups') body = <GroupsScreen onBack={back} />;
@@ -95,9 +97,9 @@ function Main({ userId }: { userId: string }) {
         <BottomNav tab={tab} onTab={(t) => { if (t === 'post') return setCreateOpen(true); if (t === 'live') setLiveCreate(0); setChatReturn(null); setTab(t); }} />
       )}
       {createOpen && (
-        <CreateCamera onClose={() => setCreateOpen(false)}
+        <CreateCamera sound={useSound} onClearSound={() => setUseSound(null)} onClose={() => { setCreateOpen(false); setUseSound(null); }}
           onLive={() => { setCreateOpen(false); setLiveCreate((k) => k + 1); setTab('live'); }}
-          onMedia={(m) => { setCreateOpen(false); setCaptured(m); setPostMode(m.kind === 'photos' ? 'photo' : 'upload'); setPostKey((k) => k + 1); setTab('post'); }} />
+          onMedia={(m) => { setCreateOpen(false); setUseSound(null); setCaptured(m); setPostMode(m.kind === 'photos' ? 'photo' : 'upload'); setPostKey((k) => k + 1); setTab('post'); }} />
       )}
     </>
   );
