@@ -1,11 +1,11 @@
 // Marketplace mirroring the web reference; listings, market balance and escrow orders are all backed by Supabase RPCs.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Icon } from '../../components/Icons';
 import {
   amIAdmin, createMarketItem, deleteMarketItem, fetchMarket, fetchOrders, getMarketBalance, marketTransfer, myId, orderAction,
-  requestPurchase, runMarketTimers, sellerRating, subscribeTables, type MarketItem, type Order, type OrderAction, type OrderStatus,
+  requestPurchase, runMarketTimers, sendMessage, sellerRating, subscribeTables, type MarketItem, type Order, type OrderAction, type OrderStatus,
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
@@ -33,11 +33,23 @@ function PhotoSlider({ photos }: { photos: string[] }) {
   const { width } = useWindowDimensions();
   const w = Math.min(width, 430);
   const [i, setI] = useState(0);
+  const ref = useRef<ScrollView>(null);
+  const hold = useRef(0);
+  useEffect(() => {
+    if (photos.length < 2) return;
+    const t = setInterval(() => {
+      if (Date.now() < hold.current) return;
+      setI((c) => { const n = (c + 1) % photos.length; ref.current?.scrollTo({ x: n * w, animated: true }); return n; });
+    }, 3500);
+    return () => clearInterval(t);
+  }, [photos.length, w]);
   if (!photos.length) return <View style={{ width: w, height: w, backgroundColor: 'rgba(255,255,255,0.05)' }} />;
   return (
     <View>
-      <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
-        onMomentumScrollEnd={(e) => setI(Math.round(e.nativeEvent.contentOffset.x / w))}>
+      <ScrollView ref={ref} horizontal pagingEnabled showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
+        onScrollBeginDrag={() => { hold.current = Date.now() + 6000; }}
+        onMomentumScrollEnd={(e) => { hold.current = Date.now() + 6000; setI(Math.round(e.nativeEvent.contentOffset.x / w)); }}
+        onScroll={(e) => { const n = Math.round(e.nativeEvent.contentOffset.x / w); if (n !== i) setI(n); }} scrollEventThrottle={64}>
         {photos.map((p) => <Image key={p} source={{ uri: p }} style={{ width: w, height: w }} resizeMode="cover" />)}
       </ScrollView>
       {photos.length > 1 && (
@@ -120,7 +132,7 @@ function NewListing({ onDone }: { onDone: () => void }) {
       <RichTextInput label="Description" multiline value={desc} onChange={setDesc} placeholder="Description (condition, size…)" />
       <PriceTriple etb={etb} setEtb={setEtb} />
       <View style={s.iconIn}><Icon name="phone" size={16} color={PH} /><TextInput value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="+251 9XX XXX XXX" placeholderTextColor={PH} style={s.iconInT} /></View>
-      <View style={s.iconIn}><Icon name="globe" size={16} color={PH} /><TextInput value={address} onChangeText={setAddress} placeholder="Address (city, area)" placeholderTextColor={PH} style={s.iconInT} /></View>
+      <View style={s.iconIn}><Icon name="mapPin" size={16} color={PH} /><TextInput value={address} onChangeText={setAddress} placeholder="Address (city, area)" placeholderTextColor={PH} style={s.iconInT} /></View>
       <View style={s.rowBox}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="car" size={16} color={A} /><Text style={s.rowT}>Delivery</Text></View>
         <View style={s.yn}>
@@ -148,6 +160,10 @@ function NewListing({ onDone }: { onDone: () => void }) {
     </View>
   );
 }
+
+type BuyFilter = 'pending' | 'completed' | 'cancelled';
+const isCancelled = (o: Order) => o.status === 'cancelled' || o.history[o.history.length - 1]?.status === 'cancelled';
+const buyGroup = (o: Order): BuyFilter => (isCancelled(o) ? 'cancelled' : o.status === 'completed' ? 'completed' : 'pending');
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   requested: 'Waiting for seller', accepted: 'Accepted', shipped: 'Shipped', completed: 'Completed',
@@ -216,7 +232,9 @@ function OrderCard({ o, role, admin, onDone }: { o: Order; role: 'buyer' | 'sell
         <View style={{ flex: 1 }}>
           <RichTextView html={o.item_title} style={s.cardT} numberOfLines={1} />
           <Text style={s.seller}>{o.price.toLocaleString('en-US')} coins · {role === 'seller' ? `Buyer: ${o.buyerName}` : `Seller: ${o.sellerName}`}</Text>
-          <Text style={s.status}>{STATUS_LABEL[o.status]}</Text>
+          {isCancelled(o)
+            ? <Text style={[s.status, { color: '#FCA5A5', backgroundColor: 'rgba(239,68,68,0.15)' }]}>Cancelled · ግብይቱ ሙሉ በሙሉ ተቋርጧል</Text>
+            : <Text style={[s.status, o.status === 'completed' && { color: '#6EE7B7', backgroundColor: 'rgba(16,185,129,0.15)' }]}>{STATUS_LABEL[o.status]}</Text>}
         </View>
       </View>
       {role === 'seller' && !!o.message && <View style={s.msgBox}><Text style={{ color: '#fff', fontSize: 12 }}><Text style={{ color: A, fontWeight: '800' }}>Buyer message: </Text>{o.message}</Text></View>}
@@ -224,7 +242,7 @@ function OrderCard({ o, role, admin, onDone }: { o: Order; role: 'buyer' | 'sell
         {o.history.map((h, k) => <Text key={k} style={s.tl}><Text style={{ color: '#fff', fontWeight: '800' }}>{STATUS_LABEL[h.status]}</Text> · {new Date(h.at).toLocaleString()}{h.note ? ` — ${h.note}` : ''}</Text>)}
       </View>
       <View style={s.actions}>
-        {role === 'buyer' && o.status === 'requested' && <B tone="ghost" label="Cancel request" onPress={() => void act('cancel')} />}
+        {role === 'buyer' && o.status === 'requested' && !isCancelled(o) && <B tone="ghost" label="Cancel request" onPress={() => void act('cancel')} />}
         {role === 'seller' && o.status === 'requested' && <><B label="Accept" onPress={() => void act('accept')} /><B tone="ghost" label="Decline" onPress={() => void act('decline')} /></>}
         {role === 'seller' && o.status === 'accepted' && <B label="Shipped" onPress={() => void act('ship')} />}
         {role === 'buyer' && o.status === 'shipped' && <><B tone="ok" label="Received" onPress={() => void act('confirm')} /><B tone="ghost" label="Report issue" onPress={() => setDisputing(!disputing)} /></>}
@@ -266,6 +284,16 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
   const [topUp, setTopUp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rating, setRating] = useState<{ avg: number; count: number } | null>(null);
+  const [compose, setCompose] = useState(false);
+  const [sent, setSent] = useState(false);
+  const name = l.seller ?? 'seller';
+  const item = richToPlain(l.title).trim();
+  const inquiry = `Hello, ${name} I am interested in buying the '${item}' for ${coins(l.price_etb)} coins. Is it still available?\nሰላም፣ ${name} '${item}' በ (${coins(l.price_etb)} ሳንቲሞች) የመግዛት ፍላጎት አለኝ። አሁንም አለ?`;
+  const [msg, setMsg] = useState(inquiry);
+  const sendInbox = async () => {
+    setBusy(true); setErr('');
+    try { await sendMessage(l.user_id, msg); setSent(true); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
   useEffect(() => { sellerRating(l.user_id).then(setRating).catch(() => undefined); }, [l.user_id]);
   const buy = async () => {
     setBusy(true); setErr('');
@@ -283,14 +311,32 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
         <Text style={s.sub}>≈ {fmt(l.price_etb)} ETB · {fmt((l.price_etb * COINS_PER_ETB) / COINS_PER_USDT, 4)} USDT</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <DeliveryBadge on={l.delivery} />
-          {!!l.address && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="globe" size={14} color={A} /><Text style={s.addr}>{l.address}</Text></View>}
+          {!!l.address && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="mapPin" size={14} color={A} /><Text style={s.addr}>{l.address}</Text></View>}
         </View>
         <RichTextView html={l.title} style={[s.bigPrice, { fontSize: 18 }]} />
         {!!richToPlain(l.description ?? '') && <RichTextView html={l.description} style={s.desc} />}
-        {!mine && !!l.phone && (
-          <Pressable accessibilityLabel="Call seller" style={s.call} onPress={() => void Linking.openURL(`tel:${l.phone}`)}>
-            <Icon name="phone" size={16} color={A} /><Text style={s.callT}>Call</Text>
-          </Pressable>
+        {!mine && (
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {!!l.phone && (
+              <Pressable accessibilityLabel="Call seller" style={[s.call, { flex: 1 }]} onPress={() => void Linking.openURL(`tel:${l.phone}`)}>
+                <Icon name="phone" size={16} color={A} /><Text style={s.callT}>Call</Text>
+              </Pressable>
+            )}
+            <Pressable accessibilityLabel="Message seller in Inbox" style={[s.call, { flex: 1 }, compose && { borderColor: A }]} onPress={() => { setCompose(!compose); setSent(false); setMsg(inquiry); }}>
+              <Icon name="send" size={16} color={A} /><Text style={s.callT}>Inbox</Text>
+            </Pressable>
+          </View>
+        )}
+        {!mine && compose && (
+          <View style={s.sheet}>
+            <Text style={s.lbl}>Message to {l.seller ?? 'seller'} · sent to Inbox</Text>
+            <TextInput value={msg} onChangeText={(v) => { setMsg(v.slice(0, 1000)); setSent(false); }} multiline accessibilityLabel="Message to seller"
+              style={[s.input, { minHeight: 110, textAlignVertical: 'top' }]} />
+            {sent ? <Text style={{ color: '#6EE7B7', fontSize: 12, fontWeight: '700' }}>✓ Sent to {l.seller ?? 'seller'}'s Inbox — continue the chat in Inbox</Text> : null}
+            <Pressable style={[s.cta, (busy || !msg.trim()) && { opacity: 0.5 }]} disabled={busy || !msg.trim()} onPress={() => void sendInbox()}>
+              {busy ? <ActivityIndicator color="#000" /> : <Text style={s.ctaT}>Send</Text>}
+            </Pressable>
+          </View>
         )}
         <Text style={s.sub}>Seller: {l.seller}{rating && rating.count > 0 ? `  ★ ${Number(rating.avg).toFixed(1)} (${rating.count})` : ''}</Text>
         <View style={s.escrow}>
@@ -334,6 +380,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [bf, setBf] = useState<BuyFilter>('pending');
 
   const load = useCallback(async () => {
     try {
@@ -408,14 +455,31 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
                     <View style={{ padding: 8, gap: 2 }}>
                       <RichTextView html={l.title} style={s.cardT} numberOfLines={1} />
                       <Text style={s.price}>{coins(l.price_etb)} coins</Text>
-                      {!!l.address && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="globe" size={11} color="rgba(255,255,255,0.55)" /><Text numberOfLines={1} style={s.seller}>{l.address}</Text></View>}
+                      {!!l.address && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Icon name="mapPin" size={11} color="rgba(255,255,255,0.55)" /><Text numberOfLines={1} style={s.seller}>{l.address}</Text></View>}
                       <View style={{ marginTop: 4, flexDirection: 'row' }}><DeliveryBadge on={l.delivery} /></View>
                     </View>
                   </Pressable>
                 ))}
               </View>
             )}
-            {items !== null && tab === 'purchases' && (buys.length === 0 ? <Text style={s.empty}>Nothing yet</Text> : buys.map((o) => <OrderCard key={o.id} o={o} role="buyer" admin={admin} onDone={() => void load()} />))}
+            {items !== null && tab === 'purchases' && (
+              <View style={{ gap: 12 }}>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {([['pending', 'Pending'], ['completed', 'Completed'], ['cancelled', 'Cancelled']] as const).map(([k, lb]) => {
+                    const n = buys.filter((o) => buyGroup(o) === k).length;
+                    return (
+                      <Pressable key={k} accessibilityLabel={`${lb} purchases`} onPress={() => setBf(k)} style={[s.chipF, bf === k && s.chipFOn]}>
+                        <Text style={[s.chipFT, bf === k && { color: '#000' }]}>{lb}</Text>
+                        <View style={[s.cnt, bf === k && { backgroundColor: 'rgba(0,0,0,0.2)' }]}><Text style={[s.cntT, bf === k && { color: '#000' }]}>{n}</Text></View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                {buys.filter((o) => buyGroup(o) === bf).length === 0
+                  ? <Text style={s.empty}>No {bf} purchases</Text>
+                  : buys.filter((o) => buyGroup(o) === bf).map((o) => <OrderCard key={o.id} o={o} role="buyer" admin={admin} onDone={() => void load()} />)}
+              </View>
+            )}
             {items !== null && tab === 'listings' && (mine.length === 0 && sales.length === 0 ? <Text style={s.empty}>Nothing yet</Text> : [...mine.map((l) => (
               <View key={l.id} style={{ gap: 8 }}>
               <View style={s.mineRow}>
@@ -509,5 +573,10 @@ const s = StyleSheet.create({
   timeline: { marginTop: 8, borderLeftWidth: 1, borderColor: 'rgba(255,255,255,0.15)', paddingLeft: 12, gap: 2 },
   tl: { color: 'rgba(255,255,255,0.6)', fontSize: 11 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  chipF: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 34, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(255,255,255,0.04)' },
+  chipFOn: { backgroundColor: A, borderColor: A },
+  chipFT: { color: 'rgba(255,255,255,0.75)', fontSize: 12, fontWeight: '800' },
+  cnt: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
+  cntT: { color: '#fff', fontSize: 10, fontWeight: '800' },
   sheet: { gap: 8, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.05)', padding: 12 },
 });
