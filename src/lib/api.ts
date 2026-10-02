@@ -103,14 +103,15 @@ export async function fetchCommentCount(postId: string): Promise<number> {
 
 /** Uploads a local file (photos are resized/compressed first). Remote URLs are returned as-is. */
 /** Uploads a picked audio file to the media bucket and returns its public URL. */
-export async function uploadAudio(uri: string, name?: string): Promise<string> {
+export async function uploadAudio(uri: string, name?: string, file?: Blob | null): Promise<string> {
+  if (/^https?:/.test(uri)) return uri;
   const me = await uid();
-  const res = await fetch(uri);
-  const buf = await res.arrayBuffer();
+  const res = file ? null : await fetch(uri);
+  const buf = file ? await file.arrayBuffer() : await res!.arrayBuffer();
   if (!buf.byteLength) throw new Error('The audio file is empty. Please choose it again.');
-  const head = res.headers.get('content-type')?.split(';')[0].trim() ?? '';
+  const head = (file?.type || res?.headers.get('content-type'))?.split(';')[0].trim() ?? '';
   const ext = (name?.match(/\.([a-z0-9]{2,4})$/i)?.[1] ?? (head.includes('wav') ? 'wav' : head.includes('ogg') ? 'ogg' : head.includes('mp4') || head.includes('aac') ? 'm4a' : 'mp3')).toLowerCase();
-  const type = head.startsWith('audio/') ? head : ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg';
+  const type = ext === 'm4a' || ext === 'aac' || head === 'audio/x-m4a' ? 'audio/mp4' : head.startsWith('audio/') ? head : ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg';
   const path = `${me}/audio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   must(await supabase.storage.from(BUCKET).upload(path, buf, { contentType: type, upsert: false }));
   return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;

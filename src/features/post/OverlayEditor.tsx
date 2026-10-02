@@ -5,6 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
 import { notify } from '../../lib/notify';
 import { useAudible } from '../../lib/media';
+import { uploadAudio } from '../../lib/api';
 import { useSlideshowAudio } from '../../lib/slideAudio';
 import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { showConfirm } from '../../components/DialogHost';
@@ -130,9 +131,17 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
     const r = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
     if (r.canceled || !r.assets?.length) return;
     const a = r.assets[0];
-    set({ soundUrl: a.uri, soundTitle: a.name, soundId: undefined, muted: false });
-    setAudioPaused(false);
-    notify(`Audio added: ${a.name}`);
+    // Upload right away so the editor, preview, feed and "Use this sound" all play the same https file
+    // (the path that already works for sounds taken from feed videos).
+    notify('Uploading audio…');
+    try {
+      const url = await uploadAudio(a.uri, a.name, (a as { file?: Blob }).file ?? null);
+      set({ soundUrl: url, soundTitle: a.name, soundId: undefined, muted: false });
+      setAudioPaused(false);
+      notify(`Audio added: ${a.name}`);
+    } catch (e) {
+      notify('Audio upload failed', (e as Error).message);
+    }
   };
   const audioUrl = !isVideo ? edit.soundUrl ?? null : null;
   const [audioPaused, setAudioPaused] = useState(false);

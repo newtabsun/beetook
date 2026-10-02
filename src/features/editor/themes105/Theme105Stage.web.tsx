@@ -18,14 +18,17 @@ function letterbox(img: HTMLImageElement): HTMLCanvasElement {
   return c;
 }
 
-export function Theme105Stage({ sources, themeId, seconds, width, playing = true }: {
+export function Theme105Stage({ sources, themeId, seconds, width, playing = true, clock }: {
   sources: string[]; themeId: number; seconds: number; width: number; playing?: boolean;
+  /** External timeline (seconds); when given, the stage follows it (pause/seek shared with audio). */ clock?: { current: number };
 }) {
   const height = (width * CANVAS_H) / CANVAS_W;
   const ref = useRef<HTMLCanvasElement>(null);
   const frames = useRef<HTMLCanvasElement[]>([]);
   const st = useRef({ t: 0, playing, themeId, slide: Math.max(0.3, seconds) });
   st.current = { ...st.current, playing, themeId, slide: Math.max(0.3, seconds) };
+  const clk = useRef(clock);
+  clk.current = clock;
 
   useEffect(() => {
     let alive = true;
@@ -45,7 +48,8 @@ export function Theme105Stage({ sources, themeId, seconds, width, playing = true
     const loop = (now: number) => {
       const s = st.current;
       const n = sources.length;
-      if (s.playing && n > 0) s.t = (s.t + (now - prev) / 1000) % (s.slide * n);
+      if (clk.current && n > 0) s.t = clk.current.current % (s.slide * n);
+      else if (s.playing && n > 0) s.t = (s.t + (now - prev) / 1000) % (s.slide * n);
       prev = now;
       const ctx = ref.current?.getContext('2d');
       if (ctx && n > 0) {

@@ -237,20 +237,46 @@ export function PostMedia({ kind, sources, edit, width, height, active = true }:
   return <PhotoSlideshow sources={sources} edit={edit} width={width} height={height} active={active} />;
 }
 
-/** Photo post: every photo through the chosen theme, with the edit (filter/adjust/crop/text) and the looping soundtrack. */
+/** Photo post: every photo through the chosen theme with its soundtrack on one shared timeline
+ * (photos × seconds). Tap = pause/play, bottom bar drag = seek — same controls as real videos. */
 function PhotoSlideshow({ sources, edit, width, height, active }: { sources: string[]; edit?: MediaEdit; width: number; height: number; active: boolean }) {
   const url = edit?.soundUrl && /^https?:/.test(edit.soundUrl) ? edit.soundUrl : null;
   const audible = useAudible(!!url && active);
   const [soundOn, setSoundOn] = useSound();
-  useSlideshowAudio(url, audible, !soundOn || !!edit?.muted);
+  const [paused, setPaused] = useState(false);
+  const run = active && !paused;
+  const seekAudio = useSlideshowAudio(url, audible && !paused, !soundOn || !!edit?.muted);
+  const dur = Math.max(0.3, edit?.seconds ?? 2) * Math.max(1, sources.length);
+  const clock = useRef(0);
+  const [now, setNow] = useState(0);
+  const runRef = useRef(run);
+  runRef.current = run;
+  useEffect(() => {
+    let prev = Date.now();
+    const t = setInterval(() => {
+      const n = Date.now();
+      if (runRef.current) { clock.current = (clock.current + (n - prev) / 1000) % dur; setNow(clock.current); }
+      prev = n;
+    }, 50);
+    return () => clearInterval(t);
+  }, [dur]);
+  useEffect(() => { if (!active) setPaused(false); }, [active]);
+  const seek = (t: number) => { clock.current = t; setNow(t); seekAudio(t); };
   const w = Math.max(width, (height * 720) / 1280);
+  const big = width > 120;
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    (window as unknown as { __slideshow?: unknown }).__slideshow = active ? { t: clock.current, dur, paused, slide: Math.floor(clock.current / Math.max(0.3, edit?.seconds ?? 2)) } : (window as unknown as { __slideshow?: unknown }).__slideshow;
+  }
   return (
-    <EditedFrame edit={edit} width={width} height={height} ui={url && width > 120 ? (
-      <Pressable testID="slideshow-sound" accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
-        <Icon name={soundOn ? 'volume' : 'mute'} size={16} />
-      </Pressable>
-    ) : undefined}>
-      <Theme105Stage sources={sources} themeId={edit?.themeId ?? DEFAULT_THEME_ID} seconds={edit?.seconds ?? 2} width={w} playing={active} />
+    <EditedFrame edit={edit} width={width} height={height} ui={big ? (<>
+      <Controls width={width} now={now} dur={dur} paused={paused} onToggle={() => setPaused((p) => !p)} onSeek={seek} tap />
+      {url && (
+        <Pressable testID="slideshow-sound" accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
+          <Icon name={soundOn ? 'volume' : 'mute'} size={16} />
+        </Pressable>
+      )}
+    </>) : undefined}>
+      <Theme105Stage sources={sources} themeId={edit?.themeId ?? DEFAULT_THEME_ID} seconds={edit?.seconds ?? 2} width={w} playing={run} clock={clock} />
     </EditedFrame>
   );
 }

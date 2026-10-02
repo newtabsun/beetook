@@ -5,7 +5,8 @@ import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-au
 import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 
-export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean) {
+/** Returns seek(t): moves the soundtrack to t seconds (wrapped to its length). */
+export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean): (t: number) => void {
   const web = Platform.OS === 'web';
   const player = useAudioPlayer(web ? null : url);
   const status = useAudioPlayerStatus(player);
@@ -42,4 +43,8 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
     } catch { /* released */ }
   }, [web, url, playing, muted, player, loaded]);
   useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
+  return (t: number) => {
+    if (web) { const a = el.current; if (a) { const d = a.duration; a.currentTime = d && isFinite(d) ? t % d : t; } return; }
+    try { const d = player.duration; void player.seekTo(d ? t % d : t); } catch { /* released */ }
+  };
 }
