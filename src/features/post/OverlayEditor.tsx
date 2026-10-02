@@ -6,7 +6,7 @@ import { useAudioPlayer } from 'expo-audio';
 import { useEffect, useRef, useState } from 'react';
 import { notify } from '../../lib/notify';
 import { useAudible } from '../../lib/media';
-import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { showConfirm } from '../../components/DialogHost';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, richToPlain } from '../../components/RichText';
@@ -69,6 +69,39 @@ function SpeedSlider({ value, onChange }: { value: number; onChange: (v: number)
 }
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
 
+/** Looping slideshow soundtrack. Web uses a real <audio> element (blob/file URIs, autoplay retry); native uses expo-audio. */
+function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean) {
+  const web = Platform.OS === 'web';
+  const player = useAudioPlayer(web ? null : url);
+  const el = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (!web || !url) return;
+    const a = new Audio(url);
+    a.loop = true; a.volume = 1; a.preload = 'auto';
+    el.current = a;
+    return () => { a.pause(); a.removeAttribute('src'); a.load(); el.current = null; };
+  }, [web, url]);
+  useEffect(() => {
+    if (web) {
+      const a = el.current;
+      if (!a) return;
+      a.muted = muted;
+      if (!playing) { a.pause(); return; }
+      const retry = () => { void a.play().catch(() => undefined); };
+      a.play().catch(() => {
+        // Autoplay blocked: start on the next user gesture.
+        document.addEventListener('pointerdown', retry, { once: true });
+      });
+      return () => document.removeEventListener('pointerdown', retry);
+    }
+    try {
+      player.loop = true; player.volume = 1; player.muted = muted;
+      if (playing && url) player.play(); else player.pause();
+    } catch { /* released */ }
+  }, [web, url, playing, muted, player]);
+  useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
+}
+
 function confirmDiscard(onYes: () => void) {
   void showConfirm({ title: 'Discard edits?', message: 'Discard edits and go back to the camera?', ok: 'Discard', cancel: 'Keep editing', destructive: true })
     .then((y) => { if (y) onYes(); });
@@ -130,16 +163,16 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
     const r = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
     if (r.canceled || !r.assets?.length) return;
     const a = r.assets[0];
-    set({ soundUrl: a.uri, soundTitle: a.name, soundId: undefined });
+    set({ soundUrl: a.uri, soundTitle: a.name, soundId: undefined, muted: false });
+    setAudioPaused(false);
+    notify(`Audio added: ${a.name}`);
   };
   const audioUrl = !isVideo ? edit.soundUrl ?? null : null;
-  const player = useAudioPlayer(audioUrl);
-  const audible = useAudible(!!audioUrl && !details);
-  useEffect(() => { try { player.loop = true; } catch { /* released */ } }, [player]);
-  useEffect(() => {
-    try { if (audible && audioUrl) player.play(); else player.pause(); } catch { /* released */ }
-  }, [audible, audioUrl, player]);
-  useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
+  const [audioPaused, setAudioPaused] = useState(false);
+  const audioMuted = !isVideo && !!edit.muted;
+  // Plays in the editor (incl. fullscreen) and the final post preview; silent on caption/audience steps.
+  const audible = useAudible(!!audioUrl && !audioPaused && (step === 0 || step === 3));
+  useSlideshowAudio(audioUrl, audible, audioMuted);
 
   const open = (t: Tool) => { setSnap(post.edit); setTool(t); };
   const keep = () => setTool(null);
@@ -205,7 +238,15 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
         {isVideo ? (
           <Pressable accessibilityLabel="Sound" onPress={() => open('audio')} style={st.round}><Icon name={edit.muted ? 'mute' : 'volume'} size={18} /></Pressable>
         ) : (
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+          {!!audioUrl && (
+            <Pressable testID="audio-badge" accessibilityLabel={audioMuted ? 'Unmute audio' : 'Mute audio'} onPress={() => set({ muted: !edit.muted })} style={st.speed}>
+              <Icon name={audioMuted || audioPaused ? 'mute' : 'volume'} size={14} />
+              <Text style={st.speedT} numberOfLines={1}>{(edit.soundTitle ?? 'Audio').slice(0, 12)}</Text>
+            </Pressable>
+          )}
           <View testID="speed-indicator" style={st.speed}><Icon name="gauge" size={14} /><Text style={st.speedT}>{Math.round(20 / (edit.seconds ?? 2)) / 10}x</Text></View>
+          </View>
         )}
       </View>
       {!!toast && <View pointerEvents="none" style={st.toast}><Text style={st.toastT}>{toast}</Text></View>}
@@ -259,7 +300,9 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
             {tool === 'audio' && !isVideo && (
               <View style={st.row}>
                 <Chip on={false} label={edit.soundUrl ? 'Change audio' : 'Choose audio file'} onPress={() => void pickAudio()} />
-                {!!edit.soundUrl && <Chip on label={`♪ ${edit.soundTitle ?? 'Audio'}`} onPress={() => undefined} />}
+                {!!edit.soundUrl && <Chip on label={`♪ ${edit.soundTitle ?? 'Audio'}`} onPress={() => setAudioPaused((p) => !p)} />}
+                {!!edit.soundUrl && <Chip on={!audioPaused} label={audioPaused ? 'Play' : 'Pause'} onPress={() => setAudioPaused((p) => !p)} />}
+                {!!edit.soundUrl && <Chip on={audioMuted} label={audioMuted ? 'Unmute' : 'Mute'} onPress={() => set({ muted: !edit.muted })} />}
                 {!!edit.soundUrl && <Chip on={false} label="Remove" onPress={() => set({ soundUrl: undefined, soundTitle: undefined, soundId: undefined })} />}
               </View>
             )}
