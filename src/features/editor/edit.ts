@@ -43,6 +43,8 @@ export interface MediaEdit {
   soundId?: string;
   soundUrl?: string;
   soundTitle?: string;
+  /** Seconds of the sound used (= recorded video length); playback stops the sound here. */
+  soundDuration?: number;
 }
 
 export const NO_CROP: Inset = { t: 0, r: 0, b: 0, l: 0 };

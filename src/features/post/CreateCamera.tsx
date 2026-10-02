@@ -57,7 +57,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
   onMedia: (m: CapturedMedia) => void; onLive: () => void; onClose: () => void; sound?: PickedSound | null; onClearSound?: () => void;
 }) {
   const music = useAudioPlayer(sound?.url ?? null);
-  useEffect(() => { try { music.pause(); music.loop = true; } catch { /* noop */ } }, [music]);
+  useEffect(() => { try { music.pause(); music.loop = false; } catch { /* noop */ } }, [music]);
   useEffect(() => () => { try { music.pause(); } catch { /* released */ } }, [music]);
   const cam = useRef<CameraView>(null);
   const [perm, askPerm] = useCameraPermissions();
@@ -78,6 +78,8 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
   const webRec = useRef<MediaRecorder | null>(null);
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
   const ready = useRef<(() => void) | null>(null);
+  const maxSecs = (): number => (sound && music.duration > 0.5 ? Math.min(MAX_VIDEO_SECONDS, music.duration) : MAX_VIDEO_SECONDS);
+  const recLen = (): number => Math.min(maxSecs(), (Date.now() - startedAt.current) / 1000);
 
   useEffect(() => { if (phase.current === 'idle') setCamMode(mode); }, [mode]);
   useEffect(() => () => { if (tick.current) clearInterval(tick.current); }, []);
@@ -120,7 +122,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
     tick.current = setInterval(() => {
       const s = (Date.now() - startedAt.current) / 1000;
       setSecs(s);
-      if (s >= MAX_VIDEO_SECONDS) finishStop();
+      if (s >= maxSecs()) finishStop();
     }, 200);
     if (stopWanted.current) stopRec();
   };
@@ -133,12 +135,13 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
       await wait;
     }
     if (!cam.current) throw new Error('Camera is not ready yet.');
-    const p = cam.current.recordAsync({ maxDuration: MAX_VIDEO_SECONDS });
+    const p = cam.current.recordAsync({ maxDuration: Math.ceil(maxSecs()) });
     begin();
     const v = await p;
+    const len = recLen();
     if (hold) setCamMode('picture');
     if (!v?.uri) throw new Error('No video was saved.');
-    onMedia({ kind: 'video', sources: [v.uri], edit: edit() });
+    onMedia({ kind: 'video', sources: [v.uri], edit: edit(sound ? { soundDuration: len } : undefined) });
   };
 
   const recordWeb = async () => {
@@ -160,11 +163,12 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
     webRec.current = rec;
     rec.start(250);
     begin();
-    try { await done; } finally { audio?.getTracks().forEach((t) => t.stop()); webRec.current = null; }
+    let len = 0;
+    try { await done; len = recLen(); } finally { audio?.getTracks().forEach((t) => t.stop()); webRec.current = null; }
     const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
     if (!blob.size) throw new Error('No video was captured.');
     // The recorder captures the raw stream; flipH reproduces the mirrored preview the user saw.
-    onMedia({ kind: 'video', sources: [URL.createObjectURL(blob)], edit: edit(web.mirrored ? { flipH: true } : undefined) });
+    onMedia({ kind: 'video', sources: [URL.createObjectURL(blob)], edit: edit({ ...(web.mirrored ? { flipH: true } : {}), ...(sound ? { soundDuration: len } : {}) }) });
   };
 
   const startRec = async (hold: boolean) => {
@@ -230,7 +234,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
 
       <View style={s.top}>
         <Pressable accessibilityLabel="Close" onPress={onClose} disabled={recording} style={s.close}><Icon name="x" size={22} /></Pressable>
-        {recording && <View style={s.rec}><View style={s.recDot} /><Text style={s.recT}>{fmt(secs)} / {fmt(MAX_VIDEO_SECONDS)}</Text></View>}
+        {recording && <View style={s.rec}><View style={s.recDot} /><Text style={s.recT}>{fmt(secs)} / {fmt(maxSecs())}</Text></View>}
         {sound ? (
           <Pressable testID="camera-sound-chip" onPress={recording ? undefined : onClearSound} style={s.soundChip}>
             <Icon name="music" size={13} color="#000" /><Text numberOfLines={1} style={s.soundChipT}>{sound.title}</Text>{!recording && <Icon name="x" size={12} color="#000" />}
@@ -293,7 +297,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
               <Circle cx={48} cy={48} r={RING_R} stroke={recording ? 'rgba(255,255,255,0.35)' : '#fff'} strokeWidth={5} fill="none" />
               {recording && (
                 <Circle cx={48} cy={48} r={RING_R} stroke="#FF2D55" strokeWidth={5} fill="none" strokeLinecap="round"
-                  strokeDasharray={`${RING_C}`} strokeDashoffset={RING_C * (1 - Math.min(1, secs / MAX_VIDEO_SECONDS))} transform="rotate(-90 48 48)" />
+                  strokeDasharray={`${RING_C}`} strokeDashoffset={RING_C * (1 - Math.min(1, secs / maxSecs()))} transform="rotate(-90 48 48)" />
               )}
             </Svg>
             <View style={[s.shutterIn, mode === 'video' && s.shutterRec, recording && s.shutterStop]} />
