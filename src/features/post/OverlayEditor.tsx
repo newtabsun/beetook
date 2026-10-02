@@ -63,6 +63,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   const [dur, setDur] = useState(0);
   const [fxDur, setFxDur] = useState(0.8);
   const [toast, setToast] = useState('');
+  const [pv, setPv] = useState({ w: 0, h: 0 });
   const [cat, setCat] = useState(THEMES_105.find((t) => t.id === edit.themeId)?.cat ?? THEME105_CATS[0]);
   const touch = useRef({ x: 0, y: 0 });
   const ov = useOverlays(edit, set, sel, setSel, now, dur);
@@ -216,11 +217,24 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
               {step === 2 && <PostOptionsPanel part="audience" value={opts} onChange={(o) => update((x) => ({ ...x, options: o }))} captionHtml={post.captionHtml ?? post.caption} />}
             </ScrollView>
           ) : (
-            <View style={{ flex: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
-              {isVideo ? <EditedVideo sound uri={post.sources[0]} edit={edit} width={W} height={H} />
-                : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing /></EditedFrame>}
-              <View pointerEvents="none" style={st.pvCap}>
-                <Text style={[st.title, { fontSize: 14 }]} numberOfLines={4}>{post.caption}</Text>
+            <View style={{ flex: 1 }}>
+              <View testID="final-preview-area" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: 10 }}
+                onLayout={(e) => { const { width: w, height: h } = e.nativeEvent.layout; if (w !== pv.w || h !== pv.h) setPv({ w, h }); }}>
+                {pv.w > 0 && (() => {
+                  // Same frame (W×H) as the editor and feed, uniformly scaled to fit — nothing cut, nothing covered.
+                  const k = Math.min(pv.w / W, (pv.h - 10) / H);
+                  return (
+                    <View testID="final-preview" style={{ width: W * k, height: H * k, borderRadius: 12, overflow: 'hidden', backgroundColor: '#000' }}>
+                      <View style={{ position: 'absolute', width: W, height: H, left: (W * k - W) / 2, top: (H * k - H) / 2, transform: [{ scale: k }] }}>
+                        {isVideo ? <EditedVideo sound uri={post.sources[0]} edit={edit} width={W} height={H} />
+                          : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing /></EditedFrame>}
+                      </View>
+                    </View>
+                  );
+                })()}
+              </View>
+              <View style={st.pvCap}>
+                <Text style={[st.title, { fontSize: 14 }]} numberOfLines={2}>{post.caption}</Text>
                 <Text style={st.muted}>{scheduleAt ? `Scheduled · ${opts.scheduleAt}` : 'Posts now'}</Text>
               </View>
             </View>
@@ -251,7 +265,7 @@ const st = StyleSheet.create({
   dots: { flexDirection: 'row', gap: 6, paddingHorizontal: 16, paddingTop: 10 },
   dot: { flex: 1, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.2)' },
   miniPv: { alignItems: 'center', gap: 6 },
-  pvCap: { position: 'absolute', left: 14, right: 70, bottom: 16, gap: 4 },
+  pvCap: { paddingHorizontal: 16, paddingTop: 8, gap: 2 },
   flowFoot: { padding: 16, paddingBottom: 28, gap: 8 },
   scrimTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 120, backgroundColor: 'rgba(0,0,0,0.3)' },
   scrimBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 120, backgroundColor: 'rgba(0,0,0,0.3)' },
