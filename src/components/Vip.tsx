@@ -88,10 +88,35 @@ function LivePulse({ size }: { size: number }) {
   );
 }
 
+/** Soft double ripple + glowing ring shown while a seated user is speaking. */
+function SpeakRing({ size }: { size: number }) {
+  const t = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const a = Animated.loop(Animated.timing(t, { toValue: 1, duration: 1100, easing: Easing.out(Easing.quad), isInteraction: false, useNativeDriver: Platform.OS !== 'web' }));
+    a.start();
+    return () => a.stop();
+  }, [t]);
+  const bw = Math.max(2, Math.round(size / 20));
+  const box = { position: 'absolute' as const, left: -bw - 2, top: -bw - 2, width: size + (bw + 2) * 2, height: size + (bw + 2) * 2, borderRadius: size, borderWidth: bw, borderColor: '#34D399' };
+  const wave = (d: number) => {
+    const p = Animated.modulo(Animated.add(t, d), 1);
+    return { opacity: p.interpolate({ inputRange: [0, 1], outputRange: [0.75, 0] }), transform: [{ scale: p.interpolate({ inputRange: [0, 1], outputRange: [1, 1.45] }) }] };
+  };
+  return (
+    <>
+      <Animated.View testID="speak-ring" pointerEvents="none" style={[box, wave(0)]} />
+      <Animated.View pointerEvents="none" style={[box, wave(0.5)]} />
+      <View pointerEvents="none" style={[box, { shadowColor: '#34D399', shadowOpacity: 0.9, shadowRadius: 8 }]} />
+    </>
+  );
+}
+
 /** Avatar with web-identical VIP ring (padding = max(2, size/20)) + live ring/LIVE label or online dot. */
-export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip, status = true }: { userId?: string | null; uri?: string | null; name?: string | null; size: number; color?: string; vip?: boolean; status?: boolean }) {
+export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip, status = true, liveBadge = true, speaking = false }: { userId?: string | null; uri?: string | null; name?: string | null; size: number; color?: string; vip?: boolean; status?: boolean; liveBadge?: boolean; speaking?: boolean }) {
   const fetched = useIsVip(vip === undefined ? userId : null);
-  const { online, room } = useUserStatus(status ? userId : null);
+  const st = useUserStatus(status ? userId : null);
+  const online = st.online;
+  const room = liveBadge ? st.room : null;
   const on = vip ?? fetched;
   const pad = on ? Math.max(2, Math.round(size / 20)) : 0;
   const inner = size - pad * 2;
@@ -104,6 +129,7 @@ export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip, sta
   const avatar = (
     <View style={{ width: size, height: size }}>
       {room && <LivePulse size={size} />}
+      {speaking && <SpeakRing size={size} />}
       <View testID={on ? 'vip-ring' : undefined} style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
         {on && <Ring size={size} />}
         <View style={{ width: inner, height: inner, borderRadius: inner / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: uri ? '#0A0A0B' : color }}>

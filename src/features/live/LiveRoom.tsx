@@ -16,6 +16,7 @@ import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
 import { CarRacingScreen } from '../games/CarRacingScreen';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { useSpeaking } from './useSpeaking';
 
 /** Host's live camera preview for fullscreen video lives. */
 function HostCamera() {
@@ -74,8 +75,8 @@ function Toggle({ label, on, onPress }: { label: string; on: boolean; onPress: (
   );
 }
 
-const Avatar = ({ p, size, name }: { p?: MiniProfile; size: number; name?: string }) =>
-  <VipAvatar userId={p?.id} uri={p?.avatar_url} name={name ?? nameOf(p)} size={size} />;
+const Avatar = ({ p, size, name, speaking }: { p?: MiniProfile; size: number; name?: string; speaking?: boolean }) =>
+  <VipAvatar userId={p?.id} uri={p?.avatar_url} name={name ?? nameOf(p)} size={size} liveBadge={false} speaking={speaking} />;
 
 export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
   const [me, setMe] = useState('');
@@ -150,6 +151,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const hasMic = isHost || onSeat;
   const micOn = onSeat ? !seats[mySeat].muted : true;
   const camOn = onSeat ? !seats[mySeat].cam_off : true;
+  const speakingIds = useSpeaking(room.id, me, hasMic && micOn && !(state?.paused ?? false));
   const comments = state?.allow_comments ?? true;
   const giftsOn = state?.allow_gifts ?? true;
   const paused = state?.paused ?? false;
@@ -275,7 +277,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
             <View style={[s.pill, { position: 'absolute', right: 4, top: 20 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
             <View style={isMe && mode === 'video' && !x.cam_off ? { position: 'absolute', right: 4, bottom: 26 } : undefined}>
-              {!(isMe && mode === 'video' && !x.cam_off) && <Avatar p={u} size={o.big ? 56 : 36} />}
+              {!(isMe && mode === 'video' && !x.cam_off) && <Avatar p={u} size={o.big ? 56 : 36} speaking={!x.muted && speakingIds.has(x.user_id)} />}
               {x.muted && <View style={[s.dot, { right: -2, backgroundColor: RED }]}><Icon name="micOff" size={10} /></View>}
               {mode === 'video' && x.cam_off && <View style={[s.dot, { left: -2, backgroundColor: 'rgba(255,255,255,0.8)' }]}><Icon name="videoOff" size={10} color="#000" /></View>}
             </View>
