@@ -156,7 +156,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   const audioMuted = !isVideo && !!edit.muted;
   // Plays in the editor (incl. fullscreen) and the final post preview; silent on caption/audience steps.
   const audible = useAudible(!!audioUrl && !audioPaused);
-  useSlideshowAudio(audioUrl, audible, audioMuted, edit.soundVolume ?? 1);
+  useSlideshowAudio(audioUrl, audible, audioMuted, edit.soundVolume ?? 1, !edit.soundDuration);
 
   const open = (t: Tool) => { setSnap(post.edit); setTool(t); };
   const keep = () => setTool(null);

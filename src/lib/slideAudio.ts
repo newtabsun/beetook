@@ -65,7 +65,7 @@ export function useAudioDebug(on: boolean): AudioDebug {
 }
 
 /** Returns seek(t): moves the soundtrack to t seconds (wrapped to its length). `volume` is 0–2. */
-export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean, volume = 1): (t: number) => void {
+export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean, volume = 1, loop = true): (t: number) => void {
   const web = Platform.OS === 'web';
   const player = useAudioPlayer(web ? null : url);
   const status = useAudioPlayerStatus(player);
@@ -84,7 +84,7 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
     if (!web || !url) return;
     const a = new Audio();
     a.crossOrigin = 'anonymous';
-    a.loop = true; a.preload = 'auto';
+    a.loop = loop; a.preload = 'auto';
     a.setAttribute('data-slide-audio', '');
     a.style.display = 'none';
     const on = (ev: string, fn: () => void) => a.addEventListener(ev, fn);
@@ -98,7 +98,7 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
     document.body.appendChild(a);
     el.current = a; current = a;
     return () => { a.pause(); a.removeAttribute('src'); a.load(); a.remove(); el.current = null; if (current === a) current = null; };
-  }, [web, url]);
+  }, [web, url, loop]);
   useEffect(() => {
     if (web) {
       const a = el.current;
@@ -128,10 +128,10 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
       return () => { alive = false; timers.forEach(clearTimeout); a.removeEventListener('canplay', start); document.removeEventListener('pointerdown', start); };
     }
     try {
-      player.loop = true; player.volume = Math.min(1, clampGain(volume)); player.muted = muted;
+      player.loop = loop; player.volume = Math.min(1, clampGain(volume)); player.muted = muted;
       if (playing && url && loaded) player.play(); else player.pause();
     } catch { /* released */ }
-  }, [web, url, playing, muted, volume, player, loaded]);
+  }, [web, url, playing, muted, volume, player, loaded, loop]);
   useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
   return (t: number) => {
     if (web) { const a = el.current; if (a) { const d = a.duration; a.currentTime = d && isFinite(d) ? t % d : t; } return; }

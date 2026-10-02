@@ -169,7 +169,7 @@ function MixVideo(props: VideoProps & { soundUrl: string }) {
   const [soundOn] = useSound(props.sound);
   const [userPaused, setUserPaused] = useState(false);
   const run = props.active !== false && !userPaused;
-  const seekAudio = useSlideshowAudio(soundUrl, run, !soundOn, edit?.soundVolume ?? 1);
+  const seekAudio = useSlideshowAudio(soundUrl, run, !soundOn, edit?.soundVolume ?? 1, !edit?.soundDuration);
   const last = useRef(-1);
   const sync = (now: number, dur: number) => {
     onProgress?.(now, dur);
@@ -264,7 +264,7 @@ function PhotoSlideshow({ sources, edit, width, height, active }: { sources: str
   const [soundOn, setSoundOn] = useSound();
   const [paused, setPaused] = useState(false);
   const run = active && !paused;
-  const seekAudio = useSlideshowAudio(url, audible && !paused, !soundOn || !!edit?.muted, edit?.soundVolume ?? 1);
+  const seekAudio = useSlideshowAudio(url, audible && !paused, !soundOn || !!edit?.muted, edit?.soundVolume ?? 1, !edit?.soundDuration);
   const dur = Math.max(0.3, edit?.seconds ?? 2) * Math.max(1, sources.length);
   const clock = useRef(0);
   const [now, setNow] = useState(0);
