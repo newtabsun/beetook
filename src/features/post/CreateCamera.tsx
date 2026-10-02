@@ -198,11 +198,12 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound, du
   };
 
   const upload = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: 35, quality: 1 });
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: MAX_THEME_PHOTOS, quality: 1 });
     if (r.canceled || !r.assets.length) return;
     const vid = r.assets.find((a) => a.type === 'video');
-    if (vid) onMedia({ kind: 'video', sources: [vid.uri], edit: edit() });
-    else onMedia({ kind: 'photos', sources: r.assets.map((a) => a.uri), edit: edit() });
+    if (vid) { onMedia({ kind: 'video', sources: [vid.uri], edit: edit() }); return; }
+    if (r.assets.length > MAX_THEME_PHOTOS) notify(`Only the first ${MAX_THEME_PHOTOS} photos were used`);
+    onMedia({ kind: 'photos', sources: r.assets.slice(0, MAX_THEME_PHOTOS).map((a) => a.uri), edit: edit() });
   };
 
   const useTheme = async (t: (typeof THEMES)[number]) => {
@@ -265,7 +266,6 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound, du
         <Side icon="flame" label="Flash" on={flash} onPress={() => setFlash((v) => !v)} />
         <Side icon="clock" label={timer ? `${timer}s` : 'Timer'} on={!!timer} onPress={() => setTimer((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))} />
         <Side icon="sparkles" label="Filters" on={panel === 'filters'} onPress={() => setPanel((p) => (p === 'filters' ? 'none' : 'filters'))} />
-        <Side icon="layers" label="Themes" on={panel === 'themes'} onPress={() => setPanel((p) => (p === 'themes' ? 'none' : 'themes'))} />
       </View>
 
       {count > 0 && <Text style={s.count}>{count}</Text>}

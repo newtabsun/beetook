@@ -13,6 +13,7 @@
     "expo-audio": "~57.0.5",
     "expo-camera": "~57.0.6",
     "expo-clipboard": "~57.0.2",
+    "expo-document-picker": "~14.0.8",
     "expo-image-manipulator": "~57.0.20",
     "expo-image-picker": "~57.0.20",
     "expo-status-bar": "~57.0.1",

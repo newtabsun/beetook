@@ -8,6 +8,7 @@ const PATHS = {
   music: ['M9 18V5l12-2v13'],
   search: ['m21 21-4.3-4.3'],
   plus: ['M5 12h14', 'M12 5v14'],
+  copy: ['M8 8h12v12H8z', 'M4 16V4h12'],
   minus: ['M5 12h14'],
   more: [],
   eye: ['M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z'],

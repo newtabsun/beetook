@@ -1,7 +1,12 @@
 // Full-screen overlay editor: media fills the screen, tools stack on the right edge, each opens a translucent
 // bottom panel with live preview (✓ keep / ✕ revert). Swipe = next filter. Next → Details sheet → Post.
-import { useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
+import { useAudioPlayer } from 'expo-audio';
+import { useEffect, useRef, useState } from 'react';
+import { notify } from '../../lib/notify';
+import { useAudible } from '../../lib/media';
+import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { showConfirm } from '../../components/DialogHost';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, richToPlain } from '../../components/RichText';
@@ -18,7 +23,7 @@ import type { PostDraft } from './usePosts';
 type Tool = 'theme' | 'duration' | 'filters' | 'adjust' | 'trim' | 'crop' | 'fx' | 'speed' | 'text' | 'stickers' | 'overlay' | 'audio';
 type ToolDef = { k: Tool; label: string; icon: IconName };
 const PHOTO_TOOLS: ToolDef[] = [
-  { k: 'theme', label: 'Theme', icon: 'palette' }, { k: 'duration', label: 'Timing', icon: 'wand' },
+  { k: 'theme', label: 'Themes', icon: 'palette' }, { k: 'audio', label: 'Audio', icon: 'music' }, { k: 'duration', label: 'Timing', icon: 'wand' },
   { k: 'filters', label: 'Filters', icon: 'sparkles' }, { k: 'adjust', label: 'Adjust', icon: 'sliders' },
   { k: 'crop', label: 'Crop', icon: 'crop' }, { k: 'text', label: 'Text', icon: 'type' },
   { k: 'stickers', label: 'Stickers', icon: 'smile' }, { k: 'overlay', label: 'Overlay', icon: 'layers' },
@@ -30,6 +35,12 @@ const VIDEO_TOOLS: ToolDef[] = [
   { k: 'text', label: 'Text', icon: 'type' }, { k: 'stickers', label: 'Stickers', icon: 'smile' },
   { k: 'overlay', label: 'Overlay', icon: 'layers' }, { k: 'audio', label: 'Sound', icon: 'music' },
 ];
+const MAX_PHOTOS = 15;
+const QUICK_THEMES = [
+  { name: 'Celebrate', cat: 'ethio_flag' }, { name: 'Travel', cat: 'exaggerated' },
+  { name: 'Neon Night', cat: 'nightclub' }, { name: 'Soft Love', cat: 'heart_visualizer' },
+];
+const SPEED_STEPS = [0.5, 0.75, 1, 1.5, 2, 3, 4, 5];
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
 
 function confirmDiscard(onYes: () => void) {
@@ -68,6 +79,41 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   const touch = useRef({ x: 0, y: 0 });
   const ov = useOverlays(edit, set, sel, setSel, now, dur);
   const tools = isVideo ? VIDEO_TOOLS : PHOTO_TOOLS;
+  const [active, setActive] = useState(0);
+  const act = Math.min(active, Math.max(0, post.sources.length - 1));
+  const ordered = isVideo ? post.sources : [...post.sources.slice(act), ...post.sources.slice(0, act)];
+  const setSources = (fn: (src: string[]) => string[]) => update((x) => ({ ...x, sources: fn(x.sources) }));
+  const removeAt = (i: number) => {
+    if (post.sources.length <= 1) { notify('At least one photo is required'); return; }
+    setSources((src) => src.filter((_, j) => j !== i));
+    if (act >= i && act > 0) setActive(act - 1);
+  };
+  const copyAt = (i: number) => {
+    if (post.sources.length >= MAX_PHOTOS) { notify(`Up to ${MAX_PHOTOS} photos`); return; }
+    setSources((src) => [...src.slice(0, i + 1), src[i], ...src.slice(i + 1)]);
+  };
+  const addPhotos = async () => {
+    const room = MAX_PHOTOS - post.sources.length;
+    if (room <= 0) { notify(`Up to ${MAX_PHOTOS} photos`); return; }
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: room, quality: 1 });
+    if (r.canceled || !r.assets.length) return;
+    if (r.assets.length > room) notify(`Only ${room} more photo(s) could be added`);
+    setSources((src) => [...src, ...r.assets.slice(0, room).map((a) => a.uri)]);
+  };
+  const pickAudio = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.length) return;
+    const a = r.assets[0];
+    set({ soundUrl: a.uri, soundTitle: a.name, soundId: undefined });
+  };
+  const audioUrl = !isVideo ? edit.soundUrl ?? null : null;
+  const player = useAudioPlayer(audioUrl);
+  const audible = useAudible(!!audioUrl && !details);
+  useEffect(() => { try { player.loop = true; } catch { /* released */ } }, [player]);
+  useEffect(() => {
+    try { if (audible && audioUrl) player.play(); else player.pause(); } catch { /* released */ }
+  }, [audible, audioUrl, player]);
+  useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
 
   const open = (t: Tool) => { setSnap(post.edit); setTool(t); };
   const keep = () => setTool(null);
@@ -85,7 +131,17 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
     crop: tool === 'crop' ? (r: NonNullable<MediaEdit['cropRect']>) => set({ cropRect: r, crop: undefined }) : undefined,
   };
   const swipe = (dx: number, dy: number) => {
-    if (tool || details || sel || Math.abs(dx) < 70 || Math.abs(dy) > 60) return;
+    if (tool || details || sel || Math.abs(dy) > 60) return;
+    if (!isVideo) {
+      if (Math.abs(dx) < 30) return;
+      const cur = 2 / (edit.seconds ?? 2);
+      const i = SPEED_STEPS.reduce((b, v, j) => (Math.abs(v - cur) < Math.abs(SPEED_STEPS[b] - cur) ? j : b), 0);
+      const n = Math.max(0, Math.min(SPEED_STEPS.length - 1, i + (dx > 0 ? 1 : -1) * Math.max(1, Math.round(Math.abs(dx) / 80))));
+      set({ seconds: Math.round((2 / SPEED_STEPS[n]) * 100) / 100 });
+      flash(`Speed ${SPEED_STEPS[n]}x`);
+      return;
+    }
+    if (Math.abs(dx) < 70) return;
     const i = Math.max(0, FILTERS.findIndex((f) => f.id === (edit.filter ?? 'none')));
     const n = FILTERS[(i + (dx < 0 ? 1 : -1) + FILTERS.length) % FILTERS.length];
     set({ filter: n.id });
@@ -110,7 +166,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
             onProgress={(n, d) => { setNow(n); if (d && d !== dur) setDur(d); }} />
         ) : (
           <EditedFrame edit={edit} width={W} height={H} editable={editable}>
-            <Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing />
+            <Theme105Stage sources={ordered} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing />
           </EditedFrame>
         )}
       </View>}
@@ -122,7 +178,9 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
         <Text style={st.title}>{isVideo ? 'Edit video' : post.sources.length > 1 ? `Edit · ${post.sources.length} photos` : 'Edit photo'}</Text>
         {isVideo ? (
           <Pressable accessibilityLabel="Sound" onPress={() => open('audio')} style={st.round}><Icon name={edit.muted ? 'mute' : 'volume'} size={18} /></Pressable>
-        ) : <View style={{ width: 44 }} />}
+        ) : (
+          <View testID="speed-indicator" style={st.speed}><Icon name="gauge" size={14} /><Text style={st.speedT}>{Math.round(20 / (edit.seconds ?? 2)) / 10}x</Text></View>
+        )}
       </View>
       {!!toast && <View pointerEvents="none" style={st.toast}><Text style={st.toastT}>{toast}</Text></View>}
 
@@ -146,6 +204,13 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
           </View>
           <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
             {tool === 'theme' && (<>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {QUICK_THEMES.map((q) => {
+                  const id = THEMES_105.find((t) => t.cat === q.cat)?.id ?? DEFAULT_THEME_ID;
+                  return <Chip key={q.name} on={edit.themeId === id} label={q.name} onPress={() => { set({ themeId: id }); setCat(q.cat); }} />;
+                })}
+              </ScrollView>
+              <Text style={st.muted}>Swipe the preview left/right to change slideshow speed.</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
                 {THEME105_CATS.map((c) => <Chip key={c} on={cat === c} label={catLabel(c)} onPress={() => setCat(c)} />)}
               </ScrollView>
@@ -171,7 +236,14 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
               <Stepper label="End" value={Math.round(end * 10) / 10} unit="s" step={0.5} min={Math.min(dur, start + 1)} max={Math.round(dur * 10) / 10} onSet={(v) => set({ trimEnd: v })} />
               <Text style={st.muted}>{fmt(start)} → {fmt(end)} · now {fmt(now)}</Text>
             </>) : <Text style={st.muted}>Loading video…</Text>)}
-            {tool === 'audio' && (
+            {tool === 'audio' && !isVideo && (
+              <View style={st.row}>
+                <Chip on={false} label={edit.soundUrl ? 'Change audio' : 'Choose audio file'} onPress={() => void pickAudio()} />
+                {!!edit.soundUrl && <Chip on label={`♪ ${edit.soundTitle ?? 'Audio'}`} onPress={() => undefined} />}
+                {!!edit.soundUrl && <Chip on={false} label="Remove" onPress={() => set({ soundUrl: undefined, soundTitle: undefined, soundId: undefined })} />}
+              </View>
+            )}
+            {tool === 'audio' && isVideo && (
               <View style={st.row}>
                 <Chip on={!edit.muted} label="Original sound" onPress={() => set({ muted: false })} />
                 <Chip on={!!edit.muted} label="Mute" onPress={() => set({ muted: true })} />
@@ -182,9 +254,27 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
       )}
 
       {!tool && !details && (
-        <View style={st.bottom}>
+        <View style={st.bottomWrap}>
+          {!isVideo && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.strip} testID="photo-strip">
+              {post.sources.map((u, i) => (
+                <Pressable key={`${u}-${i}`} accessibilityLabel={`Photo ${i + 1}`} onPress={() => setActive(i)} style={[st.thumb, i === act && st.thumbOn]}>
+                  <Image source={{ uri: u }} style={st.thumbImg} />
+                  <Pressable accessibilityLabel="Remove photo" hitSlop={6} onPress={() => removeAt(i)} style={[st.tBtn, { right: 2 }]}><Icon name="x" size={11} /></Pressable>
+                  <Pressable accessibilityLabel="Duplicate photo" hitSlop={6} onPress={() => copyAt(i)} style={[st.tBtn, { left: 2 }]}><Icon name="copy" size={11} /></Pressable>
+                </Pressable>
+              ))}
+              {post.sources.length < MAX_PHOTOS && (
+                <Pressable accessibilityLabel="Add photo" onPress={() => void addPhotos()} style={[st.thumb, st.add]}>
+                  <Icon name="plus" size={20} /><Text style={st.addT}>Add photo</Text>
+                </Pressable>
+              )}
+            </ScrollView>
+          )}
+          <View style={st.bottom}>
           <Pressable onPress={() => onDraft(scheduleAt)} disabled={busy} style={st.draft}><Text style={st.draftT}>Save draft</Text></Pressable>
           <Pressable onPress={() => { setSel(null); setDetails(true); }} style={st.next}><Text style={st.nextT}>Next</Text></Pressable>
+          </View>
         </View>
       )}
 
@@ -205,7 +295,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
                   ) : null}
                   <View style={{ width: 90, height: 160, borderRadius: 10, overflow: 'hidden', backgroundColor: '#000' }}>
                     {isVideo ? <EditedVideo silent uri={post.sources[0]} edit={edit} width={90} height={160} />
-                      : <EditedFrame edit={edit} width={90} height={160}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={90} playing /></EditedFrame>}
+                      : <EditedFrame edit={edit} width={90} height={160}><Theme105Stage sources={ordered} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={90} playing /></EditedFrame>}
                   </View>
                 </View>
                 <RichTextInput label="Caption" multiline value={post.captionHtml ?? post.caption} placeholder="Write a caption… #tags @mentions"
@@ -227,7 +317,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
                     <View testID="final-preview" style={{ width: W * k, height: H * k, borderRadius: 12, overflow: 'hidden', backgroundColor: '#000' }}>
                       <View style={{ position: 'absolute', width: W, height: H, left: (W * k - W) / 2, top: (H * k - H) / 2, transform: [{ scale: k }] }}>
                         {isVideo ? <EditedVideo sound uri={post.sources[0]} edit={edit} width={W} height={H} />
-                          : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing /></EditedFrame>}
+                          : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={ordered} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing /></EditedFrame>}
                       </View>
                     </View>
                   );
@@ -281,7 +371,17 @@ const st = StyleSheet.create({
   panel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(12,12,12,0.82)', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 14, paddingBottom: 26, gap: 10 },
   panelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   panelT: { color: '#fff', fontWeight: '900', fontSize: 15 },
-  bottom: { position: 'absolute', left: 16, right: 16, bottom: 28, flexDirection: 'row', gap: 10, alignItems: 'center' },
+  bottomWrap: { position: 'absolute', left: 0, right: 0, bottom: 28, gap: 10 },
+  bottom: { marginHorizontal: 16, flexDirection: 'row', gap: 10, alignItems: 'center' },
+  strip: { gap: 8, paddingHorizontal: 16 },
+  thumb: { width: 54, height: 72, borderRadius: 8, overflow: 'hidden', borderWidth: 2, borderColor: 'transparent', backgroundColor: 'rgba(0,0,0,0.5)' },
+  thumbOn: { borderColor: colors.primary },
+  thumbImg: { width: '100%', height: '100%' },
+  tBtn: { position: 'absolute', top: 2, width: 20, height: 20, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.7)', alignItems: 'center', justifyContent: 'center' },
+  add: { alignItems: 'center', justifyContent: 'center', borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.6)', gap: 2 },
+  addT: { color: '#fff', fontSize: 9, fontWeight: '800', textAlign: 'center' },
+  speed: { flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 44, height: 32, paddingHorizontal: 8, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center' },
+  speedT: { color: '#fff', fontWeight: '900', fontSize: 12 },
   draft: { minHeight: 48, paddingHorizontal: 18, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)', backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center' },
   draftT: { color: '#fff', fontWeight: '800' },
   next: { flex: 1, minHeight: 48, borderRadius: 24, backgroundColor: colors.primary, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
