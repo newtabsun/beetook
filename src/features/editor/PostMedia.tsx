@@ -1,7 +1,7 @@
 // Renders a post's media with every edit applied (filters/adjust/crop/text/stickers/overlays/transitions, trim/speed/sound, 105 photo themes).
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { createElement, useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { DEFAULT_THEME_ID, type MediaEdit } from './edit';
 import { EditedFrame } from './EditTools';
@@ -18,6 +18,8 @@ const rateAt = (edit: MediaEdit | undefined, t: number) => {
 
 /** Web: native <video> element; a rAF loop enforces trim, speed ramps and feeds time to timed FX/overlays. */
 function WebVideo({ uri, edit, width, height, onProgress, editable }: VideoProps) {
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const ref = useRef<HTMLVideoElement | null>(null);
   const [soundOn, setSoundOn] = useState(false);
   const [now, setNow] = useState(0);
@@ -48,7 +50,13 @@ function WebVideo({ uri, edit, width, height, onProgress, editable }: VideoProps
   }, [uri]);
   return (
     <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable}>
-      {createElement('video', { ref, src: uri, autoPlay: true, muted: true, loop: true, playsInline: true, style: { width, height, objectFit: 'contain', background: '#000' } })}
+      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, autoPlay: true, muted: true, loop: true, playsInline: true, onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'contain', background: '#000' } })}
+      {failed && (
+        <Pressable onPress={() => { setFailed(false); setRetry((n) => n + 1); }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' }}>
+          <Text style={{ color: '#fff', fontWeight: '800' }}>This video can't be played</Text>
+          <Text style={{ color: '#FFA500', fontWeight: '800', marginTop: 6 }}>Tap to retry</Text>
+        </Pressable>
+      )}
       {!edit?.muted && !editable && (
         <Pressable accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
           <Icon name={soundOn ? 'volume' : 'mute'} size={16} />

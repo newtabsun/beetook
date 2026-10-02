@@ -108,8 +108,21 @@ export async function uploadMedia(uri: string, kind: 'photo' | 'video'): Promise
   if (kind === 'photo') {
     const img = await ImageManipulator.ImageManipulator.manipulate(uri).resize({ width: 1080 }).renderAsync();
     local = (await img.saveAsync({ compress: 0.72, format: ImageManipulator.SaveFormat.JPEG })).uri;
-  } else { ext = (uri.split('.').pop() || 'mp4').toLowerCase().slice(0, 4); type = `video/${ext === 'mov' ? 'quicktime' : 'mp4'}`; }
-  const buf = await (await fetch(local)).arrayBuffer();
+  }
+  const res = await fetch(local);
+  const blobType = res.headers.get('content-type')?.split(';')[0].trim() ?? '';
+  const buf = await res.arrayBuffer();
+  if (!buf.byteLength) throw new Error('The media file is empty. Please record or choose it again.');
+  if (kind === 'video') {
+    // blob:/data: URIs have no extension (previously produced keys like "x.dev/" → HTTP 400). Use the real
+    // MIME (blob type or file signature) first, then a clean path extension.
+    const head = new Uint8Array(buf.slice(0, 12));
+    const sig = head[0] === 0x1a && head[1] === 0x45 ? 'webm' : String.fromCharCode(...head.slice(4, 8)) === 'ftyp'
+      ? (String.fromCharCode(...head.slice(8, 10)) === 'qt' ? 'mov' : 'mp4') : '';
+    const m = uri.match(/^(?:file|https?|content):.*\.([a-z0-9]{2,4})(?:[?#].*)?$/i)?.[1]?.toLowerCase();
+    ext = sig || (blobType.includes('webm') ? 'webm' : blobType.includes('quicktime') ? 'mov' : m && ['mp4', 'mov', 'm4v', 'webm'].includes(m) ? m : 'mp4');
+    type = ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : 'video/mp4';
+  }
   const path = `${me}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   must(await supabase.storage.from(BUCKET).upload(path, buf, { contentType: type, upsert: false }));
   return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
