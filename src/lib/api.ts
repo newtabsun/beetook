@@ -117,7 +117,7 @@ export async function uploadMedia(uri: string, kind: 'photo' | 'video'): Promise
 
 export interface PostSettings {
   thumbnail: string | null; privacy: 'everyone' | 'friends' | 'only_me'; download: boolean; comments: boolean;
-  duet: boolean; ageRestricted: boolean; location: string;
+  duet: boolean; ageRestricted: boolean;
 }
 export interface PostInput { id?: string; kind: Post['kind']; sources: string[]; caption: string; captionHtml: string; edit?: MediaEdit; scheduleAt?: number; settings: PostSettings }
 
@@ -137,7 +137,7 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   const row = {
     user_id: me, kind: p.kind, media_urls, caption: p.caption.trim(), caption_html: p.captionHtml, edit: p.edit ?? null,
     thumbnail_url, privacy: st.privacy, allow_download: st.download, allow_comments: st.comments, allow_duet: st.duet,
-    age_restricted: st.ageRestricted, location: st.location.trim(),
+    age_restricted: st.ageRestricted,
     status: mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'published',
     publish_at: new Date(scheduled ? p.scheduleAt! : Date.now()).toISOString(),
   };

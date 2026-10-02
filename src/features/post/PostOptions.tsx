@@ -1,4 +1,4 @@
-// Port of web PostOptions.tsx: thumbnail, privacy, permissions, location, schedule, preview.
+// Port of web PostOptions.tsx: thumbnail, privacy, permissions, schedule (split by `part`).
 import * as ImagePicker from 'expo-image-picker';
 import { useState, type ReactNode } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -9,10 +9,10 @@ import { colors } from '../../theme';
 export type Privacy = 'everyone' | 'friends' | 'only_me';
 export interface PublishOptions {
   thumbnail: string | null; privacy: Privacy; download: boolean; comments: boolean; duet: boolean;
-  ageRestricted: boolean; location: string; scheduleAt: string | null;
+  ageRestricted: boolean; scheduleAt: string | null;
 }
 export const DEFAULT_PUBLISH_OPTIONS: PublishOptions = {
-  thumbnail: null, privacy: 'everyone', download: true, comments: true, duet: true, ageRestricted: false, location: '', scheduleAt: null,
+  thumbnail: null, privacy: 'everyone', download: true, comments: true, duet: true, ageRestricted: false, scheduleAt: null,
 };
 const PRIVACY: { key: Privacy; label: string }[] = [
   { key: 'everyone', label: 'Everyone' }, { key: 'friends', label: 'Friends/Followers' }, { key: 'only_me', label: 'Only me' },
@@ -52,11 +52,13 @@ function Line({ icon, text }: { icon: IconName; text: string }) {
   return <View style={s.line}><Icon name={icon} size={12} color="rgba(255,255,255,0.8)" /><Text style={s.lineT}>{text}</Text></View>;
 }
 
-export function PostOptionsPanel({ value, onChange, images, captionHtml }: {
-  value: PublishOptions; onChange: (v: PublishOptions) => void; images?: string[]; captionHtml: string;
+export function PostOptionsPanel({ value, onChange, images, captionHtml, part = 'all' }: {
+  part?: 'all' | 'cover' | 'audience'; value: PublishOptions; onChange: (v: PublishOptions) => void; images?: string[]; captionHtml: string;
 }) {
   const set = <K extends keyof PublishOptions>(k: K, v: PublishOptions[K]) => onChange({ ...value, [k]: v });
   const [preview, setPreview] = useState(false);
+  const [more, setMore] = useState(part !== 'audience');
+  const cv = part !== 'audience', au = part !== 'cover';
   const cover = value.thumbnail ?? images?.[0] ?? null;
   const pickCover = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 });
@@ -66,7 +68,7 @@ export function PostOptionsPanel({ value, onChange, images, captionHtml }: {
 
   return (
     <View style={{ gap: 12 }}>
-      <Section title="THUMBNAIL">
+      {cv && <Section title="THUMBNAIL">
         <View style={{ flexDirection: 'row', gap: 12 }}>
           <View style={s.thumbBox}>
             {value.thumbnail ? <Image source={{ uri: value.thumbnail }} style={s.fill} /> : <Text style={s.thumbT}>Default cover</Text>}
@@ -85,9 +87,9 @@ export function PostOptionsPanel({ value, onChange, images, captionHtml }: {
             ))}
           </View>
         )}
-      </Section>
+      </Section>}
 
-      <Section title="WHO CAN VIEW">
+      {au && <Section title="WHO CAN VIEW">
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {PRIVACY.map((p) => (
             <Pressable key={p.key} onPress={() => set('privacy', p.key)} style={[s.priv, value.privacy === p.key && { backgroundColor: colors.primary }]}>
@@ -95,21 +97,17 @@ export function PostOptionsPanel({ value, onChange, images, captionHtml }: {
             </Pressable>
           ))}
         </View>
-      </Section>
+      </Section>}
 
-      <Section title="PERMISSIONS">
+      {au && part === 'audience' && <Pressable onPress={() => setMore(!more)} style={s.smallOutline}><Text style={s.smallOutlineT}>{more ? 'Hide more options' : 'More options'}</Text></Pressable>}
+      {au && more && <Section title="PERMISSIONS">
         <Toggle label="Allow downloads" hint="Others can download this post" on={value.download} set={(v) => set('download', v)} />
         <Toggle label="Allow comments" hint="Others can comment" on={value.comments} set={(v) => set('comments', v)} />
         <Toggle label="Allow Duet/Share" hint="Others can duet and share" on={value.duet} set={(v) => set('duet', v)} />
         <Toggle label="18+ only" hint="Hidden from users under 18" on={value.ageRestricted} set={(v) => set('ageRestricted', v)} />
-      </Section>
+      </Section>}
 
-      <Section title="LOCATION">
-        <TextInput value={value.location} onChangeText={(v) => set('location', v.slice(0, 80))} placeholder="e.g. Addis Ababa"
-          placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
-      </Section>
-
-      <Section title="SCHEDULE">
+      {au && <Section title="SCHEDULE">
         <Toggle label="Post later" hint="Publishes at the chosen date and time" on={!!value.scheduleAt}
           set={(v) => set('scheduleAt', v ? fmt(new Date(Date.now() + 3600_000)) : null)} />
         {value.scheduleAt !== null && (
@@ -119,10 +117,10 @@ export function PostOptionsPanel({ value, onChange, images, captionHtml }: {
             {err && <Text style={s.err}>{err}</Text>}
           </>
         )}
-      </Section>
+      </Section>}
 
-      <Pressable onPress={() => setPreview((p) => !p)} style={s.smallOutline}><Text style={s.smallOutlineT}>{preview ? 'Close preview' : 'Preview'}</Text></Pressable>
-      {preview && (
+      {part === 'all' && <Pressable onPress={() => setPreview((p) => !p)} style={s.smallOutline}><Text style={s.smallOutlineT}>{preview ? 'Close preview' : 'Preview'}</Text></Pressable>}
+      {part === 'all' && preview && (
         <View style={s.preview}>
           <View style={s.pvThumb}>{cover && <Image source={{ uri: cover }} style={s.fill} />}</View>
           <View style={{ flex: 1, gap: 4 }}>
@@ -130,7 +128,6 @@ export function PostOptionsPanel({ value, onChange, images, captionHtml }: {
             <Line icon="eye" text={PRIVACY.find((p) => p.key === value.privacy)?.label ?? ''} />
             <Line icon="download" text={`Download: ${value.download ? 'allowed' : 'off'}`} />
             <Line icon="comment" text={`Comments ${value.comments ? 'on' : 'off'}`} />
-            {!!value.location && <Line icon="pin" text={value.location} />}
             {value.ageRestricted && <Line icon="shield" text="18+" />}
             <Line icon="clock" text={value.scheduleAt ? value.scheduleAt : 'Now'} />
           </View>

@@ -1,7 +1,8 @@
 // Full-screen overlay editor: media fills the screen, tools stack on the right edge, each opens a translucent
 // bottom panel with live preview (✓ keep / ✕ revert). Swipe = next filter. Next → Details sheet → Post.
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { showConfirm } from '../../components/DialogHost';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
@@ -32,9 +33,8 @@ const VIDEO_TOOLS: ToolDef[] = [
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
 
 function confirmDiscard(onYes: () => void) {
-  const msg = 'Discard edits and go back to the camera?';
-  if (Platform.OS === 'web') { if (window.confirm(msg)) onYes(); return; }
-  Alert.alert('Discard edits?', msg, [{ text: 'Keep editing', style: 'cancel' }, { text: 'Discard', style: 'destructive', onPress: onYes }]);
+  void showConfirm({ title: 'Discard edits?', message: 'Discard edits and go back to the camera?', ok: 'Discard', cancel: 'Keep editing', destructive: true })
+    .then((y) => { if (y) onYes(); });
 }
 
 export function OverlayEditor({ post, update, busy, progress, onBack, onPublish, onDraft }: {
@@ -46,13 +46,18 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   onPublish: (scheduleAt?: PostDraft['scheduleAt']) => void;
   onDraft: (scheduleAt?: PostDraft['scheduleAt']) => void;
 }) {
-  const { width: W, height: H } = useWindowDimensions();
+  // Measure the app frame (maxWidth 430), not the browser window: on wide web screens the window is wider
+  // than the frame, which made the media overflow to the left under correctly-placed overlay icons.
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const W = box.w, H = box.h;
   const isVideo = post.kind === 'video';
   const edit: MediaEdit = { ...(isVideo ? { speed: 1 } : { themeId: DEFAULT_THEME_ID, seconds: 2 }), ...post.edit };
   const set = (p: Partial<MediaEdit>) => update((x) => ({ ...x, edit: { ...x.edit, ...p } }));
   const [tool, setTool] = useState<Tool | null>(null);
   const [snap, setSnap] = useState<MediaEdit | undefined>();
-  const [details, setDetails] = useState(false);
+  const [step, setStep] = useState(0);
+  const details = step > 0;
+  const setDetails = (v: boolean) => setStep(v ? 1 : 0);
   const [sel, setSel] = useState<string | null>(null);
   const [now, setNow] = useState(0);
   const [dur, setDur] = useState(0);
@@ -94,8 +99,8 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   const label = tools.find((t) => t.k === tool)?.label;
 
   return (
-    <View style={st.root}>
-      <View style={StyleSheet.absoluteFill}
+    <View style={st.root} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; if (width !== W || height !== H) setBox({ w: width, h: height }); }}>
+      {W > 0 && <View style={[StyleSheet.absoluteFill, { overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }]}
         onTouchStart={(e) => { touch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }; }}
         onTouchEnd={(e) => swipe(e.nativeEvent.pageX - touch.current.x, e.nativeEvent.pageY - touch.current.y)}>
         {isVideo ? (
@@ -106,7 +111,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
             <Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.min(W, (H * 720) / 1280)} playing />
           </EditedFrame>
         )}
-      </View>
+      </View>}
       <View pointerEvents="none" style={st.scrimTop} />
       <View pointerEvents="none" style={st.scrimBottom} />
 
@@ -182,26 +187,53 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
       )}
 
       {details && (
-        <View style={StyleSheet.absoluteFill}>
-          <Pressable accessibilityLabel="Close details" style={{ flex: 1 }} onPress={() => !busy && setDetails(false)} />
-          <View style={[st.sheet, { maxHeight: H * 0.78 }]}>
-            <View style={st.handle} />
-            <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 8 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <RichTextInput label="Caption" multiline value={post.captionHtml ?? post.caption} placeholder="Write a caption… #tags"
-                onChange={(h) => update((x) => ({ ...x, captionHtml: h, caption: richToPlain(h) }))} />
-              <PostOptionsPanel value={opts} onChange={(o) => update((x) => ({ ...x, options: o }))} captionHtml={post.captionHtml ?? post.caption}
-                images={isVideo ? undefined : post.sources} />
+        <View style={[StyleSheet.absoluteFill, st.flow]}>
+          <View style={st.flowHead}>
+            <Pressable accessibilityLabel="Back" disabled={busy} onPress={() => setStep(step - 1)} style={st.round}><Icon name="back" size={20} /></Pressable>
+            <Text style={st.title}>{['', 'Caption & cover', 'Audience & schedule', 'Preview'][step]}</Text>
+            <Text style={st.stepT}>{step}/3</Text>
+          </View>
+          <View style={st.dots}>{[1, 2, 3].map((i) => <View key={i} style={[st.dot, i <= step && { backgroundColor: colors.primary }]} />)}</View>
+          {step < 3 ? (
+            <ScrollView key={step} contentContainerStyle={{ gap: 12, padding: 16 }} keyboardShouldPersistTaps="handled">
+              {step === 1 && (<>
+                <View style={st.miniPv}>
+                  {post.options?.thumbnail || !isVideo ? (
+                    <Text style={st.muted}>{post.sources.length} item(s)</Text>
+                  ) : null}
+                  <View style={{ width: 90, height: 160, borderRadius: 10, overflow: 'hidden', backgroundColor: '#000' }}>
+                    {isVideo ? <EditedVideo uri={post.sources[0]} edit={edit} width={90} height={160} />
+                      : <EditedFrame edit={edit} width={90} height={160}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={90} playing /></EditedFrame>}
+                  </View>
+                </View>
+                <RichTextInput label="Caption" multiline value={post.captionHtml ?? post.caption} placeholder="Write a caption… #tags @mentions"
+                  onChange={(h) => update((x) => ({ ...x, captionHtml: h, caption: richToPlain(h) }))} />
+                {!post.caption.trim() && <Text style={st.muted}>Add a caption to post.</Text>}
+                <PostOptionsPanel part="cover" value={opts} onChange={(o) => update((x) => ({ ...x, options: o }))} captionHtml={post.captionHtml ?? post.caption}
+                  images={isVideo ? undefined : post.sources} />
+              </>)}
+              {step === 2 && <PostOptionsPanel part="audience" value={opts} onChange={(o) => update((x) => ({ ...x, options: o }))} captionHtml={post.captionHtml ?? post.caption} />}
             </ScrollView>
-            {!post.caption.trim() && <Text style={st.muted}>Add a caption to post.</Text>}
-            {progress !== null && (
-              <View style={st.track}><View style={[st.fill, { width: `${progress}%` }]} /></View>
-            )}
-            <View style={st.row}>
-              <Pressable disabled={busy} onPress={() => setDetails(false)} style={[st.draft, { flex: 1 }]}><Text style={st.draftT}>Back</Text></Pressable>
-              <Pressable disabled={!captionOk || busy} onPress={() => onPublish(scheduleAt)} style={[st.next, { flex: 2, justifyContent: 'center' }, (!captionOk || busy) && { opacity: 0.45 }]}>
+          ) : (
+            <View style={{ flex: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+              {isVideo ? <EditedVideo uri={post.sources[0]} edit={edit} width={W} height={H} />
+                : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={post.sources} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.min(W, (H * 720) / 1280)} playing /></EditedFrame>}
+              <View pointerEvents="none" style={st.pvCap}>
+                <Text style={[st.title, { fontSize: 14 }]} numberOfLines={4}>{post.caption}</Text>
+                <Text style={st.muted}>{scheduleAt ? `Scheduled · ${opts.scheduleAt}` : 'Posts now'}</Text>
+              </View>
+            </View>
+          )}
+          <View style={st.flowFoot}>
+            {progress !== null && <View style={st.track}><View style={[st.fill, { width: `${progress}%` }]} /></View>}
+            {step < 3 ? (
+              <Pressable disabled={(step === 1 && !post.caption.trim()) || (step === 2 && !!schedErr)} onPress={() => setStep(step + 1)}
+                style={[st.next, ((step === 1 && !post.caption.trim()) || (step === 2 && !!schedErr)) && { opacity: 0.45 }]}><Text style={st.nextT}>Next</Text></Pressable>
+            ) : (
+              <Pressable disabled={!captionOk || busy} onPress={() => onPublish(scheduleAt)} style={[st.next, (!captionOk || busy) && { opacity: 0.45 }]}>
                 {busy ? <ActivityIndicator color="#000" /> : <Text style={st.nextT}>{scheduleAt ? 'Schedule' : 'Post'}{progress !== null ? ` · ${progress}%` : ''}</Text>}
               </Pressable>
-            </View>
+            )}
           </View>
         </View>
       )}
@@ -211,7 +243,15 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
 
 const shadow = { textShadowColor: 'rgba(0,0,0,0.65)', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } };
 const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+  root: { flex: 1, backgroundColor: '#000', overflow: 'hidden' },
+  flow: { backgroundColor: '#0c0c0c', zIndex: 20 },
+  flowHead: { paddingTop: 44, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  stepT: { color: colors.primary, fontWeight: '900', width: 44, textAlign: 'center' },
+  dots: { flexDirection: 'row', gap: 6, paddingHorizontal: 16, paddingTop: 10 },
+  dot: { flex: 1, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.2)' },
+  miniPv: { alignItems: 'center', gap: 6 },
+  pvCap: { position: 'absolute', left: 14, right: 70, bottom: 16, gap: 4 },
+  flowFoot: { padding: 16, paddingBottom: 28, gap: 8 },
   scrimTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 120, backgroundColor: 'rgba(0,0,0,0.3)' },
   scrimBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 120, backgroundColor: 'rgba(0,0,0,0.3)' },
   top: { position: 'absolute', top: 44, left: 14, right: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

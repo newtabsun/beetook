@@ -14,7 +14,7 @@ export function usePosts() {
       const rows = await fetchMyPosts('draft');
       setDrafts(rows.map((r) => ({ id: r.id, kind: r.kind, sources: r.media_urls, caption: r.caption, captionHtml: r.caption_html || r.caption, edit: r.edit ?? undefined, remote: true,
         options: { ...DEFAULT_PUBLISH_OPTIONS, thumbnail: r.thumbnail_url ?? null, privacy: r.privacy ?? 'everyone', download: r.allow_download ?? true,
-          comments: r.allow_comments ?? true, duet: r.allow_duet ?? true, ageRestricted: r.age_restricted ?? false, location: r.location ?? '' } })));
+          comments: r.allow_comments ?? true, duet: r.allow_duet ?? true, ageRestricted: r.age_restricted ?? false} })));
     } catch { /* not signed in / offline: keep list */ }
     setLoading(false);
   }, []);
