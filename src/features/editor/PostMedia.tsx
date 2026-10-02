@@ -80,8 +80,9 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
     if (!v) return;
     if (!active) { v.pause(); v.muted = true; return; }
     v.muted = !!edit?.muted || !soundOn;
+    v.volume = Math.max(0, Math.min(1, edit?.volume ?? 1));
     if (!paused) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
-  }, [edit?.muted, soundOn, paused, active]);
+  }, [edit?.muted, edit?.volume, soundOn, paused, active]);
   useEffect(() => {
     const v = ref.current;
     if (!v) return undefined;
@@ -162,6 +163,23 @@ function SoundVideo(props: VideoProps & { soundUrl: string }) {
   return <Impl {...props} edit={{ ...edit, muted: true }} onProgress={sync} onPaused={onPaused} />;
 }
 
+/** Editor-added sound: original video audio stays (own mute/volume), the added file loops on the video clock. */
+function MixVideo(props: VideoProps & { soundUrl: string }) {
+  const { soundUrl, edit, onProgress } = props;
+  const [soundOn] = useSound(props.sound);
+  const [userPaused, setUserPaused] = useState(false);
+  const run = props.active !== false && !userPaused;
+  const seekAudio = useSlideshowAudio(soundUrl, run, !soundOn, edit?.soundVolume ?? 1);
+  const last = useRef(-1);
+  const sync = (now: number, dur: number) => {
+    onProgress?.(now, dur);
+    if (last.current >= 0 && (now < last.current - 0.3 || now - last.current > 0.6)) seekAudio(now);
+    last.current = now;
+  };
+  const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
+  return <Impl {...props} onProgress={sync} onPaused={setUserPaused} />;
+}
+
 /** Duet: recorded video (muted) + original video overlay that carries the only audio, both on one clock. */
 function DuetVideo(props: VideoProps & { duet: DuetEdit }) {
   const { duet, edit, onProgress, width, height, onDuetMove, active = true } = props;
@@ -184,6 +202,7 @@ export function EditedVideo(props: VideoProps) {
   const audible = useAudible(want);
   const p: VideoProps = props.silent ? { ...props, edit: { ...props.edit, muted: true } } : { ...props, active: audible };
   if (p.edit?.duet) return <DuetVideo {...p} duet={p.edit.duet} />;
+  if (p.edit?.soundUrl && p.edit.mix && !props.silent) return <MixVideo {...p} soundUrl={p.edit.soundUrl} />;
   if (p.edit?.soundUrl && !props.silent) return <SoundVideo {...p} soundUrl={p.edit.soundUrl} />;
   return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
 }
@@ -200,7 +219,7 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
   const player = useVideoPlayer(uri, (p) => { p.loop = true; p.muted = !active; p.volume = 1; if (active) p.play(); });
   const cfg = useRef({ edit, onProgress });
   cfg.current = { edit, onProgress };
-  useEffect(() => { player.muted = !active || !!edit?.muted || !soundOn; player.volume = 1; if (!active) player.pause(); }, [player, edit?.muted, soundOn, active]);
+  useEffect(() => { player.muted = !active || !!edit?.muted || !soundOn; player.volume = Math.max(0, Math.min(1, edit?.volume ?? 1)); if (!active) player.pause(); }, [player, edit?.muted, edit?.volume, soundOn, active]);
   useEffect(() => {
     const t = setInterval(() => {
       const { edit: e, onProgress: cb } = cfg.current;
@@ -245,7 +264,7 @@ function PhotoSlideshow({ sources, edit, width, height, active }: { sources: str
   const [soundOn, setSoundOn] = useSound();
   const [paused, setPaused] = useState(false);
   const run = active && !paused;
-  const seekAudio = useSlideshowAudio(url, audible && !paused, !soundOn || !!edit?.muted);
+  const seekAudio = useSlideshowAudio(url, audible && !paused, !soundOn || !!edit?.muted, edit?.soundVolume ?? 1);
   const dur = Math.max(0.3, edit?.seconds ?? 2) * Math.max(1, sources.length);
   const clock = useRef(0);
   const [now, setNow] = useState(0);

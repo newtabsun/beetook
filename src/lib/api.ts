@@ -106,8 +106,19 @@ export async function fetchCommentCount(postId: string): Promise<number> {
 export async function uploadAudio(uri: string, name?: string, file?: Blob | null): Promise<string> {
   if (/^https?:/.test(uri)) return uri;
   const me = await uid();
-  const res = file ? null : await fetch(uri);
-  const buf = file ? await file.arrayBuffer() : await res!.arrayBuffer();
+  let res: Response | null = null;
+  let buf: ArrayBuffer;
+  if (file) buf = await file.arrayBuffer();
+  else {
+    // Android document-picker URIs (file:// cache copy or content://): fetch().arrayBuffer can fail there, so fall back to XHR.
+    try { res = await fetch(uri); buf = await res.arrayBuffer(); } catch {
+      buf = await new Promise<ArrayBuffer>((ok, bad) => {
+        const x = new XMLHttpRequest(); x.responseType = 'arraybuffer';
+        x.onload = () => ok(x.response as ArrayBuffer); x.onerror = () => bad(new Error('Could not read the audio file.'));
+        x.open('GET', uri); x.send();
+      });
+    }
+  }
   if (!buf.byteLength) throw new Error('The audio file is empty. Please choose it again.');
   const head = (file?.type || res?.headers.get('content-type'))?.split(';')[0].trim() ?? '';
   const ext = (name?.match(/\.([a-z0-9]{2,4})$/i)?.[1] ?? (head.includes('wav') ? 'wav' : head.includes('ogg') ? 'ogg' : head.includes('mp4') || head.includes('aac') ? 'm4a' : 'mp3')).toLowerCase();

@@ -49,6 +49,12 @@ export interface MediaEdit {
   soundTitle?: string;
   /** Seconds of the sound used (= recorded video length); playback stops the sound here. */
   soundDuration?: number;
+  /** Original video sound level 0–1 (default 1). */
+  volume?: number;
+  /** Added sound level 0–1 (default 1). */
+  soundVolume?: number;
+  /** Added in the editor: original video sound keeps playing (mixed) and the added sound loops. */
+  mix?: boolean;
   /** Duet: original post shown as a floating video; x/y/scale normalized to the frame (0–1). */
   duet?: { postId: string; url: string; username: string; soundId?: string | null; x: number; y: number; scale: number };
 }

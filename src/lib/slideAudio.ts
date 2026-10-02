@@ -6,7 +6,7 @@ import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 
 /** Returns seek(t): moves the soundtrack to t seconds (wrapped to its length). */
-export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean): (t: number) => void {
+export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean, volume = 1): (t: number) => void {
   const web = Platform.OS === 'web';
   const player = useAudioPlayer(web ? null : url);
   const status = useAudioPlayerStatus(player);
@@ -31,17 +31,17 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
     if (web) {
       const a = el.current;
       if (!a) return;
-      a.muted = muted;
+      a.muted = muted; a.volume = Math.max(0, Math.min(1, volume));
       if (!playing) { a.pause(); return; }
       const retry = () => { void a.play().catch(() => undefined); };
       a.play().catch(() => { document.addEventListener('pointerdown', retry, { once: true }); });
       return () => document.removeEventListener('pointerdown', retry);
     }
     try {
-      player.loop = true; player.volume = 1; player.muted = muted;
+      player.loop = true; player.volume = Math.max(0, Math.min(1, volume)); player.muted = muted;
       if (playing && url && loaded) player.play(); else player.pause();
     } catch { /* released */ }
-  }, [web, url, playing, muted, player, loaded]);
+  }, [web, url, playing, muted, volume, player, loaded]);
   useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
   return (t: number) => {
     if (web) { const a = el.current; if (a) { const d = a.duration; a.currentTime = d && isFinite(d) ? t % d : t; } return; }

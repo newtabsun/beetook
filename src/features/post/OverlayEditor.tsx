@@ -136,7 +136,8 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
     notify('Uploading audio…');
     try {
       const url = await uploadAudio(a.uri, a.name, (a as { file?: Blob }).file ?? null);
-      set({ soundUrl: url, soundTitle: a.name, soundId: undefined, muted: false });
+      set(isVideo ? { soundUrl: url, soundTitle: a.name, soundId: undefined, soundDuration: undefined, mix: true, soundVolume: edit.soundVolume ?? 1 }
+        : { soundUrl: url, soundTitle: a.name, soundId: undefined, muted: false });
       setAudioPaused(false);
       notify(`Audio added: ${a.name}`);
     } catch (e) {
@@ -148,7 +149,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   const audioMuted = !isVideo && !!edit.muted;
   // Plays in the editor (incl. fullscreen) and the final post preview; silent on caption/audience steps.
   const audible = useAudible(!!audioUrl && !audioPaused);
-  useSlideshowAudio(audioUrl, audible, audioMuted);
+  useSlideshowAudio(audioUrl, audible, audioMuted, edit.soundVolume ?? 1);
 
   const open = (t: Tool) => { setSnap(post.edit); setTool(t); };
   const keep = () => setTool(null);
@@ -282,12 +283,17 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
                 {!!edit.soundUrl && <Chip on={false} label="Remove" onPress={() => set({ soundUrl: undefined, soundTitle: undefined, soundId: undefined })} />}
               </View>
             )}
+            {tool === 'audio' && !isVideo && !!edit.soundUrl && <VolumeSwipe label="Audio" value={edit.soundVolume ?? 1} onChange={(v) => set({ soundVolume: v })} />}
             {tool === 'audio' && isVideo && (
               <View style={st.row}>
-                <Chip on={!edit.muted} label="Original sound" onPress={() => set({ muted: false })} />
-                <Chip on={!!edit.muted} label="Mute" onPress={() => set({ muted: true })} />
+                <Chip on={!!edit.muted} label={edit.muted ? 'Unmute original' : 'Mute original'} onPress={() => set({ muted: !edit.muted })} />
+                <Chip on={false} label={edit.soundUrl && edit.mix ? 'Change audio' : 'Add audio file'} onPress={() => void pickAudio()} />
+                {!!edit.soundUrl && edit.mix && <Chip on label={`♪ ${edit.soundTitle ?? 'Audio'}`} onPress={() => undefined} />}
+                {!!edit.soundUrl && edit.mix && <Chip on={false} label="Remove" onPress={() => set({ soundUrl: undefined, soundTitle: undefined, mix: undefined, soundVolume: undefined })} />}
               </View>
             )}
+            {tool === 'audio' && isVideo && <VolumeSwipe label="Original" value={edit.muted ? 0 : edit.volume ?? 1} onChange={(v) => set({ volume: v, muted: v === 0 })} />}
+            {tool === 'audio' && isVideo && !!edit.soundUrl && edit.mix && <VolumeSwipe label="Added audio" value={edit.soundVolume ?? 1} onChange={(v) => set({ soundVolume: v })} />}
           </ScrollView>
         </View>
       )}
@@ -436,3 +442,20 @@ const st = StyleSheet.create({
   track: { height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
   fill: { height: 6, backgroundColor: colors.primary },
 });
+
+/** Swipe left/right anywhere on the bar to lower/raise the level (0–100%). */
+function VolumeSwipe({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  const [w, setW] = useState(1);
+  const start = useRef({ x: 0, v: value });
+  const at = (dx: number) => Math.round(Math.max(0, Math.min(1, start.current.v + dx / w)) * 100) / 100;
+  return (
+    <View testID={`vol-${label}`} accessibilityLabel={`${label} volume ${Math.round(value * 100)}%`} onLayout={(e) => setW(Math.max(1, e.nativeEvent.layout.width))}
+      onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true} onResponderTerminationRequest={() => false}
+      onResponderGrant={(e) => { start.current = { x: e.nativeEvent.pageX, v: value }; }}
+      onResponderMove={(e) => onChange(at(e.nativeEvent.pageX - start.current.x))}
+      style={{ marginTop: 10, height: 40, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden', justifyContent: 'center' }}>
+      <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${value * 100}%`, backgroundColor: 'rgba(255,165,0,0.55)' }} />
+      <Text pointerEvents="none" style={{ color: '#fff', fontWeight: '800', marginLeft: 12 }}>{`${label} · ${Math.round(value * 100)}%  ‹ swipe ›`}</Text>
+    </View>
+  );
+}
