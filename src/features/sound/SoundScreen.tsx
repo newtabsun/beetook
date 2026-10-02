@@ -62,7 +62,7 @@ function Preview({ url }: { url: string }) {
   );
 }
 
-export function SoundScreen({ post, onBack, onUser, onUse }: { post: Post; onBack: () => void; onUser: (id: string) => void; onUse: (s: PickedSound) => void }) {
+export function SoundScreen({ post, onBack, onUser, onUse, onDuet }: { post: Post; onBack: () => void; onUser: (id: string) => void; onUse: (s: PickedSound) => void; onDuet?: (p: Post) => void }) {
   const [sound, setSound] = useState<Sound | null>(null);
   const [items, setItems] = useState<Post[]>([]);
   const [total, setTotal] = useState(0);
@@ -124,7 +124,7 @@ export function SoundScreen({ post, onBack, onUser, onUse }: { post: Post; onBac
           <Icon name="music" size={18} color="#000" /><Text style={s.useT}>Use this sound</Text>
         </Pressable>
       )}
-      {open !== null && <FullscreenPlayer posts={items} index={open} onClose={() => setOpen(null)} onUser={onUser} />}
+      {open !== null && <FullscreenPlayer posts={items} index={open} onClose={() => setOpen(null)} onUser={onUser} onDuet={onDuet} />}
     </View>
   );
 }

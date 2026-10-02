@@ -7,8 +7,8 @@ import { attachPostAuthors, type Post } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
 import { Card } from './FeedScreen';
 
-export function FullscreenPlayer({ posts, index, onClose, onRemoved, onUser, onSound }: {
-  posts: Post[]; index: number; onClose: () => void; onRemoved?: (id: string) => void; onUser?: (id: string) => void; onSound?: (p: Post) => void;
+export function FullscreenPlayer({ posts, index, onClose, onRemoved, onUser, onSound, onDuet }: {
+  posts: Post[]; index: number; onClose: () => void; onRemoved?: (id: string) => void; onUser?: (id: string) => void; onSound?: (p: Post) => void; onDuet?: (p: Post) => void;
 }) {
   const [h, setH] = useState(0);
   const [me, setMe] = useState<string>();
@@ -28,7 +28,7 @@ export function FullscreenPlayer({ posts, index, onClose, onRemoved, onUser, onS
             renderItem={({ item }) => (
               <Card p={item} height={h} me={me} active={item.id === activeId}
                 onUser={(id) => { onClose(); onUser?.(id); }} onSound={(x) => { onClose(); onSound?.(x); }}
-                onRemoved={onRemoved} />
+                onDuet={onDuet ? (x) => { onClose(); onDuet(x); } : undefined} onRemoved={onRemoved} />
             )} />
         )}
         <Pressable accessibilityLabel="Close player" onPress={onClose} style={s.close}><Icon name="back" size={24} /></Pressable>

@@ -5,6 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
 import { useAudioPlayer } from 'expo-audio';
 import type { PickedSound } from '../sound/SoundScreen';
+import { DEFAULT_DUET_LAYOUT, DuetLayer, type DuetLayout, type DuetSource } from '../duet/DuetLayer';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
@@ -53,9 +54,14 @@ function captureWeb({ video, mirrored }: { video: HTMLVideoElement; mirrored: bo
   return c.toDataURL('image/jpeg', 0.95);
 }
 
-export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: {
+export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound, duet, onClearDuet }: {
   onMedia: (m: CapturedMedia) => void; onLive: () => void; onClose: () => void; sound?: PickedSound | null; onClearSound?: () => void;
+  duet?: DuetSource | null; onClearDuet?: () => void;
 }) {
+  const [duetLayout, setDuetLayout] = useState<DuetLayout>(DEFAULT_DUET_LAYOUT);
+  const [duetDur, setDuetDur] = useState(0);
+  const [area, setArea] = useState({ w: 0, h: 0 });
+  const silentMic = !!sound || !!duet;
   const music = useAudioPlayer(sound?.url ?? null);
   useEffect(() => { try { music.pause(); music.loop = false; } catch { /* noop */ } }, [music]);
   useEffect(() => () => { try { music.pause(); } catch { /* released */ } }, [music]);
@@ -68,8 +74,8 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
   const [count, setCount] = useState(0);
   const [filter, setFilter] = useState('none');
   const [panel, setPanel] = useState<'none' | 'filters' | 'themes'>('none');
-  const [mode, setMode] = useState<'picture' | 'video'>('picture');
-  const [camMode, setCamMode] = useState<'picture' | 'video'>('picture');
+  const [mode, setMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');
+  const [camMode, setCamMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');
   const [recording, setRecording] = useState(false);
   const [secs, setSecs] = useState(0);
   const phase = useRef<'idle' | 'starting' | 'rec'>('idle');
@@ -78,14 +84,15 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
   const webRec = useRef<MediaRecorder | null>(null);
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
   const ready = useRef<(() => void) | null>(null);
-  const maxSecs = (): number => (sound && music.duration > 0.5 ? Math.min(MAX_VIDEO_SECONDS, music.duration) : MAX_VIDEO_SECONDS);
+  const maxSecs = (): number => (duet && duetDur > 0.5 ? Math.min(MAX_VIDEO_SECONDS, duetDur) : sound && music.duration > 0.5 ? Math.min(MAX_VIDEO_SECONDS, music.duration) : MAX_VIDEO_SECONDS);
   const recLen = (): number => Math.min(maxSecs(), (Date.now() - startedAt.current) / 1000);
 
   useEffect(() => { if (phase.current === 'idle') setCamMode(mode); }, [mode]);
   useEffect(() => () => { if (tick.current) clearInterval(tick.current); }, []);
 
   const edit = (extra?: MediaEdit): MediaEdit | undefined => {
-    const e = { ...(filter !== 'none' ? { filter } : {}), ...(sound ? { soundId: sound.id, soundUrl: sound.url, soundTitle: sound.title } : {}), ...extra };
+    const e = { ...(filter !== 'none' ? { filter } : {}), ...(sound && !duet ? { soundId: sound.id, soundUrl: sound.url, soundTitle: sound.title } : {}),
+      ...(duet ? { duet: { ...duet, ...duetLayout }, ...(duet.soundId ? { soundId: duet.soundId } : {}) } : {}), ...extra };
     return Object.keys(e).length ? e : undefined;
   };
   const countdown = async () => {
@@ -128,7 +135,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
   };
 
   const recordNative = async (hold: boolean) => {
-    if (!sound && !mic?.granted && !(await askMic()).granted) throw new Error('Microphone access was denied. Allow it in Settings to record video.');
+    if (!silentMic && !mic?.granted && !(await askMic()).granted) throw new Error('Microphone access was denied. Allow it in Settings to record video.');
     if (camMode !== 'video') {
       const wait = new Promise<void>((res) => { ready.current = res; setTimeout(res, 1500); });
       setCamMode('video');
@@ -141,7 +148,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
     const len = recLen();
     if (hold) setCamMode('picture');
     if (!v?.uri) throw new Error('No video was saved.');
-    onMedia({ kind: 'video', sources: [v.uri], edit: edit(sound ? { soundDuration: len } : undefined) });
+    onMedia({ kind: 'video', sources: [v.uri], edit: edit(silentMic ? { soundDuration: len } : undefined) });
   };
 
   const recordWeb = async () => {
@@ -153,7 +160,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
     let audio: MediaStream | null = null;
     try {
       // With a picked sound the mic is not recorded (playback uses the sound), so there is no echo/overlap.
-      if (!sound) { audio = await navigator.mediaDevices.getUserMedia({ audio: true }); tracks.push(...audio.getAudioTracks()); }
+      if (!silentMic) { audio = await navigator.mediaDevices.getUserMedia({ audio: true }); tracks.push(...audio.getAudioTracks()); }
     } catch { notify('Microphone blocked', 'Recording without sound. Allow the microphone to include audio.'); }
     const mimeType = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
     const rec = new MediaRecorder(new MediaStream(tracks), { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 8_000_000 });
@@ -168,7 +175,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
     const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
     if (!blob.size) throw new Error('No video was captured.');
     // The recorder captures the raw stream; flipH reproduces the mirrored preview the user saw.
-    onMedia({ kind: 'video', sources: [URL.createObjectURL(blob)], edit: edit({ ...(web.mirrored ? { flipH: true } : {}), ...(sound ? { soundDuration: len } : {}) }) });
+    onMedia({ kind: 'video', sources: [URL.createObjectURL(blob)], edit: edit({ ...(web.mirrored ? { flipH: true } : {}), ...(silentMic ? { soundDuration: len } : {}) }) });
   };
 
   const startRec = async (hold: boolean) => {
@@ -217,7 +224,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
     <View style={s.root}>
       {perm?.granted ? (
         <View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
-          <CameraView ref={cam} mute={!!sound} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={flash}
+          <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={flash}
             flash={flash ? 'on' : 'off'} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
             onMountError={(e) => notify('Camera error', e.message)} />
         </View>
@@ -229,6 +236,12 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
           <Text style={s.permS}>You can still Upload, Go Live or use a Theme below.</Text>
         </View>
       )}
+      {duet && (
+        <View pointerEvents="box-none" style={StyleSheet.absoluteFill} onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+          {area.w > 0 && <DuetLayer url={duet.url} layout={duetLayout} cw={area.w} ch={area.h} time={recording ? secs : 0} playing={recording}
+            onChange={recording ? undefined : setDuetLayout} onDuration={setDuetDur} />}
+        </View>
+      )}
       <View pointerEvents="none" style={s.scrimTop} />
       <View pointerEvents="none" style={s.scrimBottom} />
 
@@ -238,6 +251,10 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
         {sound ? (
           <Pressable testID="camera-sound-chip" onPress={recording ? undefined : onClearSound} style={s.soundChip}>
             <Icon name="music" size={13} color="#000" /><Text numberOfLines={1} style={s.soundChipT}>{sound.title}</Text>{!recording && <Icon name="x" size={12} color="#000" />}
+          </Pressable>
+        ) : duet ? (
+          <Pressable testID="camera-duet-chip" onPress={recording ? undefined : onClearDuet} style={s.soundChip}>
+            <Icon name="columns" size={13} color="#000" /><Text numberOfLines={1} style={s.soundChipT}>Duet with @{duet.username}</Text>{!recording && <Icon name="x" size={12} color="#000" />}
           </Pressable>
         ) : null}
         <View style={{ width: 44 }} />
@@ -276,7 +293,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
             </ScrollView>
           </View>
         )}
-        {!recording && (
+        {!recording && !duet && (
           <View style={s.modes}>
             {(['picture', 'video'] as const).map((m) => (
               <Pressable key={m} onPress={() => setMode(m)} style={s.modeBtn}><Text style={[s.mode, mode === m && s.modeOn]}>{m === 'picture' ? 'Photo' : 'Video'}</Text></Pressable>
@@ -284,7 +301,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound, onClearSound }: 
           </View>
         )}
         <View style={s.row}>
-          <Pressable accessibilityLabel="Upload" onPress={() => void upload()} disabled={recording} style={[s.act, recording && { opacity: 0 }]}>
+          <Pressable accessibilityLabel="Upload" onPress={() => void upload()} disabled={recording || !!duet} style={[s.act, (recording || !!duet) && { opacity: 0 }]}>
             <View style={s.actIc}><Icon name="image" size={22} /></View><Text style={s.actT}>Upload</Text>
           </Pressable>
           <Pressable accessibilityLabel={recording ? 'Stop recording' : mode === 'video' ? 'Record video' : 'Take photo'} disabled={!perm?.granted}

@@ -55,7 +55,7 @@ export function ShareSheet({ post, onClose, onShared, onBoost, onDuet, onReport 
     { label: 'Copy link', icon: 'link', bg: '#1D9BF0', fg: '#fff', on: () => void copy() },
     ...(onBoost ? [{ label: 'Boost video', icon: 'rocket' as IconName, bg: O, fg: '#000', on: () => { onClose(); onBoost(); } }] : []),
     { label: 'Download', icon: 'download', bg: '#22C55E', fg: '#fff', on: () => void download() },
-    { label: 'Duet', icon: 'columns', bg: '#A855F7', fg: '#fff', on: duet },
+    ...(onDuet && post.kind === 'video' ? [{ label: 'Duet', icon: 'columns' as IconName, bg: '#A855F7', fg: '#fff', on: duet }] : []),
     ...(onReport ? [{ label: 'Report', icon: 'flag' as IconName, bg: '#E53935', fg: '#fff', on: () => { onClose(); onReport(); } }] : []),
   ];
 

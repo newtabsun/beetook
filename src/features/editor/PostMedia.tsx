@@ -4,13 +4,14 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { createElement, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
+import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
 import { DEFAULT_THEME_ID, type MediaEdit } from './edit';
 import { EditedFrame } from './EditTools';
 import { activeFx, fxFrame } from './ObjTools';
 import { Theme105Stage } from './themes105/Theme105Stage';
 
 type Editable = ComponentProps<typeof EditedFrame>['editable'];
-type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void };
+type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void; onDuetMove?: (d: DuetEdit) => void };
 
 const rateAt = (edit: MediaEdit | undefined, t: number) => {
   const f = activeFx(edit?.fx, t);
@@ -156,7 +157,24 @@ function SoundVideo(props: VideoProps & { soundUrl: string }) {
   return <Impl {...props} edit={{ ...edit, muted: true }} onProgress={sync} onPaused={onPaused} />;
 }
 
+/** Duet: recorded video (muted) + original video overlay that carries the only audio, both on one clock. */
+function DuetVideo(props: VideoProps & { duet: DuetEdit }) {
+  const { duet, edit, onProgress, width, height, onDuetMove, active = true } = props;
+  const [t, setT] = useState(0);
+  const [userPaused, setUserPaused] = useState(false);
+  const sync = (now: number, dur: number) => { onProgress?.(now, dur); setT(now); };
+  const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
+  return (
+    <View style={{ width, height }}>
+      <Impl {...props} edit={{ ...edit, muted: true }} onProgress={sync} onPaused={setUserPaused} />
+      <DuetLayer url={duet.url} layout={duet} cw={width} ch={height} time={t} playing={active && !userPaused}
+        onChange={onDuetMove ? (l) => onDuetMove({ ...duet, ...l }) : undefined} />
+    </View>
+  );
+}
+
 export function EditedVideo(props: VideoProps) {
+  if (props.edit?.duet) return <DuetVideo {...props} duet={props.edit.duet} />;
   if (props.edit?.soundUrl) return <SoundVideo {...props} soundUrl={props.edit.soundUrl} />;
   return Platform.OS === 'web' ? <WebVideo {...props} /> : <NativeVideo {...props} />;
 }

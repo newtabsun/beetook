@@ -159,10 +159,11 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
     status: mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'published',
     publish_at: new Date(scheduled ? p.scheduleAt! : Date.now()).toISOString(),
   };
-  const full = p.edit?.soundId ? { ...row, sound_id: p.edit.soundId } : row;
+  const links = { ...(p.edit?.soundId ? { sound_id: p.edit.soundId } : {}), ...(p.edit?.duet ? { duet_of: p.edit.duet.postId } : {}) };
+  const full = Object.keys(links).length ? { ...row, ...links } : row;
   const write = (r: typeof row) => (p.id ? supabase.from(T.posts).update(r).eq('id', p.id) : supabase.from(T.posts).insert(r));
   const res = await write(full);
-  if (res.error && full !== row && /sound_id|schema cache/i.test(res.error.message)) must(await write(row));
+  if (res.error && full !== row && /sound_id|duet_of|schema cache/i.test(res.error.message)) must(await write(row));
   else if (res.error) throw new Error(res.error.message);
   tick();
   return mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'posted';

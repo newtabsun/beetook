@@ -4,7 +4,7 @@ import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, subscribeTables, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
+import { fetchPostById, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, subscribeTables, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, GiftSheet, ReportSheet } from '../social/Sheets';
 import { loadFollowing, useIsFollowing } from '../../lib/follows';
@@ -14,6 +14,7 @@ import { colors } from '../../theme';
 import { PostMedia } from '../editor/PostMedia';
 import { Icon } from '../../components/Icons';
 import { MarketScreen } from '../social/MarketScreen';
+import { FullscreenPlayer } from './FullscreenPlayer';
 
 function CommentVip({ id }: { id: string }) { return useIsVip(id) ? <VipBadge /> : null; }
 
@@ -128,7 +129,8 @@ function Rail({ children, label, onPress, a11y, testID }: { children: ReactNode;
 const TABS = ['Following', 'For You', 'Market'] as const;
 type FeedTab = typeof TABS[number];
 
-export const Card = memo(function Card({ p: initial, height, onUser, onSound, me, onDuet, onRemoved, active = true }: { p: Post; height: number; onUser: (id: string) => void; onSound: (p: Post) => void; me?: string; onDuet?: () => void; onRemoved?: (id: string) => void; active?: boolean }) {
+export const Card = memo(function Card({ p: initial, height, onUser, onSound, me, onDuet, onRemoved, active = true }: { p: Post; height: number; onUser: (id: string) => void; onSound: (p: Post) => void; me?: string; onDuet?: (p: Post) => void; onRemoved?: (id: string) => void; active?: boolean }) {
+  const [orig, setOrig] = useState<Post | null>(null);
   const [p, setP] = useState(initial);
   const [opts, setOpts] = useState(false);
   const [owner, setOwner] = useState(false);
@@ -170,7 +172,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       {p.kind === 'photos'
         ? <FlatList horizontal pagingEnabled data={p.media_urls} keyExtractor={(u, i) => u + i} showsHorizontalScrollIndicator={false}
             renderItem={({ item }) => <Image source={{ uri: item }} style={{ width, height }} resizeMode="cover" />} />
-        : <PostMedia kind="video" sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} active={active && !open && !shareOpen && !giftOpen} />}
+        : <PostMedia kind="video" sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} active={active && !open && !shareOpen && !giftOpen && !orig} />}
       <View style={s.shade} pointerEvents="none" />
       <View style={s.rail}>
         <View style={{ marginBottom: 8 }}>
@@ -189,6 +191,11 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       </View>
       <View style={s.meta}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.user} onPress={() => onUser(p.user_id)}>@{p.author?.username ?? 'user'}</Text><VipTag id={p.user_id} /></View>
+        {p.edit?.duet && (
+          <Text testID="duet-link" style={s.duetT} onPress={() => void fetchPostById(p.edit!.duet!.postId).then((o) => (o ? setOrig(o) : notify('The original video is no longer available'))).catch((e: Error) => notify('Error', e.message))}>
+            Duet with @{p.edit.duet.username}
+          </Text>
+        )}
         <FeedCaption html={p.caption_html || p.caption} />
         <Pressable testID="sound-marquee" style={s.soundRow} onPress={() => onSound(p)}><Icon name="music" size={13} /><Text style={s.soundT} numberOfLines={1}>{soundOf(p)}</Text></Pressable>
       </View>
@@ -196,13 +203,14 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       {opts && <ReportSheet post={p} onClose={() => setOpts(false)} />}
       {giftOpen && <GiftSheet recipient={p.user_id} recipientName={`@${p.author?.username ?? 'user'}`} postId={p.id} onSent={(_l, q) => setGifts((x) => x + q)} onClose={() => setGiftOpen(false)} />}
       {boost && <BoostSheet post={p} onClose={() => setBoost(false)} />}
-      {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} onBoost={() => setBoost(true)} onDuet={onDuet} onReport={mine ? undefined : () => setOpts(true)} />}
+      {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} onBoost={() => setBoost(true)} onDuet={onDuet && p.kind === 'video' ? () => onDuet(p) : undefined} onReport={mine ? undefined : () => setOpts(true)} />}
+      {orig && <FullscreenPlayer posts={[orig]} index={0} onClose={() => setOrig(null)} onUser={(id) => { setOrig(null); onUser(id); }} />}
       {owner && <OwnerSheet post={p} onClose={() => setOwner(false)} onChange={setP} onDeleted={() => { setGone(true); onRemoved?.(p.id); }} />}
     </View>
   );
 });
 
-export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser: (id: string) => void; onSound: (p: Post) => void; onDuet?: () => void; visible?: boolean }) {
+export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser: (id: string) => void; onSound: (p: Post) => void; onDuet?: (p: Post) => void; visible?: boolean }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const onViewable = useRef(({ viewableItems }: { viewableItems: { item: Post }[] }) => { if (viewableItems[0]) setActiveId(viewableItems[0].item.id); }).current;
   const [me, setMe] = useState<string>();
@@ -276,6 +284,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
 }
 
 const s = StyleSheet.create({
+  duetT: { color: '#E9D5FF', fontWeight: '800', fontSize: 13, marginBottom: 2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 20 },
   err: { color: '#E53935', textAlign: 'center' },
   retry: { backgroundColor: colors.primary, borderRadius: 99, paddingHorizontal: 18, paddingVertical: 10 },

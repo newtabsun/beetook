@@ -22,12 +22,13 @@ import { GroupsScreen } from './src/features/social/GroupsScreen';
 import { MarketScreen } from './src/features/social/MarketScreen';
 import { UserProfileScreen } from './src/features/profile/UserProfileScreen';
 import { AuthScreen, useSession } from './src/features/auth/AuthScreen';
-import { SoundScreen, type PickedSound } from './src/features/sound/SoundScreen';
+import { SoundScreen, stopSoundPreview, type PickedSound } from './src/features/sound/SoundScreen';
 import type { Post } from './src/lib/api';
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { Icon, type IconName } from './src/components/Icons';
 import type { PostMode } from './src/features/post/PostFlowScreen';
 import { CreateCamera, type CapturedMedia } from './src/features/post/CreateCamera';
+import type { DuetSource } from './src/features/duet/DuetLayer';
 
 function Toast({ label, onDone }: { label: string; onDone: () => void }) {
   useEffect(() => { const t = setTimeout(onDone, 2500); return () => clearTimeout(t); }, [onDone]);
@@ -45,6 +46,13 @@ function Main({ userId }: { userId: string }) {
   const [sound, setSound] = useState<Post | null>(null);
   const [useSound, setUseSound] = useState<PickedSound | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [duetSrc, setDuetSrc] = useState<DuetSource | null>(null);
+  const startDuet = (p: Post) => {
+    if (p.kind !== 'video' || !p.media_urls[0]) return;
+    stopSoundPreview(); setSound(null); setUseSound(null);
+    setDuetSrc({ postId: p.id, url: p.media_urls[0], username: p.author?.username ?? 'user', soundId: p.sound_id ?? p.edit?.soundId ?? null });
+    setCreateOpen(true);
+  };
   const [postMode, setPostMode] = useState<PostMode>('upload');
   const [captured, setCaptured] = useState<CapturedMedia | null>(null);
   const [postKey, setPostKey] = useState(0);
@@ -69,7 +77,7 @@ function Main({ userId }: { userId: string }) {
   let body;
   const back = () => setSub(null);
   if (liveRoom) body = <LiveRoomView room={liveRoom} onClose={() => setLiveRoom(null)} />;
-  else if (sound) body = <SoundScreen post={sound} onBack={() => setSound(null)} onUser={(id) => { setSound(null); setViewUser(id); }} onUse={(x) => { setUseSound(x); setSound(null); setCreateOpen(true); }} />;
+  else if (sound) body = <SoundScreen post={sound} onBack={() => setSound(null)} onUser={(id) => { setSound(null); setViewUser(id); }} onUse={(x) => { setUseSound(x); setSound(null); setCreateOpen(true); }} onDuet={startDuet} />;
   else if (viewUser) body = <UserProfileScreen userId={viewUser} onBack={() => setViewUser(null)} onUser={setViewUser} onMessage={(peer) => { setViewUser(null); setSound(null); setSub(null); setChatPeer(peer); setTab('inbox'); }} />;
   else if (sub === 'wallet') body = <WalletScreen onBack={back} />;
   else if (sub === 'groups') body = <GroupsScreen onBack={back} />;
@@ -77,7 +85,7 @@ function Main({ userId }: { userId: string }) {
   else if (sub === 'auth') body = <AuthScreen onBack={back} session={session} />;
   else if (sub) body = <ProfileMenuPage kind={sub} onBack={back} onNavigate={setSub} />;
   else if (notesOpen) body = <NotesScreen onBack={() => setNotesOpen(false)} />;
-  else if (tab === 'home') body = <FeedScreen key={feedKey} visible={!createOpen} onUser={setViewUser} onSound={setSound} onDuet={() => setCreateOpen(true)} />;
+  else if (tab === 'home') body = <FeedScreen key={feedKey} visible={!createOpen} onUser={setViewUser} onSound={setSound} onDuet={startDuet} />;
   else if (tab === 'live') body = <LiveScreen key={liveCreate} autoCreate={liveCreate > 0} onFull={setLiveFull} />;
   else if (tab === 'post') body = (
     <PostFlowScreen key={`${postMode}-${postKey}`} mode={postMode} initial={captured ?? undefined} drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
@@ -97,9 +105,10 @@ function Main({ userId }: { userId: string }) {
         <BottomNav tab={tab} onTab={(t) => { if (t === 'post') return setCreateOpen(true); if (t === 'live') setLiveCreate(0); setChatReturn(null); setTab(t); }} />
       )}
       {createOpen && (
-        <CreateCamera sound={useSound} onClearSound={() => setUseSound(null)} onClose={() => { setCreateOpen(false); setUseSound(null); }}
+        <CreateCamera key={duetSrc?.postId ?? 'cam'} sound={useSound} onClearSound={() => setUseSound(null)} duet={duetSrc} onClearDuet={() => setDuetSrc(null)}
+          onClose={() => { setCreateOpen(false); setUseSound(null); setDuetSrc(null); }}
           onLive={() => { setCreateOpen(false); setLiveCreate((k) => k + 1); setTab('live'); }}
-          onMedia={(m) => { setCreateOpen(false); setUseSound(null); setCaptured(m); setPostMode(m.kind === 'photos' ? 'photo' : 'upload'); setPostKey((k) => k + 1); setTab('post'); }} />
+          onMedia={(m) => { setCreateOpen(false); setUseSound(null); setDuetSrc(null); setCaptured(m); setPostMode(m.kind === 'photos' ? 'photo' : 'upload'); setPostKey((k) => k + 1); setTab('post'); }} />
       )}
     </>
   );

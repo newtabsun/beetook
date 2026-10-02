@@ -45,6 +45,8 @@ export interface MediaEdit {
   soundTitle?: string;
   /** Seconds of the sound used (= recorded video length); playback stops the sound here. */
   soundDuration?: number;
+  /** Duet: original post shown as a floating video; x/y/scale normalized to the frame (0–1). */
+  duet?: { postId: string; url: string; username: string; soundId?: string | null; x: number; y: number; scale: number };
 }
 
 export const NO_CROP: Inset = { t: 0, r: 0, b: 0, l: 0 };

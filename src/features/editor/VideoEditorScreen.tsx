@@ -54,7 +54,7 @@ export function VideoEditorScreen({ uri, initial, onDone, onCancel }: {
         </Pressable>
       </View>
       <EditedVideo uri={uri} edit={edit} width={width > 430 ? 430 : width} height={previewH}
-        onProgress={(n, d) => { setNow(n); if (d && !dur) setDur(d); }}
+        onProgress={(n, d) => { setNow(n); if (d && !dur) setDur(d); }} onDuetMove={(d) => set({ duet: d })}
         editable={{ selected: sel, onSelect: (id) => { setSel(id); const o = ov.list.find((x) => x.id === id); if (o) setTool(o.kind === 'media' ? 'overlay' : 'stickers'); }, onMove: (id, x, y) => ov.patch(id, { x, y }) }} />
       <View style={s.bar}>
         {dur > 0 && (<>
