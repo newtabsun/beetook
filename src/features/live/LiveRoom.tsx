@@ -15,6 +15,15 @@ import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
 import { CarRacingScreen } from '../games/CarRacingScreen';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+
+/** Host's live camera preview for fullscreen video lives. */
+function HostCamera() {
+  const [perm, request] = useCameraPermissions();
+  useEffect(() => { if (perm && !perm.granted && perm.canAskAgain) void request(); }, [perm, request]);
+  if (!perm?.granted) return null;
+  return <CameraView style={StyleSheet.absoluteFill} facing="front" mirror />;
+}
 
 const OR = colors.primary;
 const RED = '#FF3B30';
@@ -416,11 +425,12 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     const peak = Math.max(state?.peak_viewers ?? 0, count, 1);
     return (
       <View style={[s.root, { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }]}>
-        <Text style={{ fontSize: 36 }}>🐝</Text>
+        <Pressable accessibilityLabel="Exit live" onPress={onClose} style={[s.xBtn, { position: 'absolute', top: 48, right: 16 }]}><Icon name="x" size={18} /></Pressable>
+        <Image source={require('../../../assets/logo.png')} style={{ width: 64, height: 64, borderRadius: 16 }} resizeMode="contain" />
         <Text style={[s.h, { fontSize: 20, marginTop: 8 }]}>Live ended</Text>
         <Text style={s.muted}>Duration {Math.floor(summary.secs / 60)}m {String(summary.secs % 60).padStart(2, '0')}s</Text>
         <View style={s.stats}>
-          {[['Peak viewers', formatNum(peak)], ['Likes', formatNum(likes)], ['Gifts', formatNum(gifts.reduce((a, g) => a + g.qty, 0))], ['Guests on seats', String(seats.filter((q) => q.idx > 0 && q.user_id).length)]].map(([k, v]) => (
+          {[['Peak viewers', formatNum(peak)], ['Likes', formatNum(likes)], ['Gifts', formatNum(gifts.reduce((a, g) => a + g.qty, 0))], ['Guests on seats', String(seats.filter((q) => q.idx > 0 && q.user_id).length)], ['Game earning', '0'], ['Joining income', '0']].map(([k, v]) => (
             <View key={k} style={s.stat}><Text style={s.statV}>{v}</Text><Text style={s.rowS}>{k}</Text></View>
           ))}
         </View>
@@ -436,7 +446,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
 
   return (
     <View style={s.root}>
-      {room.cover_url && mode === 'video' && !seated ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
+      {mode === 'video' && !seated && isHost ? <HostCamera /> : room.cover_url && mode === 'video' && !seated ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike}>
         {hearts.map((h) => <Text key={h.id} style={[s.heart, { left: h.x - 12, top: h.y - 12 }]}>❤️</Text>)}

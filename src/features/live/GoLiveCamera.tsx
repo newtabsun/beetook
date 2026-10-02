@@ -13,6 +13,23 @@ import { FILTERS } from '../editor/EditTools';
 type Layout = 'fullscreen' | 'seats' | 'seats2';
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'category';
 const CATS = ['Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
+function LayoutThumb({ k }: { k: Layout }) {
+  const b = (on?: boolean): ViewStyle => ({ borderRadius: 2, backgroundColor: on ? 'rgba(255,165,0,0.85)' : 'rgba(255,255,255,0.3)' });
+  if (k === 'fullscreen') return <View style={[b(true), { width: '100%', aspectRatio: 0.75 }]} />;
+  if (k === 'seats') return (
+    <View style={{ gap: 2, aspectRatio: 0.75, justifyContent: 'center' }}>
+      <View style={{ flexDirection: 'row', gap: 2 }}><View style={[b(true), { flex: 1, aspectRatio: 1 }]} /><View style={[b(), { flex: 1, aspectRatio: 1 }]} /></View>
+      {[0, 1].map((r) => <View key={r} style={{ flexDirection: 'row', gap: 2 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={[b(), { flex: 1, aspectRatio: 1 }]} />)}</View>)}
+    </View>
+  );
+  return (
+    <View style={{ flexDirection: 'row', gap: 2, aspectRatio: 0.75 }}>
+      <View style={[b(true), { flex: 1 }]} />
+      <View style={{ flex: 1, gap: 2 }}>{[0, 1, 2, 3].map((r) => <View key={r} style={{ flex: 1, flexDirection: 'row', gap: 2 }}><View style={[b(), { flex: 1 }]} /><View style={[b(), { flex: 1 }]} /></View>)}</View>
+    </View>
+  );
+}
+
 const LAYOUTS: { k: Layout; label: string }[] = [{ k: 'fullscreen', label: 'Fullscreen' }, { k: 'seats', label: 'Seats 1' }, { k: 'seats2', label: 'Seats 2' }];
 
 export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onClose: () => void }) {
@@ -99,7 +116,15 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       <View style={s.bottom}>
         {panel === 'filters' && <Chips items={FILTERS.map((f) => ({ k: f.id, label: f.name }))} value={filter} onPick={setFilter} />}
         {panel === 'type' && <Chips items={[{ k: 'video' as const, label: 'Video live' }, { k: 'audio' as const, label: 'Audio live' }]} value={mode} onPick={setMode} />}
-        {panel === 'layout' && <Chips items={LAYOUTS} value={layout} onPick={setLayout} />}
+        {panel === 'layout' && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
+            {LAYOUTS.map((l) => (
+              <Pressable key={l.k} accessibilityLabel={l.label} onPress={() => setLayout(l.k)} style={[{ width: 64, padding: 6, borderRadius: 12, borderWidth: 2, borderColor: layout === l.k ? colors.primary : 'rgba(255,255,255,0.25)', backgroundColor: 'rgba(0,0,0,0.5)' }]}>
+                <LayoutThumb k={l.k} />
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
         {panel === 'category' && <Chips items={CATS.map((c) => ({ k: c, label: c }))} value={cat} onPick={setCat} />}
         <Pressable accessibilityLabel="Go Live" disabled={busy} onPress={() => void go()} style={[s.go, busy && { opacity: 0.7 }]}>
           {busy && !count ? <ActivityIndicator color="#fff" /> : <><Icon name="radio" size={20} /><Text style={s.goT}>Go Live</Text></>}
