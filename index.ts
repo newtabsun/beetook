@@ -1,14 +1,13 @@
 import { registerRootComponent } from 'expo';
+import { installGlobalHandler, withCrashGuard } from './src/components/CrashGuard';
 
-import App from './App';
+installGlobalHandler();
 
-// registerRootComponent calls AppRegistry.registerComponent('main', () => App);
-// It also ensures that whether you load the app in Expo Go or in a native build,
-// the environment is set up appropriately
 if (typeof document !== 'undefined') {
   const s = document.createElement('style');
   s.textContent = 'input,textarea,select,button,[tabindex],*:focus,*:focus-visible{outline:none!important;box-shadow:none!important;-webkit-tap-highlight-color:transparent;}';
   document.head.appendChild(s);
 }
 
-registerRootComponent(App);
+// App is required lazily so module-init errors are shown on screen instead of closing the app.
+registerRootComponent(withCrashGuard(() => require('./App').default));
