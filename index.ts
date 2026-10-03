@@ -1,7 +1,7 @@
+// CrashGuard must be imported first: it installs the global error handler at module init.
+import { withCrashGuard } from './src/components/CrashGuard';
 import { registerRootComponent } from 'expo';
-import { installGlobalHandler, withCrashGuard } from './src/components/CrashGuard';
-
-installGlobalHandler();
+import App from './App';
 
 if (typeof document !== 'undefined') {
   const s = document.createElement('style');
@@ -9,5 +9,4 @@ if (typeof document !== 'undefined') {
   document.head.appendChild(s);
 }
 
-// App is required lazily so module-init errors are shown on screen instead of closing the app.
-registerRootComponent(withCrashGuard(() => require('./App').default));
+registerRootComponent(withCrashGuard(App));

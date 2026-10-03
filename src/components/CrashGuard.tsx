@@ -54,7 +54,9 @@ class Boundary extends Component<{ children: ReactNode }, { msg: string | null }
   }
 }
 
-export function withCrashGuard(load: () => React.ComponentType) {
+installGlobalHandler();
+
+export function withCrashGuard(App: React.ComponentType) {
   return function Guarded() {
     const [msg, setMsg] = useState<string | null>(lastError);
     useEffect(() => {
@@ -62,12 +64,7 @@ export function withCrashGuard(load: () => React.ComponentType) {
       return () => { listeners.delete(setMsg); };
     }, []);
     if (msg) return <ErrorView msg={msg} />;
-    let App: React.ComponentType;
-    try {
-      App = load();
-    } catch (e) {
-      return <ErrorView msg={format(e)} />;
-    }
+    if (!App) return <ErrorView msg="App component failed to load (undefined)." />;
     return <Boundary><App /></Boundary>;
   };
 }
