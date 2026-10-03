@@ -20,7 +20,7 @@ export function Splash({ onDone }: { onDone: () => void }) {
     <View style={s.root} testID="splash">
       <Animated.View style={[s.inner, { opacity: fade, transform: [{ scale: fade.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) }] }]}>
         <Image source={require('../../assets/logo.png')} style={s.logo} resizeMode="contain" />
-        <Text style={s.brand}>Bee Took</Text>
+        <Text style={s.brand}><Text style={{ color: '#FFFFFF' }}>Bee</Text> Took</Text>
         <View style={s.track} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
           <Animated.View style={[s.fill, { width: pct }]} testID="splash-progress" />
         </View>
