@@ -1,3 +1,4 @@
+import { setStage } from './src/components/CrashGuard';
 import { DialogHost } from './src/components/DialogHost';
 import { Splash } from './src/components/Splash';
 import { StatusBar } from 'expo-status-bar';
@@ -118,6 +119,7 @@ export default function App() {
   const [splash, setSplash] = useState(true);
   const session = useSession();
   const done = useCallback(() => setSplash(false), []);
+  useEffect(() => { setStage(splash ? 'splash' : session.loading ? 'getSession…' : 'ready'); }, [splash, session.loading]);
 
   if (splash) return <View style={s.full}><StatusBar style="light" /><Splash onDone={done} /></View>;
   if (session.loading) {
@@ -125,6 +127,7 @@ export default function App() {
       <View style={[s.root, s.center]}>
         <StatusBar style="light" />
         <ActivityIndicator color={colors.primary} />
+        <Text style={{ color: '#fff', marginTop: 12 }}>Loading session…</Text>
       </View>
     );
   }

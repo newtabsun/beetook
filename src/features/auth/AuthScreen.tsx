@@ -1,3 +1,4 @@
+import { reportFatal, setStage, withTimeout } from '../../components/CrashGuard';
 // Supabase auth UI mirroring app/frontend/src/pages/Auth.tsx (login / register / forgot).
 import type { Session } from '@supabase/supabase-js';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -9,7 +10,11 @@ export function useSession() {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    void supabase.auth.getSession().then(({ data }) => { setSession(data.session); setLoading(false); });
+    setStage('getSession…');
+    withTimeout(supabase.auth.getSession(), 'supabase.auth.getSession')
+      .then(({ data }) => { setSession(data.session); setStage('ready'); })
+      .catch((e) => reportFatal(e))
+      .finally(() => setLoading(false));
     const { data } = supabase.auth.onAuthStateChange((_e, sess) => setSession(sess));
     return () => data.subscription.unsubscribe();
   }, []);
