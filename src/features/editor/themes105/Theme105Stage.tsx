@@ -1,84 +1,35 @@
-// Native port of web Theme105Stage: letterbox each photo into 720×1280, then drive drawMasterPipeline.
-import { Canvas, Picture, Skia, type SkImage, type SkPicture } from '@shopify/react-native-skia';
+// Native stage WITHOUT Skia: loading @shopify/react-native-skia force-closes the Android build
+// (vC12 Skia-only test, vC14 feed slideshow). Photos cycle on the shared clock with a fade.
 import { useEffect, useRef, useState } from 'react';
-import { drawMasterPipeline } from './engine.js';
-import { CANVAS_H, CANVAS_W } from './index';
-import { SkiaCanvas2D, type EngineImage } from './SkiaCanvas2D';
+import { Animated, Image, View } from 'react-native';
 
-function letterbox(img: SkImage): EngineImage | null {
-  const surface = Skia.Surface.Make(CANVAS_W, CANVAS_H);
-  if (!surface) return null;
-  const c = surface.getCanvas();
-  c.drawColor(Skia.Color('black'));
-  const sw = img.width();
-  const sh = img.height();
-  const k = Math.min(CANVAS_W / sw, CANVAS_H / sh);
-  const w = sw * k;
-  const h = sh * k;
-  c.drawImageRect(img, Skia.XYWHRect(0, 0, sw, sh), Skia.XYWHRect((CANVAS_W - w) / 2, (CANVAS_H - h) / 2, w, h), Skia.Paint());
-  surface.flush();
-  return { width: CANVAS_W, height: CANVAS_H, sk: surface.makeImageSnapshot() };
-}
+type StageProps = {
+  sources: string[]; themeId: number; seconds: number; width: number; playing?: boolean; clock?: { current: number };
+};
 
-async function loadFrame(uri: string): Promise<EngineImage | null> {
-  try {
-    const data = await Skia.Data.fromURI(uri);
-    const img = Skia.Image.MakeImageFromEncoded(data);
-    return img ? letterbox(img) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function Theme105Stage({ sources, themeId, seconds, width, playing = true, clock }: {
-  sources: string[]; themeId: number; seconds: number; width: number; playing?: boolean;
-  /** External timeline (seconds); when given, the stage follows it (pause/seek shared with audio). */ clock?: { current: number };
-}) {
-  const height = (width * CANVAS_H) / CANVAS_W;
-  const [pic, setPic] = useState<SkPicture | null>(null);
-  const frames = useRef<(EngineImage | null)[]>([]);
-  const st = useRef({ t: 0, playing, themeId, slide: Math.max(0.3, seconds) });
-  st.current = { ...st.current, playing, themeId, slide: Math.max(0.3, seconds) };
-  const clk = useRef(clock);
-  clk.current = clock;
-
+export function Theme105Stage({ sources, seconds, width, playing = true, clock }: StageProps) {
+  const height = (width * 1280) / 720;
+  const per = Math.max(0.3, seconds || 2);
+  const [idx, setIdx] = useState(0);
+  const fade = useRef(new Animated.Value(1)).current;
+  const local = useRef(0);
   useEffect(() => {
-    let alive = true;
-    frames.current = [];
-    sources.forEach((uri, i) => loadFrame(uri).then((f) => { if (alive) frames.current[i] = f; }));
-    return () => { alive = false; };
-  }, [sources]);
-
-  useEffect(() => {
-    let raf = 0;
-    let prev = Date.now();
-    const loop = () => {
-      const now = Date.now();
-      const s = st.current;
-      const n = sources.length;
-      if (clk.current && n > 0) s.t = clk.current.current % (s.slide * n);
-      else if (s.playing && n > 0) s.t = (s.t + (now - prev) / 1000) % (s.slide * n);
-      prev = now;
-      const raw = s.t / s.slide;
-      const a = Math.floor(raw) % Math.max(1, n);
-      const A = frames.current[a];
-      const B = frames.current[(a + 1) % Math.max(1, n)] ?? A;
-      if (A && B) {
-        const rec = Skia.PictureRecorder();
-        const canvas = rec.beginRecording(Skia.XYWHRect(0, 0, width, height));
-        canvas.scale(width / CANVAS_W, height / CANVAS_H);
-        drawMasterPipeline(new SkiaCanvas2D(canvas), A, B, raw - Math.floor(raw), s.themeId, 'none', s.t);
-        setPic(rec.finishRecordingAsPicture());
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [sources.length, width, height]);
-
+    if (!playing || sources.length === 0) return;
+    const t = setInterval(() => {
+      let now: number;
+      if (clock) now = clock.current; else { local.current += 0.1; now = local.current; }
+      const i = Math.floor(now / per) % sources.length;
+      setIdx((prev) => {
+        if (prev !== i) { fade.setValue(0.3); Animated.timing(fade, { toValue: 1, duration: 300, useNativeDriver: true }).start(); }
+        return i;
+      });
+    }, 100);
+    return () => clearInterval(t);
+  }, [playing, sources.length, per, clock, fade]);
+  const uri = sources[idx] ?? sources[0];
   return (
-    <Canvas style={{ width, height, backgroundColor: '#000', borderRadius: 12 }}>
-      {pic && <Picture picture={pic} />}
-    </Canvas>
+    <View style={{ width, height, backgroundColor: '#000', overflow: 'hidden' }}>
+      {uri ? <Animated.View style={{ flex: 1, opacity: fade }}><Image source={{ uri }} style={{ width, height }} resizeMode="cover" /></Animated.View> : null}
+    </View>
   );
 }

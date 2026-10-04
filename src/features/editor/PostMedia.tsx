@@ -144,7 +144,8 @@ function SoundVideo(props: VideoProps & { soundUrl: string }) {
   useEffect(() => { audio.loop = false; audio.muted = !soundOn; }, [audio, soundOn]);
   useEffect(() => () => { try { audio.pause(); } catch { /* released */ } }, [audio]);
   useEffect(() => { if (props.active === false) { try { audio.pause(); } catch { /* released */ } } }, [audio, props.active]);
-  const sync = (now: number, dur: number) => {
+  const sync = (now: number, dur: number) => { try { syncRaw(now, dur); } catch { /* released */ } };
+  const syncRaw = (now: number, dur: number) => {
     if (props.active === false) { if (audio.playing) audio.pause(); return; }
     onProgress?.(now, dur);
     if (userPaused.current) { if (audio.playing) audio.pause(); return; }
@@ -222,14 +223,21 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
   useEffect(() => { player.muted = !active || !!edit?.muted || !soundOn; player.volume = Math.max(0, Math.min(1, edit?.volume ?? 1)); if (!active) player.pause(); }, [player, edit?.muted, edit?.volume, soundOn, active]);
   useEffect(() => {
     const t = setInterval(() => {
-      const { edit: e, onProgress: cb } = cfg.current;
-      const start = e?.trimStart ?? 0;
-      if (player.currentTime < start || (e?.trimEnd && player.currentTime >= e.trimEnd)) player.currentTime = start;
-      player.playbackRate = rateAt(e, player.currentTime);
-      if (!player.playing && !pausedRef.current && activeRef.current) player.play();
-      setNow(player.currentTime);
-      setDur(player.duration || 0);
-      cb?.(player.currentTime, player.duration || 0);
+      try {
+        const { edit: e, onProgress: cb } = cfg.current;
+        const d = player.duration || 0;
+        const cur = player.currentTime || 0;
+        if (d > 0) {
+          const start = e?.trimStart ?? 0;
+          if ((start > 0 && cur < start - 0.05) || (e?.trimEnd && cur >= e.trimEnd)) player.currentTime = start;
+          const r = rateAt(e, cur);
+          if (Number.isFinite(r) && r > 0 && Math.abs(player.playbackRate - r) > 0.01) player.playbackRate = r;
+        }
+        if (!player.playing && !pausedRef.current && activeRef.current && player.status === 'readyToPlay') player.play();
+        setNow(cur);
+        setDur(d);
+        cb?.(cur, d);
+      } catch { /* player released or not ready */ }
     }, 100);
     return () => clearInterval(t);
   }, [player]);
