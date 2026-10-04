@@ -1,7 +1,7 @@
 // Inbox: Messages + Activity tabs backed by Supabase (messages, notifications).
 import { VipAvatar, VipTag } from '../../components/Vip';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   deleteMessageForEveryone, deleteMessageForMe, fetchConversations, fetchLiveRoomById, fetchNotifications, fetchPostById, fetchThread,
   groupExists, markNotificationsRead, myId, sendMessage, subscribeTables, whoName, whoNameHtml,
@@ -118,7 +118,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
   };
   if (shared) return <SharedView item={shared} onClose={() => setShared(null)} onUser={onUser} />;
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={s.head}>
         <Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={22} /></Pressable>
         <Pressable onPress={() => onUser?.(peer.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>

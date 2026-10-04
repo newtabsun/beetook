@@ -7,7 +7,7 @@ import { setInboxNavigator } from './src/lib/inboxNav';
 import { setLiveNavigator, startPresence } from './src/lib/presence';
 import { LiveRoomView } from './src/features/live/LiveRoom';
 import type { LiveRoom } from './src/lib/api';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { FeedScreen } from './src/features/feed/FeedScreen';
 import { LiveScreen } from './src/features/live/LiveScreen';
@@ -135,7 +135,9 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={s.root}>
         <StatusBar style="light" />
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {session.session ? <Main key={session.session.user.id} userId={session.session.user.id} /> : <AuthScreen session={session} />}
+        </KeyboardAvoidingView>
         <DialogHost />
       </SafeAreaView>
     </SafeAreaProvider>

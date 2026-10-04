@@ -8,6 +8,7 @@ import { AudioModule, RecordingPresets, useAudioPlayer, useAudioRecorder } from 
 import {
   createGroup, fetchGroupEarnings, fetchGroupMessages, fetchGroups, myId, sendGroupMessage, setGroupComments, setGroupMembership,
   subscribeTables, updateGroup, type Group, type GroupEarning, type GroupFeeKind, type GroupFees, type GroupMessage,
+  nameHtmlOf,
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
 import { colors } from '../../theme';
@@ -203,7 +204,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
                 <View key={m.id} style={{ flexDirection: 'row', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 8 }}>
                   {!mine && <VipAvatar userId={m.user_id} uri={m.author?.avatar_url} name={who} size={s.mAv.width as number} color={A} />}
                   <View style={mine ? s.bMine : s.bOther}>
-                    {!mine && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.author}>{who}</Text><VipTag id={m.user_id} /></View>}
+                    {!mine && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><RichTextView html={nameHtmlOf(m.author, 'Member')} style={s.author} numberOfLines={1} /><VipTag id={m.user_id} /></View>}
                     {m.kind === 'photo' && !!m.media && <Image source={{ uri: m.media }} style={s.mImg} accessibilityLabel="Shared photo" />}
                     {m.kind === 'voice' && !!m.media && <VoiceNote uri={m.media} mine={mine} />}
                     {!!m.body && <Text style={{ color: mine ? '#000' : '#fff', fontSize: 14 }}>{m.body}</Text>}

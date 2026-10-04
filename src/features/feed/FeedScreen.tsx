@@ -4,7 +4,7 @@ import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { fetchPostById, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, subscribeTables, soundOf, toggleReaction, type Comment, type Post } from '../../lib/api';
+import { fetchPostById, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, subscribeTables, soundOf, toggleReaction, usernameHtmlOf, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, GiftSheet, ReportSheet } from '../social/Sheets';
 import { loadFollowing, useIsFollowing } from '../../lib/follows';
@@ -24,7 +24,7 @@ function CommentRow({ c, reply, locked, mine, onReply, onDelete }: { c: Comment;
     <View style={[s.cRow, { flexDirection: 'row', gap: 10, marginLeft: reply ? 42 : 0 }]}>
       <VipAvatar userId={c.user_id} uri={c.author?.avatar_url} name={c.author?.username} size={size} />
       <View style={{ flex: 1 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={s.cUser}>@{c.author?.username ?? 'user'}</Text><CommentVip id={c.user_id} /></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={s.cUser}>@<RichTextView html={usernameHtmlOf(c.author)} style={s.cUser} numberOfLines={1} /></Text><CommentVip id={c.user_id} /></View>
         <RichTextView html={c.body_html || c.body.replace(/&/g, '&').replace(/</g, '<')} style={s.cText} />
         <View style={{ flexDirection: 'row', gap: 14, marginTop: 3 }}>
           <Text style={s.cUser}>{new Date(c.created_at).toLocaleDateString()}</Text>
@@ -187,7 +187,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         <Pressable accessibilityLabel="Open sound" onPress={() => onSound(p)} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
       </View>
       <View style={s.meta}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.user} onPress={() => onUser(p.user_id)}>@{p.author?.username ?? 'user'}</Text><VipTag id={p.user_id} /></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.user} onPress={() => onUser(p.user_id)}>@<RichTextView html={usernameHtmlOf(p.author)} style={s.user} numberOfLines={1} /></Text><VipTag id={p.user_id} /></View>
         {p.edit?.duet && (
           <Text testID="duet-link" style={s.duetT} onPress={() => void fetchPostById(p.edit!.duet!.postId).then((o) => (o ? setOrig(o) : notify('The original video is no longer available'))).catch((e: Error) => notify('Error', e.message))}>
             Duet with @{p.edit.duet.username}

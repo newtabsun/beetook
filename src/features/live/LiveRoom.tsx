@@ -9,6 +9,7 @@ import {
   GIFTS, endLiveRoom, fetchFriends, fetchFollowing, fetchLiveEvents, fetchMiniProfiles, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
   fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
   type LiveEvent, type LiveRoom, type LiveRoomState, type LiveSeat, type LiveViewer, type MiniProfile,
+  nameHtmlOf,
 } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { Icon, type IconName } from '../../components/Icons';
@@ -282,7 +283,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
               {mode === 'video' && x.cam_off && <View style={[s.dot, { left: -2, backgroundColor: 'rgba(255,255,255,0.8)' }]}><Icon name="videoOff" size={10} color="#000" /></View>}
             </View>
             <View style={s.seatFoot}>
-              <View style={[s.pill, { flexShrink: 1 }]}><Text numberOfLines={1} style={[s.pillT, { fontSize: o.big ? 11 : 9 }]}>{nameOf(u)}</Text></View>
+              <View style={[s.pill, { flexShrink: 1 }]}><RichTextView html={nameHtmlOf(u)} numberOfLines={1} style={[s.pillT, { fontSize: o.big ? 11 : 9 }]} /></View>
               {!isMe && (
                 <Pressable accessibilityLabel={`Follow ${nameOf(u)}`} onPress={() => toggleFollow(x.user_id!)} style={[s.fBtn, followed.includes(x.user_id) && { backgroundColor: 'rgba(255,255,255,0.25)' }]}>
                   <Icon name={followed.includes(x.user_id) ? 'check' : 'plus'} size={10} color={followed.includes(x.user_id) ? '#fff' : '#000'} strokeWidth={3} />
@@ -290,6 +291,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
               )}
             </View>
             {giftFx?.idx === idx && <Text style={s.fx}>🎁</Text>}
+            {(() => { const n = received[x.user_id!] ?? 0; return n > 0 ? <View testID={`seat-gifts-${idx}`} style={s.seatGift}><Text style={s.seatGiftT}>🎁 {formatNum(n)}</Text></View> : null; })()}
           </>
         ) : x.locked ? (
           <View style={[s.circle, { width: o.big ? 48 : 32, height: o.big ? 48 : 32, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Icon name="lock" size={o.big ? 20 : 14} color="rgba(255,255,255,0.5)" /></View>
@@ -689,6 +691,8 @@ const s = StyleSheet.create({
   seatFoot: { position: 'absolute', left: 4, right: 4, bottom: 4, flexDirection: 'row', alignItems: 'center', gap: 4 },
   fBtn: { width: 16, height: 16, borderRadius: 8, backgroundColor: OR, alignItems: 'center', justifyContent: 'center' },
   fx: { position: 'absolute', fontSize: 30 },
+  seatGift: { position: 'absolute', top: 4, right: 4, borderRadius: 99, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 5, paddingVertical: 1, zIndex: 5 },
+  seatGiftT: { color: '#FFD400', fontSize: 9, fontWeight: '800' },
   circle: { borderRadius: 99, alignItems: 'center', justifyContent: 'center' },
   hint: { color: 'rgba(255,255,255,0.4)', fontSize: 10, fontWeight: '700', textAlign: 'center', marginTop: 8 },
   fsCol: { position: 'absolute', top: 96, bottom: 112, width: '23%', zIndex: 20 },

@@ -11,7 +11,7 @@ export interface Post {
   id: string; user_id: string; kind: 'photos' | 'video'; media_urls: string[]; caption: string;
   status: 'draft' | 'scheduled' | 'published'; publish_at: string; edit: MediaEdit | null;
   like_count: number; comment_count: number; save_count: number; view_count?: number; share_count?: number; gift_count?: number;
-  author?: Pick<Profile, 'username' | 'display_name' | 'avatar_url'> | null;
+  author?: (Pick<Profile, 'username' | 'display_name' | 'avatar_url'> & { links?: Record<string, string> | null }) | null;
   sound_name?: string | null; sound_id?: string | null; boosted_until?: string | null;
   caption_html?: string; thumbnail_url?: string | null; privacy?: 'everyone' | 'friends' | 'only_me';
   allow_download?: boolean; allow_comments?: boolean; allow_duet?: boolean; age_restricted?: boolean; location?: string;
@@ -40,7 +40,7 @@ async function uid(): Promise<string> {
 async function attachAuthors<X extends { user_id: string }>(rows: X[]): Promise<(X & { author: Post['author'] })[]> {
   const ids = [...new Set(rows.map((r) => r.user_id))];
   if (!ids.length) return rows.map((r) => ({ ...r, author: null }));
-  const profs = must(await supabase.from(T.profiles).select('id,username,display_name,avatar_url').in('id', ids)) as (Profile)[];
+  const profs = must(await supabase.from(T.profiles).select('id,username,display_name,avatar_url,links').in('id', ids)) as (Profile)[];
   const map = new Map(profs.map((p) => [p.id, p]));
   return rows.map((r) => ({ ...r, author: map.get(r.user_id) ?? null }));
 }
@@ -271,6 +271,15 @@ export function whoNameHtml(p?: Who | null): string {
   try { const n = (JSON.parse(p?.links?._profile ?? '{}') as { nameHtml?: string }).nameHtml; if (n) return n; } catch { /* plain */ }
   return whoName(p).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
+type Styled = { username?: string | null; display_name?: string | null; links?: Record<string, string> | null } | null | undefined;
+const escHtml = (t: string) => t.replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>');
+function styleField(p: Styled, k: 'nameHtml' | 'usernameHtml'): string {
+  try { const v = (JSON.parse(p?.links?._profile ?? '{}') as Record<string, unknown>)[k]; return typeof v === 'string' ? v : ''; } catch { return ''; }
+}
+/** Colored display name (user's own formatting) for any profile-like object. */
+export const nameHtmlOf = (p: Styled, fb = 'User') => styleField(p, 'nameHtml') || escHtml(p?.display_name || p?.username || fb);
+/** Colored username (without leading @). */
+export const usernameHtmlOf = (p: Styled, fb = 'user') => (styleField(p, 'usernameHtml') || escHtml(p?.username || fb)).replace(/^@+/, '');
 async function hiddenIds(): Promise<Set<string>> {
   const { data, error } = await supabase.from(T.messageHides).select('message_id');
   if (error) return new Set(); // table missing until migration 013 is applied
@@ -587,7 +596,7 @@ export interface LiveRoomState {
   allow_comments: boolean; allow_gifts: boolean; auto_accept: boolean; fs_split: boolean; paused: boolean;
   peak_viewers: number; is_live: boolean; stickers: { id: number; text: string; x: number; y: number }[];
 }
-export type MiniProfile = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'>;
+export type MiniProfile = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'> & { links?: Record<string, string> | null };
 export async function fetchRoomState(roomId: string): Promise<LiveRoomState> {
   return must(await supabase.from(T.live).select('allow_comments,allow_gifts,auto_accept,fs_split,paused,peak_viewers,is_live,stickers').eq('id', roomId).single()) as LiveRoomState;
 }
@@ -631,7 +640,7 @@ export async function fetchRoomGifts(roomId: string): Promise<{ sender_id: strin
 export async function fetchMiniProfiles(ids: string[]): Promise<Record<string, MiniProfile>> {
   const u = [...new Set(ids.filter(Boolean))];
   if (!u.length) return {};
-  const rows = must(await supabase.from(T.profiles).select('id,username,display_name,avatar_url').in('id', u)) as MiniProfile[];
+  const rows = must(await supabase.from(T.profiles).select('id,username,display_name,avatar_url,links').in('id', u)) as MiniProfile[];
   return Object.fromEntries(rows.map((r) => [r.id, r]));
 }
 export async function fetchFollowing(ids: string[]): Promise<string[]> {
