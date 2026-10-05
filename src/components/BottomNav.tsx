@@ -30,7 +30,7 @@ export function BottomNav({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void })
           return (
             <Pressable key="post" accessibilityLabel="Create" onPress={() => onTab('post')} style={s.item}>
               <Svg width={44} height={40} viewBox="0 0 44 40">
-                <Polygon points="11,1 33,1 43,20 33,39 11,39 1,20" fill="rgba(255,165,0,0.1)" stroke="#FFFFFF" strokeWidth={2} />
+                <Polygon points="11,1 33,1 43,20 33,39 11,39 1,20" fill="rgba(255,165,0,0.1)" stroke={MUTED} strokeWidth={2} />
                 <Path d="M22 13v14M15 20h14" stroke={ACCENT} strokeWidth={2.4} strokeLinecap="round" />
               </Svg>
             </Pressable>
