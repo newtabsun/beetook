@@ -6,17 +6,22 @@ import { activeFx, fxFrame, ObjLayer, TransformBox } from './ObjTools';
 import { Icon, type IconName } from '../../components/Icons';
 import { colors } from '../../theme';
 import type { MediaEdit, TextOverlay } from './edit';
+import { FILTERS, filterOf } from './motion';
 
-export const FILTERS = [
-  { id: 'none', name: 'Original', css: '' },
-  { id: 'vivid', name: 'Vivid', css: 'saturate(1.5) contrast(1.1)' },
-  { id: 'warm', name: 'Warm', css: 'sepia(0.3) saturate(1.3)' },
-  { id: 'cool', name: 'Cool', css: 'hue-rotate(20deg) saturate(0.9)' },
-  { id: 'mono', name: 'Mono', css: 'grayscale(1)' },
-  { id: 'vintage', name: 'Vintage', css: 'sepia(0.6) contrast(0.9)' },
-  { id: 'fade', name: 'Fade', css: 'contrast(0.8) brightness(1.1)' },
-  { id: 'drama', name: 'Drama', css: 'contrast(1.4) saturate(0.8)' },
-];
+export { FILTERS };
+
+/** Color-grade layer drawn above media/camera: tint + vignette. Works on every Android version and over SurfaceViews. */
+export function FilterLayer({ id }: { id?: string }) {
+  const f = filterOf(id);
+  if (!f || f.id === 'none') return null;
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {f.tint ? <View style={[StyleSheet.absoluteFill, { backgroundColor: f.tint, opacity: f.tintA ?? 0.15 }]} /> : null}
+      {f.vignette ? <View style={[StyleSheet.absoluteFill, { borderWidth: 60, borderColor: `rgba(0,0,0,${f.vignette * 0.55})`, borderRadius: 40, margin: -30 }]} /> : null}
+    </View>
+  );
+}
+
 
 export function filterCss(e?: MediaEdit): string {
   const base = FILTERS.find((f) => f.id === e?.filter)?.css ?? '';
@@ -35,12 +40,13 @@ export function EditedFrame({ edit, width, height, children, time, editable, ui 
   const ct = cropping ? [] : cropTransform(cropOf(edit), width, height);
   const t = edit?.text;
   const fx = time != null ? activeFx(edit?.fx, time) : undefined;
-  const fr = fx ? fxFrame(fx.type, (time! - fx.at) / fx.dur) : null;
+  const fr = fx ? fxFrame(fx.type, (time! - fx.at) / fx.dur, width, height) : null;
   return (
     <View style={{ width, height, overflow: 'hidden', backgroundColor: '#000' }}>
       <View style={[StyleSheet.absoluteFill, { transform: ct } as ViewStyle]}>
         <TransformBox edit={edit} style={{ ...(fr?.style ?? {}), filter: filterCss(edit) } as ViewStyle}>{children}</TransformBox>
       </View>
+      <FilterLayer id={edit?.filter} />
       {fr?.overlay && <View pointerEvents="none" style={[StyleSheet.absoluteFill, fr.overlay]} />}
       {ui}
       <ObjLayer edit={edit} width={width} height={height} time={time} selected={editable?.selected} onSelect={editable?.onSelect} onMove={editable?.onMove} />

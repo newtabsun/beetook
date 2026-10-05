@@ -8,7 +8,7 @@ import { Icon, type IconName } from '../../components/Icons';
 import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { FILTERS } from '../editor/EditTools';
+import { FILTERS, FilterLayer } from '../editor/EditTools';
 
 type Layout = 'fullscreen' | 'seats' | 'seats2';
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'category';
@@ -88,6 +88,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       {mode === 'video' && perm?.granted ? (
         <View style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
           <CameraView style={StyleSheet.absoluteFill} facing={facing} mirror={facing === 'front'} />
+          <FilterLayer id={filter} />
         </View>
       ) : (
         <View style={s.center}>

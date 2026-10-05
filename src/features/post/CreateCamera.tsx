@@ -13,7 +13,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { FILTERS } from '../editor/EditTools';
+import { FILTERS, FilterLayer } from '../editor/EditTools';
 import { DEFAULT_THEME_ID, type MediaEdit } from '../editor/edit';
 import { THEMES_105 } from '../editor/themes105';
 import type { PostDraft } from './usePosts';
@@ -249,6 +249,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
           <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={flash}
             flash={flash ? 'on' : 'off'} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
             onMountError={(e) => notify('Camera error', e.message)} />
+          <FilterLayer id={filter} />
         </View>
       ) : (
         <View style={s.perm}>

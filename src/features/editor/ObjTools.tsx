@@ -1,5 +1,6 @@
 // Web MediaEditor parity tools: Crop (rotate/flip/inset), Transition (timed FX), Stickers, Overlay (photo/video/GIF).
 import * as ImagePicker from 'expo-image-picker';
+import { TRANSITIONS, transitionFrame } from './motion';
 import { createElement, useRef, type ReactNode } from 'react';
 import { Image, Platform, Pressable, StyleSheet, Text, View, type TextStyle, type ViewStyle } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
@@ -33,34 +34,13 @@ export const TEXT_STICKERS: { id: string; text: string; style: TextStyle }[] = [
   { id: 'blessed', text: 'Blessed', style: script('#FFD400') }, { id: 'follow', text: 'Follow Me', style: bubble('#FF2D55') },
 ];
 
-export const VIDEO_FX = [
-  ['zoomIn', 'Zoom in'], ['zoomOut', 'Zoom out'], ['fade', 'Fade'], ['whip', 'Whip pan'], ['glitch', 'Glitch'], ['seamless', 'Seamless'],
-  ['light', 'Light leak'], ['match', 'Match cut'], ['wipe', 'Graphics wipe'], ['spin', 'Spin'], ['incam', 'In-camera'], ['ramp', 'Speed ramp'],
-  ['mosh', 'Data mosh'], ['rgb', 'RGB split'], ['shake', 'Shake'], ['flash', 'Flash'], ['blurIn', 'Blur'], ['bounce', 'Bounce'],
-] as const;
+export const VIDEO_FX = TRANSITIONS.map((t) => [t.id, t.name] as const);
 
 /** Frame style + optional flash/tint layer for an FX at progress p (0..1); peaks mid-way like the web version. */
-export function fxFrame(type: string, p: number): { style: ViewStyle; overlay?: ViewStyle; rate?: number } {
-  const k = Math.sin(Math.PI * p);
-  switch (type) {
-    case 'zoomIn': return { style: { transform: [{ scale: 1 + 0.6 * k }] } };
-    case 'zoomOut': return { style: { transform: [{ scale: 1 - 0.35 * k }] } };
-    case 'fade': return { style: {}, overlay: { backgroundColor: `rgba(0,0,0,${k})` } };
-    case 'whip': return { style: { transform: [{ translateX: (p < 0.5 ? -1 : 1) * 260 * k }] }, overlay: { backgroundColor: `rgba(255,255,255,${0.15 * k})` } };
-    case 'glitch': case 'mosh': return { style: { transform: [{ translateX: (Math.round(p * 20) % 2 ? 1 : -1) * 14 * k }] }, overlay: { backgroundColor: `rgba(255,0,120,${0.25 * k})` } };
-    case 'rgb': return { style: { transform: [{ translateX: 8 * k }] }, overlay: { backgroundColor: `rgba(0,240,255,${0.25 * k})` } };
-    case 'seamless': case 'match': return { style: { transform: [{ scale: 1 + 0.2 * k }] } };
-    case 'light': return { style: {}, overlay: { backgroundColor: `rgba(255,160,40,${0.6 * k})` } };
-    case 'wipe': return { style: {}, overlay: { backgroundColor: colors.primary, right: `${(1 - p) * 100}%` as unknown as number, opacity: k } };
-    case 'spin': return { style: { transform: [{ rotate: `${360 * p}deg` }, { scale: 1 - 0.3 * k }] } };
-    case 'incam': return { style: { transform: [{ scale: 1 + 0.3 * k }, { rotate: `${8 * k}deg` }] } };
-    case 'ramp': return { style: {}, rate: 1 + 2 * k };
-    case 'shake': return { style: { transform: [{ translateX: Math.sin(p * 60) * 12 * k }, { translateY: Math.cos(p * 50) * 8 * k }] } };
-    case 'flash': return { style: {}, overlay: { backgroundColor: `rgba(255,255,255,${k})` } };
-    case 'blurIn': return { style: Platform.OS === 'web' ? ({ filter: `blur(${10 * k}px)` } as ViewStyle) : { opacity: 1 - 0.6 * k } };
-    case 'bounce': return { style: { transform: [{ translateY: -40 * Math.abs(Math.sin(p * Math.PI * 3)) * (1 - p) }] } };
-    default: return { style: {} };
-  }
+export function fxFrame(type: string, p: number, W = 400, H = 710): { style: ViewStyle; overlay?: ViewStyle; rate?: number } {
+  if (type === 'ramp') return { style: {}, rate: 1 + 2 * Math.sin(Math.PI * p) };
+  const f = transitionFrame(type, p, W, H);
+  return { style: { transform: f.transform, opacity: f.opacity, ...(f.filter ? { filter: f.filter } : {}) } as ViewStyle, overlay: f.overlay };
 }
 export const activeFx = (fx: VideoFx[] | undefined, t: number) => fx?.find((f) => t >= f.at && t < f.at + f.dur);
 
@@ -229,7 +209,7 @@ export function TransitionPanel({ edit, set, time, dur, fxDur, setFxDur }: {
         <View style={s.row}>
           {list.map((f) => (
             <Pressable key={f.id} accessibilityLabel={`Remove transition ${f.type}`} onPress={() => set({ fx: list.filter((x) => x !== f) })} style={s.pill}>
-              <Text style={s.pillT}>{VIDEO_FX.find(([i]) => i === f.type)?.[1]} @{f.at.toFixed(1)}s ✕</Text>
+              <Text style={s.pillT}>{(VIDEO_FX.find(([i]) => i === f.type)?.[1] ?? f.type)} @{f.at.toFixed(1)}s ✕</Text>
             </Pressable>
           ))}
         </View>

@@ -252,7 +252,7 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
         </Pressable>
       )}
     </>}>
-      <VideoView player={player} style={{ width, height }} contentFit="cover" nativeControls={false} />
+      <VideoView player={player} style={{ width, height }} contentFit="cover" nativeControls={false} surfaceType="textureView" />
     </EditedFrame>
   );
 }
