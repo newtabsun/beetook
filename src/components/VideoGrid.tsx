@@ -26,11 +26,15 @@ function PosterMedia({ p }: { p: Post }) {
 
 /** TikTok-style profile grid: 3 columns, 9:16, ▷ view count bottom-left. */
 export function VideoGrid({ posts, onOpen, showPinned }: { posts: Post[]; onOpen: (i: number) => void; showPinned?: boolean }) {
+  const [w, setW] = useState(0);
+  const cw = w ? Math.floor((w - 4) / 3) : 0;
   return (
-    <View style={g.grid}>
-      {posts.map((x, i) => (
-        <Pressable key={x.id} style={g.cell} accessibilityLabel="Open video" testID={`grid-${i}`} onPress={() => onOpen(i)}>
+    <View style={g.grid} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+      {cw > 0 && posts.map((x, i) => (
+        <Pressable key={x.id} style={[g.cell, { width: cw, height: Math.round((cw * 16) / 9) }]} accessibilityLabel="Open video" testID={`grid-${i}`} onPress={() => onOpen(i)}>
           <Poster p={x} />
+          {x.privacy === 'only_me' && <View style={[g.pin, { left: undefined, right: 4, backgroundColor: '#333' }]}><Text style={[g.pinT, { color: '#fff' }]}>Private</Text></View>}
+          {x.status === 'draft' && <View style={[g.pin, { left: undefined, right: 4, backgroundColor: '#555' }]}><Text style={[g.pinT, { color: '#fff' }]}>Draft</Text></View>}
           {showPinned && x.pinned && <View style={g.pin}><Text style={g.pinT}>Pinned</Text></View>}
           <View style={g.views}><Icon name="play" size={12} color="#fff" fill="#fff" /><Text style={g.viewsT}>{formatNum(Number(x.view_count ?? 0) || 0)}</Text></View>
         </Pressable>
@@ -39,8 +43,8 @@ export function VideoGrid({ posts, onOpen, showPinned }: { posts: Post[]; onOpen
   );
 }
 const g = StyleSheet.create({
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
-  cell: { width: '33%', flexGrow: 0, aspectRatio: 9 / 16, backgroundColor: '#1A1A1D', overflow: 'hidden' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 2, width: '100%', minHeight: 40 },
+  cell: { backgroundColor: '#1A1A1D', overflow: 'hidden' },
   views: { position: 'absolute', left: 6, bottom: 5, flexDirection: 'row', alignItems: 'center', gap: 3 },
   viewsT: { color: '#fff', fontSize: 12, fontWeight: '800', textShadowColor: 'rgba(0,0,0,0.8)', textShadowRadius: 3 },
   pin: { position: 'absolute', left: 4, top: 4, backgroundColor: '#FFA500', borderRadius: 4, paddingHorizontal: 4 },

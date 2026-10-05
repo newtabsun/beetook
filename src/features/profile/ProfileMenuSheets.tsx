@@ -1,3 +1,4 @@
+import { refreshVip } from '../../components/Vip';
 // Profile ☰ menu pages (full screen) — mirror web Profile menu: Analytics, VIP, Settings, Help, About, Share, Rank, Follow us.
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -102,6 +103,7 @@ function VipPage({ onBack }: { onBack: () => void }) {
       else if (r.result === 'funds') notify(`Not enough coins — you need ${formatCoins(VIP_PRICE)} coins. Recharge your wallet.`);
       else notify('Welcome to VIP 👑');
       await load();
+      refreshVip((await supabase.auth.getSession()).data.session?.user.id);
     } catch (e) { err(e); } finally { setBusy(false); }
   };
   return (

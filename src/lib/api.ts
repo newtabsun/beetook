@@ -200,7 +200,14 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
 
 export async function fetchMyPosts(status: Post['status']): Promise<Post[]> {
   const me = await uid();
-  return must(await supabase.from(T.posts).select('*').eq('user_id', me).eq('status', status).order('created_at', { ascending: false }).limit(50)) as Post[];
+  return must(await supabase.from(T.posts).select('*').eq('user_id', me).eq('status', status).order('created_at', { ascending: false }).limit(60)) as Post[];
+}
+/** Own profile tabs: Videos = published/scheduled not only_me; Private = only_me + drafts. */
+export async function fetchMyTab(tab: 'videos' | 'private'): Promise<Post[]> {
+  const me = await uid();
+  const rows = must(await supabase.from(T.posts).select('*').eq('user_id', me).order('created_at', { ascending: false }).limit(120)) as Post[];
+  const priv = (r: Post) => r.status === 'draft' || r.privacy === 'only_me';
+  return tab === 'private' ? rows.filter(priv) : rows.filter((r) => !priv(r)).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
 }
 export async function deletePost(id: string) {
   const rows = must(await supabase.from(T.posts).delete().eq('id', id).select('id')) as { id: string }[];
@@ -666,11 +673,14 @@ export async function sendSticker(roomId: string, sticker: string) {
 /** Posts I liked or saved (private to me via RLS). */
 export async function fetchReactedPosts(kind: 'like' | 'save'): Promise<Post[]> {
   const me = await uid();
-  const ids = (must(await supabase.from(kind === 'like' ? T.likes : T.saves).select('post_id').eq('user_id', me).limit(60)) as { post_id: string }[]).map((x) => x.post_id);
+  const ids = (must(await supabase.from(kind === 'like' ? T.likes : T.saves).select('post_id').eq('user_id', me).limit(200)) as { post_id: string }[]).map((x) => x.post_id);
   if (!ids.length) return [];
-  return must(await supabase.from(T.posts).select('*').in('id', ids).eq('status', 'published').order('publish_at', { ascending: false })) as Post[];
+  const rows = must(await supabase.from(T.posts).select('*').in('id', ids).neq('status', 'draft')
+    .or(`privacy.is.null,privacy.neq.only_me,user_id.eq.${me}`)) as Post[];
+  const at = new Map(ids.map((id, i) => [id, i]));
+  return rows.sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0));
 }
 export async function fetchUserPosts(id: string): Promise<Post[]> {
-  return must(await supabase.from(T.posts).select('*').eq('user_id', id).eq('status', 'published')
+  return must(await supabase.from(T.posts).select('*').eq('user_id', id).eq('status', 'published').or('privacy.is.null,privacy.neq.only_me')
     .order('pinned', { ascending: false, nullsFirst: false }).order('publish_at', { ascending: false }).limit(30)) as Post[];
 }

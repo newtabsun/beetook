@@ -1,4 +1,4 @@
-import { VipAvatar, VipBadge, useIsVip } from '../../components/Vip';
+import { VipAvatar, VipBadge, refreshVip, useIsVip } from '../../components/Vip';
 import { notify } from '../../lib/notify';
 // Profile — mirrors app/frontend/src/pages/Profile.tsx, backed by Supabase profile/posts data.
 import * as ImagePicker from 'expo-image-picker';
@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SocialIcon } from '../../components/SocialIcon';
 import { Icon, type IconName } from '../../components/Icons';
-import { fetchMyPosts, fetchMyProfile, fetchReactedPosts, formatNum, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
+import { fetchMyTab, fetchMyProfile, fetchReactedPosts, formatNum, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
 import { colors } from '../../theme';
 import { getWallet } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
@@ -77,13 +77,18 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [tab, setTab] = useState<PTab>('videos');
   const [posts, setPosts] = useState<Post[] | null>(null);
   const [playAt, setPlayAt] = useState<number | null>(null);
+  const [tabErr, setTabErr] = useState('');
+  const [reload, setReload] = useState(0);
 
   useEffect(() => { fetchMyProfile().then(setP).catch((e: Error) => setErr(e.message)); }, []);
   useEffect(() => {
-    setPosts(null);
-    const q = tab === 'videos' ? fetchMyPosts('published') : tab === 'private' ? fetchMyPosts('draft') : fetchReactedPosts(tab === 'liked' ? 'like' : 'save');
-    q.then((r) => setPosts(tab === 'videos' ? [...r].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)) : r)).catch(() => setPosts([]));
-  }, [tab]);
+    setPosts(null); setTabErr('');
+    let alive = true;
+    const q = tab === 'videos' || tab === 'private' ? fetchMyTab(tab) : fetchReactedPosts(tab === 'liked' ? 'like' : 'save');
+    q.then((r) => { if (alive) setPosts(r); }).catch((e: Error) => { if (alive) { setTabErr(e.message); setPosts([]); } });
+    return () => { alive = false; };
+  }, [tab, reload]);
+  useEffect(() => { refreshVip(p?.id); }, [p?.id]);
 
   const pickAvatar = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 });
@@ -146,7 +151,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
               {PTABS.map(([id, l, ic]) => {
                 const on = tab === id;
                 return (
-                  <Pressable key={id} accessibilityLabel={l} onPress={() => setTab(id)} style={s.tab}>
+                  <Pressable key={id} accessibilityLabel={l} onPress={() => (id === tab ? setReload((n) => n + 1) : setTab(id))} style={s.tab}>
                     <Icon name={ic} size={20} color={on ? O : 'rgba(255,255,255,0.4)'} />
                     <Text style={[s.tabT, on && { color: O }]}>{l}</Text>
                     {on && <View style={s.tabLine} />}
@@ -158,7 +163,8 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
               <View style={s.empty}>
                 <View style={s.emptyI}><Icon name={PTABS.find((t) => t[0] === tab)![2]} size={28} color="rgba(255,255,255,0.4)" /></View>
                 <Text style={s.emptyH}>{EMPTY[tab][0]}</Text>
-                <Text style={s.emptyS}>{EMPTY[tab][1]}</Text>
+                <Text style={s.emptyS}>{tabErr || EMPTY[tab][1]}</Text>
+                {!!tabErr && <Pressable onPress={() => setReload((n) => n + 1)}><Text style={{ color: O, fontWeight: '700' }}>Retry</Text></Pressable>}
               </View>
             ) : (
               <VideoGrid posts={posts} onOpen={setPlayAt} showPinned />

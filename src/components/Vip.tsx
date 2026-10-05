@@ -33,11 +33,19 @@ export function refreshVip(id?: string | null) {
   if (!timer) timer = setTimeout(() => void flush(), 30);
 }
 
+// Expiry: cached "true" is re-checked every 60s so the ring disappears when vip_expires_at passes.
+let sweep: ReturnType<typeof setInterval> | null = null;
+function ensureSweep() {
+  if (sweep) return;
+  sweep = setInterval(() => { [...cache.entries()].forEach(([id, v]) => { if (v) queue.add(id); }); if (queue.size && !timer) timer = setTimeout(() => void flush(), 30); }, 60000);
+}
+
 export function useIsVip(id?: string | null): boolean {
   const [, bump] = useState(0);
   useEffect(() => {
     const f = () => bump((n) => n + 1);
     subs.add(f);
+    ensureSweep();
     if (id && !cache.has(id)) { queue.add(id); if (!timer) timer = setTimeout(() => void flush(), 30); }
     return () => { subs.delete(f); };
   }, [id]);
