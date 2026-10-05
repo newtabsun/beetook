@@ -15,7 +15,8 @@ import { RichTextInput, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
 import { DEFAULT_THEME_ID, SLIDE_SECONDS, VIDEO_SPEEDS, type MediaEdit } from '../editor/edit';
 import { AdjustPanel, Chip, EditedFrame, FILTERS, FilterPanel, TextPanel } from '../editor/EditTools';
-import { CropPanel, OverlayPanel, Stepper, StickersPanel, TransitionPanel, useOverlays } from '../editor/ObjTools';
+import { CropPanel, OverlayPanel, StickersPanel, TransitionPanel, useOverlays } from '../editor/ObjTools';
+import { VideoTimeline } from '../editor/Timeline';
 import { EditedVideo } from '../editor/PostMedia';
 import { catLabel, THEME105_CATS, THEMES_105 } from '../editor/themes105';
 import { Theme105Stage } from '../editor/themes105/Theme105Stage';
@@ -32,7 +33,7 @@ const PHOTO_TOOLS: ToolDef[] = [
 ];
 const VIDEO_TOOLS: ToolDef[] = [
   { k: 'filters', label: 'Filters', icon: 'sparkles' }, { k: 'adjust', label: 'Adjust', icon: 'sliders' },
-  { k: 'trim', label: 'Trim', icon: 'film' }, { k: 'crop', label: 'Crop', icon: 'crop' },
+  { k: 'trim', label: 'Edit', icon: 'scissors' }, { k: 'crop', label: 'Crop', icon: 'crop' },
   { k: 'fx', label: 'Transition', icon: 'wand' }, { k: 'speed', label: 'Speed', icon: 'gauge' },
   { k: 'text', label: 'Text', icon: 'type' }, { k: 'stickers', label: 'Stickers', icon: 'smile' },
   { k: 'overlay', label: 'Overlay', icon: 'layers' }, { k: 'audio', label: 'Sound', icon: 'music' },
@@ -69,7 +70,6 @@ function SpeedSlider({ value, onChange }: { value: number; onChange: (v: number)
     </View>
   );
 }
-const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor((s % 1) * 10)}`;
 
 function confirmDiscard(onYes: () => void) {
   void showConfirm({ title: 'Discard edits?', message: 'Discard edits and go back to the camera?', ok: 'Discard', cancel: 'Keep editing', destructive: true })
@@ -155,8 +155,28 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   const [audioPaused, setAudioPaused] = useState(false);
   const audioMuted = !isVideo && !!edit.muted;
   // Plays in the editor (incl. fullscreen) and the final post preview; silent on caption/audience steps.
-  const audible = useAudible(!!audioUrl && !audioPaused);
-  useSlideshowAudio(audioUrl, audible, audioMuted, edit.soundVolume ?? 1, !edit.soundDuration);
+  const showing = !details || step === 3;
+  const audible = useAudible(!!audioUrl && !audioPaused && showing);
+  const sound = useSlideshowAudio(audioUrl, audible, audioMuted, edit.soundVolume ?? 1, false);
+  // One clock for photos + sound: total = photos × seconds; the sound restarts with the first photo.
+  const clock = useRef(0);
+  const slideDur = Math.max(0.3, edit.seconds ?? 2) * Math.max(1, post.sources.length);
+  const soundRef = useRef(sound); soundRef.current = sound;
+  useEffect(() => {
+    if (isVideo) return undefined;
+    clock.current = 0; soundRef.current.seek(0);
+    let prev = Date.now();
+    const t = setInterval(() => {
+      const n = Date.now();
+      const next = clock.current + (n - prev) / 1000; prev = n;
+      if (next >= slideDur) { soundRef.current.seek(0); clock.current = next % slideDur; return; }
+      clock.current = next;
+      const at = soundRef.current.time();
+      if (at >= 0 && Math.abs(at - next) > 0.35) soundRef.current.seek(next);
+    }, 50);
+    return () => clearInterval(t);
+  }, [isVideo, slideDur, audioUrl, act]);
+  const [seekTo, setSeekTo] = useState<number | null>(null);
 
   const open = (t: Tool) => { setSnap(post.edit); setTool(t); };
   const keep = () => setTool(null);
@@ -195,8 +215,6 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   const schedErr = scheduleError(opts);
   const scheduleAt = parseSchedule(opts.scheduleAt) ?? undefined;
   const captionOk = post.caption.trim().length > 0 && !schedErr;
-  const start = edit.trimStart ?? 0;
-  const end = edit.trimEnd ?? dur;
   const label = tools.find((t) => t.k === tool)?.label;
 
   return (
@@ -205,11 +223,11 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
         onTouchStart={(e) => { touch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }; }}
         onTouchEnd={(e) => swipe(e.nativeEvent.pageX - touch.current.x, e.nativeEvent.pageY - touch.current.y)}>
         {isVideo ? (
-          <EditedVideo sound active={!details} uri={post.sources[0]} edit={edit} width={W} height={H} editable={editable}
+          <EditedVideo sound active={!details} seekTo={seekTo} uri={post.sources[0]} edit={edit} width={W} height={H} editable={editable}
             onProgress={(n, d) => { setNow(n); if (d && d !== dur) setDur(d); }} />
         ) : (
           <EditedFrame edit={edit} width={W} height={H} editable={editable}>
-            <Theme105Stage sources={ordered} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing />
+            <Theme105Stage sources={ordered} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing clock={clock} />
           </EditedFrame>
         )}
       </View>}
@@ -276,11 +294,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
             {tool === 'overlay' && <OverlayPanel ov={ov} isVideo={isVideo} />}
             {tool === 'fx' && <TransitionPanel edit={edit} set={set} time={now} dur={dur} fxDur={fxDur} setFxDur={setFxDur} />}
             {tool === 'speed' && <View style={st.row}>{VIDEO_SPEEDS.map((v) => <Chip key={v} on={(edit.speed ?? 1) === v} label={`${v}x`} onPress={() => set({ speed: v })} />)}</View>}
-            {tool === 'trim' && (dur > 0 ? (<>
-              <Stepper label="Start" value={start} unit="s" step={0.5} min={0} max={Math.max(0, end - 1)} onSet={(v) => set({ trimStart: v })} />
-              <Stepper label="End" value={Math.round(end * 10) / 10} unit="s" step={0.5} min={Math.min(dur, start + 1)} max={Math.round(dur * 10) / 10} onSet={(v) => set({ trimEnd: v })} />
-              <Text style={st.muted}>{fmt(start)} → {fmt(end)} · now {fmt(now)}</Text>
-            </>) : <Text style={st.muted}>Loading video…</Text>)}
+            {tool === 'trim' && <VideoTimeline dur={dur} now={now} edit={edit} set={set} onSeek={(t) => setSeekTo(t + Math.random() * 1e-4)} />}
             {tool === 'audio' && !isVideo && (
               <View style={st.row}>
                 <Chip on={false} label={edit.soundUrl ? 'Change audio' : 'Choose audio file'} onPress={() => void pickAudio()} />
@@ -379,7 +393,7 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
                     <View testID="final-preview" style={{ width: W * k, height: H * k, borderRadius: 12, overflow: 'hidden', backgroundColor: '#000' }}>
                       <View style={{ position: 'absolute', width: W, height: H, left: (W * k - W) / 2, top: (H * k - H) / 2, transform: [{ scale: k }] }}>
                         {isVideo ? <EditedVideo sound uri={post.sources[0]} edit={edit} width={W} height={H} />
-                          : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={ordered} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing /></EditedFrame>}
+                          : <EditedFrame edit={edit} width={W} height={H}><Theme105Stage sources={ordered} themeId={edit.themeId ?? DEFAULT_THEME_ID} seconds={edit.seconds ?? 2} width={Math.max(W, (H * 720) / 1280)} playing clock={clock} /></EditedFrame>}
                       </View>
                     </View>
                   );

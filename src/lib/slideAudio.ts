@@ -64,8 +64,9 @@ export function useAudioDebug(on: boolean): AudioDebug {
   return d;
 }
 
-/** Returns seek(t): moves the soundtrack to t seconds (wrapped to its length). `volume` is 0–2. */
-export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean, volume = 1, loop = true): (t: number) => void {
+export type SoundCtl = { seek: (t: number) => void; time: () => number };
+/** seek(t) moves the soundtrack to t (wrapped); time() = current position (-1 = unknown). `volume` is 0–2. */
+export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean, volume = 1, loop = true): SoundCtl {
   const web = Platform.OS === 'web';
   const player = useAudioPlayer(web ? null : url);
   const status = useAudioPlayerStatus(player);
@@ -133,8 +134,13 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
     } catch { /* released */ }
   }, [web, url, playing, muted, volume, player, loaded, loop]);
   useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
-  return (t: number) => {
+  const seek = (t: number) => {
     if (web) { const a = el.current; if (a) { const d = a.duration; a.currentTime = d && isFinite(d) ? t % d : t; } return; }
     try { const d = player.duration; void player.seekTo(d ? t % d : t); } catch { /* released */ }
   };
+  const time = () => {
+    if (web) { const a = el.current; return a && a.readyState >= 1 ? a.currentTime : -1; }
+    try { return player.isLoaded ? player.currentTime : -1; } catch { return -1; }
+  };
+  return { seek, time };
 }

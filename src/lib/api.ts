@@ -3,6 +3,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
+import { compressVideo } from '../../modules/media-compress';
 
 export const PAGE = 8;
 
@@ -128,6 +129,51 @@ export async function uploadAudio(uri: string, name?: string, file?: Blob | null
   return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 }
 
+const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
+const TUS_CHUNK = 50 * 1024 * 1024;
+export const streamHls = (uid: string) => `https://videodelivery.net/${uid}/manifest/video.m3u8`;
+
+/** Direct upload to Cloudflare Stream (tus, chunked) via the stream-upload-url Edge Function. Returns the Stream uid. */
+export async function uploadToStream(uri: string): Promise<string> {
+  const buf = await (await fetch(uri)).arrayBuffer();
+  if (!buf.byteLength) throw new Error('The media file is empty. Please record or choose it again.');
+  if (buf.byteLength > MAX_VIDEO_BYTES) throw new Error('Video is larger than 1 GB.');
+  const { data, error } = await supabase.functions.invoke('stream-upload-url', { body: { size: buf.byteLength } });
+  if (error || !data?.uploadURL) throw new Error(data?.error || error?.message || 'Could not start the video upload');
+  for (let off = 0; off < buf.byteLength; off += TUS_CHUNK) {
+    const r = await fetch(data.uploadURL, {
+      method: 'PATCH', body: buf.slice(off, off + TUS_CHUNK),
+      headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': String(off), 'Content-Type': 'application/offset+octet-stream' },
+    });
+    if (!r.ok) throw new Error(`Video upload failed (${r.status})`);
+  }
+  return data.uid as string;
+}
+
+/** Records how long a post was watched (feeds post_scores). Silently ignored before migration 019. */
+export async function recordWatch(postId: string, watchMs: number) {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session || watchMs < 500) return;
+  await supabase.from(`${T.posts.replace('posts', 'view_events')}`).insert({ post_id: postId, user_id: session.user.id, watch_ms: Math.round(watchMs) });
+}
+
+/** For You page via feed_for_you RPC (70/20/10 mix, unseen first); falls back to the chronological feed. */
+export async function fetchForYou(offset: number, before?: string): Promise<Post[]> {
+  const r = await supabase.rpc('app_9e1318caf6_feed_for_you', { p_offset: offset, p_limit: PAGE });
+  if (r.error) return fetchFeed(before);
+  const rows = (r.data ?? []) as Post[];
+  const withAuthors = await attachAuthors(rows);
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session || !rows.length) return withAuthors;
+  const ids = rows.map((x) => x.id);
+  const [likes, saves] = await Promise.all([
+    supabase.from(T.likes).select('post_id').in('post_id', ids),
+    supabase.from(T.saves).select('post_id').in('post_id', ids),
+  ]);
+  const L = new Set((likes.data ?? []).map((x) => x.post_id)); const S = new Set((saves.data ?? []).map((x) => x.post_id));
+  return withAuthors.map((p) => ({ ...p, liked: L.has(p.id), saved: S.has(p.id) }));
+}
+
 export async function uploadMedia(uri: string, kind: 'photo' | 'video'): Promise<string> {
   if (/^https?:/.test(uri)) return uri;
   const me = await uid();
@@ -169,7 +215,16 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   const tick = () => onProgress?.(++done, total);
   onProgress?.(0, total);
   const media_urls: string[] = [];
-  for (const s of p.sources) { media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video')); tick(); }
+  let stream_uid: string | null = null;
+  for (const s of p.sources) {
+    if (p.kind === 'video' && mode === 'publish' && !/^https?:/.test(s)) {
+      // Android: Media3 compression (≤1080p, ~4 Mbps) → Cloudflare Stream; any failure falls back to Supabase Storage.
+      const small = await compressVideo(s);
+      try { stream_uid = await uploadToStream(small); media_urls.push(streamHls(stream_uid)); }
+      catch (e) { if (/1 GB|10 minutes|1080p/.test((e as Error).message)) throw e; media_urls.push(await uploadMedia(small, 'video')); }
+    } else media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video'));
+    tick();
+  }
   let thumbnail_url = p.settings.thumbnail ? await uploadMedia(p.settings.thumbnail, 'photo') : null;
   if (!thumbnail_url && p.kind === 'video') {
     const frame = await videoThumb(p.sources[0]).catch(() => null);
@@ -189,10 +244,11 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
     publish_at: new Date(scheduled ? p.scheduleAt! : Date.now()).toISOString(),
   };
   const links = { ...(p.edit?.soundId ? { sound_id: p.edit.soundId } : {}), ...(p.edit?.duet ? { duet_of: p.edit.duet.postId } : {}) };
-  const full = Object.keys(links).length ? { ...row, ...links } : row;
+  const extra = { ...links, ...(stream_uid ? { stream_uid, stream_status: 'processing' } : {}) };
+  const full = Object.keys(extra).length ? { ...row, ...extra } : row;
   const write = (r: typeof row) => (p.id ? supabase.from(T.posts).update(r).eq('id', p.id) : supabase.from(T.posts).insert(r));
   const res = await write(full);
-  if (res.error && full !== row && /sound_id|duet_of|schema cache/i.test(res.error.message)) must(await write(row));
+  if (res.error && full !== row && /sound_id|duet_of|stream_|schema cache/i.test(res.error.message)) must(await write(row));
   else if (res.error) throw new Error(res.error.message);
   tick();
   return mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'posted';

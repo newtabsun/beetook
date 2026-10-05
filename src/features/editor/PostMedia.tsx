@@ -7,13 +7,14 @@ import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
-import { DEFAULT_THEME_ID, type MediaEdit } from './edit';
+import { DEFAULT_THEME_ID, editedTime, segJump, type MediaEdit } from './edit';
 import { EditedFrame } from './EditTools';
 import { activeFx, fxFrame } from './ObjTools';
 import { Theme105Stage } from './themes105/Theme105Stage';
 
 type Editable = ComponentProps<typeof EditedFrame>['editable'];
 type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void; onDuetMove?: (d: DuetEdit) => void;
+  /** External seek request (source seconds); a new value triggers a seek. */ seekTo?: number | null;
   /** Plays muted without taking audio ownership (thumbnail-size previews). */ silent?: boolean };
 
 const rateAt = (edit: MediaEdit | undefined, t: number) => {
@@ -63,7 +64,7 @@ function Controls({ width, now, dur, paused, onToggle, onSeek, tap }: { width: n
 }
 
 /** Web: native <video> element; a rAF loop enforces trim, speed ramps and feeds time to timed FX/overlays. */
-function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused }: VideoProps) {
+function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo }: VideoProps) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const ref = useRef<HTMLVideoElement | null>(null);
@@ -91,11 +92,10 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
     let last = -1;
     const loop = () => {
       const { edit: e, onProgress: cb } = cfg.current;
-      const start = e?.trimStart ?? 0;
-      if (v.currentTime < start - 0.05 || (e?.trimEnd && v.currentTime >= e.trimEnd)) v.currentTime = start;
+      const d = Number.isFinite(v.duration) ? v.duration : 0;
+      if (d > 0) { const j = segJump(e, v.currentTime, d); if (j !== null) v.currentTime = j; }
       const r = rateAt(e, v.currentTime);
       if (Math.abs(v.playbackRate - r) > 0.01) v.playbackRate = r;
-      const d = Number.isFinite(v.duration) ? v.duration : 0;
       setDur((o) => (o === d ? o : d));
       if (Math.abs(v.currentTime - last) > 0.03) {
         last = v.currentTime;
@@ -113,6 +113,7 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
     if (v.paused) { setPaused(false); onPaused?.(false); void v.play().catch(() => undefined); } else { v.pause(); setPaused(true); onPaused?.(true); }
   };
   const seek = (t: number) => { const v = ref.current; if (v) { v.currentTime = t; setNow(t); } };
+  useEffect(() => { if (seekTo != null) seek(seekTo); }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable} ui={<>
       <Controls width={width} now={now} dur={dur} paused={paused} onToggle={toggle} onSeek={seek} tap={width > 120} />
@@ -152,7 +153,7 @@ function SoundVideo(props: VideoProps & { soundUrl: string }) {
     const ad = audio.duration || 0;
     // Sound is cut at the recorded length (or its own end); never loops on its own — after that it stays silent.
     const end = Math.min(edit?.soundDuration || Infinity, ad > 0 ? ad : Infinity);
-    const target = now;
+    const target = editedTime(edit, now, dur) / Math.max(0.1, edit?.speed ?? 1);
     const jumped = last.current >= 0 && (now < last.current - 0.3 || now - last.current > 0.6);
     const paused = now === last.current;
     last.current = now;
@@ -169,13 +170,23 @@ function MixVideo(props: VideoProps & { soundUrl: string }) {
   const { soundUrl, edit, onProgress } = props;
   const [soundOn] = useSound(props.sound);
   const [userPaused, setUserPaused] = useState(false);
-  const run = props.active !== false && !userPaused;
-  const seekAudio = useSlideshowAudio(soundUrl, run, !soundOn, edit?.soundVolume ?? 1, !edit?.soundDuration);
-  const last = useRef(-1);
+  const [stalled, setStalled] = useState(false);
+  const run = props.active !== false && !userPaused && !stalled;
+  const audio = useSlideshowAudio(soundUrl, run, !soundOn, edit?.soundVolume ?? 1, !edit?.soundDuration);
+  const last = useRef({ t: -1, at: 0 });
   const sync = (now: number, dur: number) => {
     onProgress?.(now, dur);
-    if (last.current >= 0 && (now < last.current - 0.3 || now - last.current > 0.6)) seekAudio(now);
-    last.current = now;
+    const ms = Date.now();
+    const moved = now !== last.current.t;
+    if (moved) last.current = { t: now, at: ms };
+    // Video stopped advancing (buffering / end) for >250ms → hold the added sound too.
+    const stall = !moved && ms - last.current.at > 250;
+    if (stall !== stalled) setStalled(stall);
+    if (!moved || !dur) return;
+    // One master clock = the video: the added sound follows the edited timeline and is corrected on drift.
+    const target = editedTime(edit, now, dur) / Math.max(0.1, edit?.speed ?? 1);
+    const cur = audio.time();
+    if (cur >= 0 && Math.abs(cur - target) > 0.25) audio.seek(target);
   };
   const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
   return <Impl {...props} onProgress={sync} onPaused={setUserPaused} />;
@@ -208,7 +219,7 @@ export function EditedVideo(props: VideoProps) {
   return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
 }
 
-function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused }: VideoProps) {
+function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo }: VideoProps) {
   const [soundOn, setSoundOn] = useSound(sound ?? true);
   const [now, setNow] = useState(0);
   const [dur, setDur] = useState(0);
@@ -228,8 +239,8 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
         const d = player.duration || 0;
         const cur = player.currentTime || 0;
         if (d > 0) {
-          const start = e?.trimStart ?? 0;
-          if ((start > 0 && cur < start - 0.05) || (e?.trimEnd && cur >= e.trimEnd)) player.currentTime = start;
+          const j = segJump(e, cur, d);
+          if (j !== null) player.currentTime = j;
           const r = rateAt(e, cur);
           if (Number.isFinite(r) && r > 0 && Math.abs(player.playbackRate - r) > 0.01) player.playbackRate = r;
         }
@@ -242,7 +253,8 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
     return () => clearInterval(t);
   }, [player]);
   const toggle = () => { if (pausedRef.current) { player.play(); setPaused(false); onPaused?.(false); } else { player.pause(); setPaused(true); onPaused?.(true); } };
-  const seek = (t: number) => { player.currentTime = t; setNow(t); };
+  const seek = (t: number) => { try { player.currentTime = t; } catch { /* released */ } setNow(t); };
+  useEffect(() => { if (seekTo != null) seek(seekTo); }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable} ui={<>
       <Controls width={width} now={now} dur={dur} paused={paused} onToggle={toggle} onSeek={seek} tap={width > 120} />
@@ -272,7 +284,7 @@ function PhotoSlideshow({ sources, edit, width, height, active }: { sources: str
   const [soundOn, setSoundOn] = useSound();
   const [paused, setPaused] = useState(false);
   const run = active && !paused;
-  const seekAudio = useSlideshowAudio(url, audible && !paused, !soundOn || !!edit?.muted, edit?.soundVolume ?? 1, !edit?.soundDuration);
+  const audio = useSlideshowAudio(url, audible && !paused, !soundOn || !!edit?.muted, edit?.soundVolume ?? 1, false);
   const dur = Math.max(0.3, edit?.seconds ?? 2) * Math.max(1, sources.length);
   const clock = useRef(0);
   const [now, setNow] = useState(0);
@@ -282,13 +294,19 @@ function PhotoSlideshow({ sources, edit, width, height, active }: { sources: str
     let prev = Date.now();
     const t = setInterval(() => {
       const n = Date.now();
-      if (runRef.current) { clock.current = (clock.current + (n - prev) / 1000) % dur; setNow(clock.current); }
+      if (runRef.current) {
+        const next = clock.current + (n - prev) / 1000;
+        // Sound length follows the photos: at the end of the last photo the sound restarts with photo 1.
+        if (next >= dur) audio.seek(0);
+        else if (Math.abs(audio.time() - next) > 0.35 && audio.time() >= 0) audio.seek(next);
+        clock.current = next % dur; setNow(clock.current);
+      }
       prev = n;
     }, 50);
     return () => clearInterval(t);
   }, [dur]);
   useEffect(() => { if (!active) setPaused(false); }, [active]);
-  const seek = (t: number) => { clock.current = t; setNow(t); seekAudio(t); };
+  const seek = (t: number) => { clock.current = t; setNow(t); audio.seek(t); };
   const w = Math.max(width, (height * 720) / 1280);
   const big = width > 120;
   if (Platform.OS === 'web' && typeof window !== 'undefined') {

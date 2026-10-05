@@ -4,7 +4,7 @@ import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { fetchPostById, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, formatNum, recordView, setFollow, subscribeTables, soundOf, toggleReaction, usernameHtmlOf, type Comment, type Post } from '../../lib/api';
+import { fetchPostById, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, fetchForYou, formatNum, recordView, recordWatch, setFollow, subscribeTables, soundOf, toggleReaction, usernameHtmlOf, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, GiftSheet, ReportSheet } from '../social/Sheets';
 import { loadFollowing, useIsFollowing } from '../../lib/follows';
@@ -169,6 +169,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   if (gone) return <View style={{ height, alignItems: 'center', justifyContent: 'center' }}><Text style={s.endT}>Video deleted</Text></View>;
   return (
     <View style={{ height, overflow: 'hidden', backgroundColor: '#000' }} onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w && Math.abs(w - width) > 1) setWidth(w); }}>
+      <WatchTracker id={p.id} active={active} />
       {<PostMedia kind={p.kind} sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} active={active && !open && !shareOpen && !giftOpen && !orig} />}
       <View style={s.shade} pointerEvents="none" />
       <View style={s.rail}>
@@ -207,6 +208,16 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   );
 });
 
+/** Logs watch time to view_events when a post stops being the active one. */
+function WatchTracker({ id, active }: { id: string; active: boolean }) {
+  useEffect(() => {
+    if (!active) return;
+    const t0 = Date.now();
+    return () => { void recordWatch(id, Date.now() - t0).catch(() => undefined); };
+  }, [id, active]);
+  return null;
+}
+
 export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser: (id: string) => void; onSound: (p: Post) => void; onDuet?: (p: Post) => void; visible?: boolean }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const onViewable = useRef(({ viewableItems }: { viewableItems: { item: Post }[] }) => { if (viewableItems[0]) setActiveId(viewableItems[0].item.id); }).current;
@@ -229,11 +240,12 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
 
   const load = useCallback(async (reset: boolean) => {
     try {
-      const page = await fetchFeed(reset ? undefined : items[items.length - 1]?.publish_at);
+      const before = reset ? undefined : items[items.length - 1]?.publish_at;
+      const page = tab === 'For You' ? await fetchForYou(reset ? 0 : items.length, before) : await fetchFeed(before);
       setItems((prev) => (reset ? page : [...prev, ...page.filter((x) => !prev.some((y) => y.id === x.id))]));
       setMore(page.length > 0); setErr('');
     } catch (e) { setErr((e as Error).message); }
-  }, [items]);
+  }, [items, tab]);
 
   useEffect(() => { void load(true).finally(() => setLoading(false)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
