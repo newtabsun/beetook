@@ -3,7 +3,9 @@
 // Storage posts → the MP4 itself. Posts whose added sound is a separate file → muxed on device (Android Media3);
 // if that is impossible the download is refused instead of saving a silent/wrong file.
 import * as FileSystem from 'expo-file-system/legacy';
-import * as MediaLibrary from 'expo-media-library';
+import type * as MediaLibraryT from 'expo-media-library';
+// Loaded lazily: the native module does not exist on web and throws at import time.
+const ml = (): typeof MediaLibraryT => require('expo-media-library');
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { renderVideo } from '../../modules/media-compress';
@@ -60,7 +62,7 @@ export async function downloadPost(p: Post): Promise<void> {
   const tmp = `${FileSystem.cacheDirectory}bee-dl-${p.id}-${Date.now()}.mp4`;
   try {
     if (Platform.OS !== 'web') {
-      const perm = await MediaLibrary.requestPermissionsAsync(true);
+      const perm = await ml().requestPermissionsAsync(true);
       if (!perm.granted) throw new Error('Allow photo/video access to save downloads');
     }
     const uid = streamUidOf(p);
@@ -88,7 +90,7 @@ export async function downloadPost(p: Post): Promise<void> {
       final = muxed;
     }
     set({ label: 'Saving', pct: 99 });
-    await MediaLibrary.saveToLibraryAsync(final);
+    await ml().saveToLibraryAsync(final);
     notify('Saved to your gallery');
   } catch (err) {
     if (err instanceof Cancelled || cancelled) notify('Download cancelled');
