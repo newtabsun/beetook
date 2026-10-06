@@ -107,7 +107,7 @@ class MediaCompressModule : Module() {
             val audioFx = mutableListOf<AudioProcessor>()
             if (speed != 1f) audioFx.add(SonicAudioProcessor().apply { setSpeed(speed); setPitch(1f) })
             if (volume != 1f) audioFx.add(gain(volume))
-            val videoFx = mutableListOf<Effect>().apply { (spec["beauty"] as? Number)?.toFloat()?.takeIf { it > 0f }?.let { add(BeautyEffect(it)) }; addAll(colorFx(spec["color"])); fit1080(ctx, uri)?.let { add(it) } }
+            val videoFx = mutableListOf<Effect>().apply { (spec["skin"] as? List<*>)?.mapNotNull { (it as? Number)?.toFloat() }.let { fxl -> val fx = if (fxl != null && fxl.size == 3) fxl.toFloatArray() else floatArrayOf(0f, 0f, 0f); val bv = (spec["beauty"] as? Number)?.toFloat() ?: 0f; if (bv > 0f || fx.any { it > 0f }) add(BeautyEffect(bv, fx)) }; addAll(colorFx(spec["color"])); fit1080(ctx, uri)?.let { add(it) } }
             if (speed != 1f) videoFx.add(0, SpeedChangeEffect(speed))
             EditedMediaItem.Builder(mi.build())
               .setRemoveAudio(!keepOriginal)

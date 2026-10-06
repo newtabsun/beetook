@@ -10,6 +10,8 @@ import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
 import { FILTERS, FilterLayer } from '../editor/EditTools';
+import { DEFAULT_FILTER } from '../editor/motion';
+import { ThinSlider } from '../../components/ThinSlider';
 
 type Layout = 'fullscreen' | 'seats' | 'seats2';
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'category';
@@ -41,7 +43,8 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [cover, setCover] = useState<string>();
   const [mode, setMode] = useState<'video' | 'audio'>('video');
   const [layout, setLayout] = useState<Layout>('fullscreen');
-  const [filter, setFilter] = useState('none');
+  const [filter, setFilter] = useState(DEFAULT_FILTER);
+  const [beauty, setBeauty] = useState(0.6);
   const [camFail, setCamFail] = useState(false);
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);
@@ -88,7 +91,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   return (
     <View style={s.root}>
       {mode === 'video' && perm?.granted && beautyCameraAvailable && !camFail ? (
-        <BeautyCamera style={StyleSheet.absoluteFill} beauty={60} filter={filter} facing={facing === 'front' ? 'front' : 'back'} torch={false}
+        <BeautyCamera style={StyleSheet.absoluteFill} beauty={beauty} filter={filter} facing={facing === 'front' ? 'front' : 'back'} torch={false}
           onError={() => setCamFail(true)} />
       ) : mode === 'video' && perm?.granted ? (
         <View style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
@@ -127,6 +130,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
+        {panel === 'filters' && <ThinSlider value={beauty} onChange={setBeauty} />}
         {panel === 'filters' && <Chips items={FILTERS.map((f) => ({ k: f.id, label: f.name }))} value={filter} onPick={setFilter} />}
         {panel === 'type' && <Chips items={[{ k: 'video' as const, label: 'Video live' }, { k: 'audio' as const, label: 'Audio live' }]} value={mode} onPick={setMode} />}
         {panel === 'layout' && (

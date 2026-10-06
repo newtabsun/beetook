@@ -1,7 +1,7 @@
 // Shared edit tools (web MediaEditor parity): filters, adjust, text overlay + the frame that renders them.
 import { CropOverlay, cropOf, cropTransform, type CropRect } from './CropTool';
 import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle, Platform } from 'react-native';
 import { activeFx, fxFrame, ObjLayer, TransformBox } from './ObjTools';
 import { Icon, type IconName } from '../../components/Icons';
 import { colors } from '../../theme';
@@ -13,7 +13,8 @@ export { FILTERS };
 /** Color-grade layer drawn above media/camera: tint + vignette. Works on every Android version and over SurfaceViews. */
 export function FilterLayer({ id }: { id?: string }) {
   const f = filterOf(id);
-  if (!f || f.id === 'none') return null;
+  // Native: looks are rendered by the GPU shader / Media3 bake — never stack color overlays. Web keeps an approximation.
+  if (!f || f.id === 'none' || Platform.OS !== 'web') return null;
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {f.glow ? <View style={[StyleSheet.absoluteFill, { backgroundColor: '#FFF4EC', opacity: f.glow * 0.6 }]} /> : null}
@@ -26,7 +27,7 @@ export function FilterLayer({ id }: { id?: string }) {
 
 /** Preview approximation of the GPU beauty bake (soft light lift); the real skin smoothing is applied on export (Android). */
 export function BeautyLayer({ v }: { v?: number }) {
-  if (!v) return null;
+  if (!v || Platform.OS !== 'web') return null;
   return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#FFE9DE', opacity: 0.16 * Math.pow(Math.min(1, v > 1 ? v / 100 : v), 0.6) }]} />;
 }
 

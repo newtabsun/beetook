@@ -1,7 +1,7 @@
 import { forwardRef, useImperativeHandle, useRef, type ComponentType } from 'react';
 import { Platform, type ViewProps } from 'react-native';
 import { requireNativeViewManager } from 'expo-modules-core';
-import { colorSpecOf } from '../../src/features/editor/motion';
+import { colorSpecOf, skinOf } from '../../src/features/editor/motion';
 
 type NativeProps = ViewProps & {
   beauty: number; color: Record<string, number> | null; facing: 'front' | 'back'; torch: boolean;
@@ -34,9 +34,11 @@ export interface BeautyCameraProps extends ViewProps {
 
 /** Maps the shared filter spec (colorSpecOf) to the shader's grade uniforms. */
 function gradeOf(filter: string): Record<string, number> | null {
-  const s = colorSpecOf(filter);
-  if (!s) return null;
-  return { brightness: s.brightness, contrast: 1 + s.contrast, saturation: 1 + s.saturation / 100, r: s.r, g: s.g, b: s.b, warmth: 0 };
+  const s = colorSpecOf(filter); const k = skinOf(filter);
+  if (!s && !k) return null;
+  const fx: Record<string, number> = k ? { skinWarm: k[0], skinLift: k[1], clarity: k[2] } : {};
+  if (!s) return fx;
+  return { ...fx, brightness: s.brightness, contrast: 1 + s.contrast, saturation: 1 + s.saturation / 100, r: s.r, g: s.g, b: s.b, warmth: 0 };
 }
 
 export const BeautyCamera = forwardRef<BeautyCameraHandle, BeautyCameraProps>(function BeautyCamera(

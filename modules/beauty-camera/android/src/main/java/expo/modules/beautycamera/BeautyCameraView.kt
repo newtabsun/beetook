@@ -89,17 +89,21 @@ class BeautyCameraView(context: Context, appContext: AppContext) : ExpoView(cont
     super.onDetachedFromWindow()
   }
 
-  fun fail(msg: String) = main.post {
-    if (failed) return@post
-    failed = true
-    onCameraError(mapOf("message" to msg))
+  fun fail(msg: String) {
+    main.post {
+      if (!failed) {
+        failed = true
+        onCameraError(mapOf("message" to msg))
+      }
+    }
   }
 
-  fun onGlReady(st: SurfaceTexture) = main.post { surfaceTexture = st; bind() }
+  fun onGlReady(st: SurfaceTexture) { main.post { surfaceTexture = st; bind() } }
 
   private fun bind() {
     val st = surfaceTexture ?: return
-    val owner = appContext.currentActivity as? LifecycleOwner ?: return fail("Camera needs an active screen")
+    val owner = appContext.currentActivity as? LifecycleOwner
+    if (owner == null) { fail("Camera needs an active screen"); return }
     if (observed !== owner) {
       observed?.lifecycle?.removeObserver(lifecycleObserver)
       owner.lifecycle.addObserver(lifecycleObserver)

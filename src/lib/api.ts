@@ -4,7 +4,7 @@ import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
 import { compressVideo, renderVideo } from '../../modules/media-compress';
-import { colorSpecOf } from '../features/editor/motion';
+import { colorSpecOf, skinOf } from '../features/editor/motion';
 
 export const PAGE = 8;
 
@@ -224,11 +224,12 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
       const e = p.edit;
       const color = e && !e.duet ? colorSpecOf(e.filter, e) : null;
       const beauty = e && !e.duet && e.beauty ? e.beauty : 0;
-      const needsMux = !!e && !e.duet && (!!color || beauty > 0 || !!e.segments?.length || e.trimStart || e.trimEnd || (e.speed && e.speed !== 1) || !!e.soundUrl || e.muted);
+      const skin = e && !e.duet ? skinOf(e.filter) : null;
+      const needsMux = !!e && !e.duet && (!!color || !!skin || beauty > 0 || !!e.segments?.length || e.trimStart || e.trimEnd || (e.speed && e.speed !== 1) || !!e.soundUrl || e.muted);
       const muxed = needsMux && e ? await renderVideo(s, {
         segments: e.segments?.length ? e.segments : (e.trimStart || e.trimEnd) ? [{ s: e.trimStart ?? 0, e: e.trimEnd ?? 1e6 }] : undefined,
         speed: e.speed, volume: e.volume, keepOriginal: !e.muted && (!e.soundUrl || !!e.mix),
-        soundUrl: e.soundUrl, soundVolume: e.soundVolume, color, beauty,
+        soundUrl: e.soundUrl, soundVolume: e.soundVolume, color, beauty, skin,
       }) : null;
       if (muxed) baked = true;
       const small = muxed ?? await compressVideo(s);

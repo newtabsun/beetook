@@ -121,42 +121,32 @@ export function slideFrame(t: number, per: number, n: number, W: number, H: numb
 // Every grade is numeric (brightness b, contrast c, saturation s, hue h, warmth, soft glow, tint) so the SAME look is
 // (1) previewed live over the camera / Live / editor (RN filter + tint/glow layers) and
 // (2) baked into the posted video on Android by Media3 (Brightness/Contrast/HslAdjustment/RgbAdjustment) — see colorSpecOf.
-export interface FilterDef { id: string; name: string; css: string; b: number; c: number; s: number; h: number; warm: number; glow: number; tint?: string; tintA?: number; vignette?: number }
-type FIn = { id: string; name: string; tint?: string; tintA?: number } & Partial<Pick<FilterDef, 'b' | 'c' | 's' | 'h' | 'warm' | 'glow'>>;
-/** Beauty base: lifted, slightly lower contrast (softens skin texture), warm skin tone, soft glow. */
-const BEAUTY = { b: 1.06, c: 0.94, s: 1.06, h: 0, warm: 0.15, glow: 0.07 };
+export interface FilterDef { id: string; name: string; css: string; b: number; c: number; s: number; h: number; warm: number; glow: number; tint?: string; tintA?: number; vignette?: number;
+  /** Shader-side skin params (native camera + Media3 bake): warm rosy skin, skin shadow lift, non-skin clarity. */
+  skinWarm: number; skinLift: number; clarity: number }
+type FIn = Partial<FilterDef> & { id: string; name: string };
 const mk = (f: FIn): FilterDef => {
-  const r = { ...BEAUTY, ...f };
-  // Stronger looks: amplify each grade's deviation from neutral (same numbers drive preview and Media3 bake).
-  const A = f.id === 'none' ? 1 : 1.5;
-  const d = { ...r, b: 1 + (r.b - 1) * A, c: 1 + (r.c - 1) * A, s: Math.max(0, 1 + (r.s - 1) * A), warm: r.warm * A, glow: r.glow * 1.3, tintA: r.tintA != null ? r.tintA * 1.4 : undefined };
-  return { ...d, css: f.id === 'none' ? '' : `brightness(${d.b}) contrast(${d.c}) saturate(${d.s})${d.h ? ` hue-rotate(${d.h}deg)` : ''}` };
+  const d = { b: 1, c: 1, s: 1, h: 0, warm: 0, glow: 0, skinWarm: 0, skinLift: 0, clarity: 0, ...f };
+  return { ...d, css: f.id === 'none' ? '' : `brightness(${d.b}) contrast(${d.c}) saturate(${d.s})` };
 };
+/** Real looks (no overlays): global grade + skin-only warmth/lift + clarity, all in the GPU shader. */
 export const FILTERS: FilterDef[] = [
-  mk({ id: 'none', name: 'Original', b: 1, c: 1, s: 1, warm: 0, glow: 0 }),
-  mk({ id: 'beauty', name: 'Pure Beauty', b: 1.08, glow: 0.12 }),
-  mk({ id: 'vivid', name: 'Vivid', s: 1.35, c: 1.02, glow: 0.05 }),
-  mk({ id: 'warm', name: 'Golden', warm: 0.5, tint: '#FFA040', tintA: 0.08 }),
-  mk({ id: 'cool', name: 'Ice', warm: -0.4, h: 6, tint: '#3FA9FF', tintA: 0.06 }),
-  mk({ id: 'mono', name: 'Mono', s: 0, c: 1.08, warm: 0, glow: 0.08 }),
-  mk({ id: 'fade', name: 'Matte', c: 0.86, b: 1.08, s: 0.9, glow: 0.1 }),
-  mk({ id: 'teal', name: 'Teal & Orange', s: 1.2, c: 1.06, h: -6, warm: 0.2, tint: '#008C9E', tintA: 0.06 }),
-  mk({ id: 'pink', name: 'Pink Pop', s: 1.22, tint: '#FF4FD8', tintA: 0.07 }),
-  mk({ id: 'sunset', name: 'Sunset', warm: 0.6, s: 1.18, tint: '#FF5E3A', tintA: 0.08 }),
-  mk({ id: 'emerald', name: 'Emerald', h: -12, s: 1.15, tint: '#00C27A', tintA: 0.06 }),
-  mk({ id: 'porcelain', name: 'Porcelain', b: 1.1, c: 0.9, s: 0.92, warm: -0.05, glow: 0.14 }),
-  mk({ id: 'peach', name: 'Peach Skin', warm: 0.35, tint: '#FFB199', tintA: 0.08, glow: 0.1 }),
-  mk({ id: 'rosy', name: 'Rosy Glow', tint: '#FF8FB1', tintA: 0.07, glow: 0.12 }),
-  mk({ id: 'honey', name: 'Honey', warm: 0.55, s: 1.12, tint: '#FFC46B', tintA: 0.06 }),
-  mk({ id: 'clear', name: 'Clear HD', b: 1.04, c: 1.08, s: 1.12, glow: 0.03 }),
-  mk({ id: 'bronze', name: 'Bronze Tan', warm: 0.7, c: 1.04, b: 1.02, tint: '#C8783C', tintA: 0.07 }),
-  mk({ id: 'velvet', name: 'Velvet Night', b: 0.99, c: 1.04, s: 1.1, h: -4, tint: '#6B4BFF', tintA: 0.06 }),
-  mk({ id: 'luxe', name: 'Luxe Gold', warm: 0.45, c: 1.06, s: 1.08, tint: '#FFD27A', tintA: 0.05, glow: 0.08 }),
-  mk({ id: 'dreamy', name: 'Dreamy', b: 1.1, c: 0.88, s: 1.05, tint: '#E8C8FF', tintA: 0.08, glow: 0.16 }),
-  mk({ id: 'cocoa', name: 'Cocoa Glow', warm: 0.4, b: 1.04, c: 0.98, s: 1.1, tint: '#A0522D', tintA: 0.05, glow: 0.09 }),
+  mk({ id: 'none', name: 'Original' }),
+  mk({ id: 'clear', name: 'Clear HD', b: 1.02, c: 1.06, s: 1.04, clarity: 0.55, skinLift: 0.04 }),
+  mk({ id: 'vivid', name: 'Vivid', b: 1.02, c: 1.05, s: 1.28, clarity: 0.25, skinWarm: 0.15 }),
+  mk({ id: 'velvet', name: 'Velvet Night', b: 1.06, c: 0.97, s: 1.08, warm: 0.25, skinLift: 0.12, skinWarm: 0.2, clarity: 0.1 }),
+  mk({ id: 'glow', name: 'Natural Glow', b: 1.04, c: 0.98, s: 1.04, skinLift: 0.12, skinWarm: 0.2, clarity: 0.15 }),
+  mk({ id: 'rosy', name: 'Rosy Skin', b: 1.03, s: 1.06, skinWarm: 0.45, skinLift: 0.08, clarity: 0.15 }),
+  mk({ id: 'honey', name: 'Honey Warm', b: 1.03, c: 1.02, s: 1.08, warm: 0.3, skinWarm: 0.3, skinLift: 0.06, clarity: 0.15 }),
+  mk({ id: 'studio', name: 'Soft Studio', b: 1.05, c: 0.95, s: 1.0, skinLift: 0.15, skinWarm: 0.1, clarity: 0.1 }),
+  mk({ id: 'bright', name: 'Bright Day', b: 1.08, c: 1.04, s: 1.1, skinLift: 0.08, skinWarm: 0.1, clarity: 0.3 }),
 ];
-/** Removed ids (noir, vintage, drama, neon) resolve to undefined → rendered as Original. */
-export const filterOf = (id?: string) => FILTERS.find((f) => f.id === id);
+export const DEFAULT_FILTER = 'clear';
+/** Retired looks map to the closest kept one (skin-ish → glow/rosy/honey, rest → Clear HD). */
+const LEGACY: Record<string, string> = { beauty: 'glow', porcelain: 'studio', peach: 'rosy', cocoa: 'honey', bronze: 'honey', luxe: 'honey', dreamy: 'studio', warm: 'honey', sunset: 'honey' };
+export const filterOf = (id?: string) => (!id || id === 'none' ? undefined : FILTERS.find((f) => f.id === id) ?? FILTERS.find((f) => f.id === (LEGACY[id] ?? 'clear')));
+/** Shader skin params [skinWarm, skinLift, clarity] or null. */
+export const skinOf = (id?: string): number[] | null => { const f = filterOf(id); return f && (f.skinWarm || f.skinLift || f.clarity) ? [f.skinWarm, f.skinLift, f.clarity] : null; };
 
 export interface ColorSpec { brightness: number; contrast: number; saturation: number; hue: number; r: number; g: number; b: number }
 const clampN = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));

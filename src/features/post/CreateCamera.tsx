@@ -15,6 +15,7 @@ import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
 import { BeautyCamera, beautyCameraAvailable, type BeautyCameraHandle } from '../../../modules/beauty-camera';
 import { BeautyLayer, FILTERS, FilterLayer } from '../editor/EditTools';
+import { DEFAULT_FILTER } from '../editor/motion';
 import { ThinSlider } from '../../components/ThinSlider';
 import { DEFAULT_THEME_ID, type MediaEdit } from '../editor/edit';
 import { THEMES_105 } from '../editor/themes105';
@@ -97,7 +98,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   const [flash, setFlash] = useState<'off' | 'on' | 'auto'>('off');
   const [timer, setTimer] = useState(0);
   const [count, setCount] = useState(0);
-  const [filter, setFilter] = useState('none');
+  const [filter, setFilter] = useState(DEFAULT_FILTER);
   const [beauty, setBeauty] = useState(0);
   const [panel, setPanel] = useState<'none' | 'filters' | 'themes'>('none');
   const [mode, setMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');
