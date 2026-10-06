@@ -137,7 +137,7 @@ class BeautyCameraView(context: Context, appContext: AppContext) : ExpoView(cont
     }, ContextCompat.getMainExecutor(context))
   }
 
-  fun setBeauty(v: Float) { renderer.beauty = (if (v > 1f) v / 100f else v).coerceIn(0f, 1f) }
+  fun setBeauty(v: Float) { renderer.beauty = BeautyRenderer.curve(if (v > 1f) v / 100f else v) }
   fun setColor(m: Map<String, Any?>?) { renderer.setGrade(m) }
   fun setFacing(f: String) {
     val n = if (f == "front") CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK

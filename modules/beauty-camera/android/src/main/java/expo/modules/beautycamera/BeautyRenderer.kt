@@ -47,7 +47,7 @@ class BeautyRenderer(private val view: BeautyCameraView, lowEnd: Boolean) : GLSu
   @Volatile private var bufW = 1920
   @Volatile private var bufH = 1080
   @Volatile private var grade = floatArrayOf(0f, 1f, 1f, 1f, 1f, 1f, 0f) // brightness, contrast, saturation, r, g, b, warmth
-  private val taps = if (lowEnd) 1 else 2
+  private val taps = if (lowEnd || Runtime.getRuntime().availableProcessors() < 6) 1 else 2
   private var prog = 0; private var tex = 0
   private var st: SurfaceTexture? = null
   private val stMatrix = FloatArray(16)
@@ -98,7 +98,8 @@ class BeautyRenderer(private val view: BeautyCameraView, lowEnd: Boolean) : GLSu
     GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(prog, "uST"), 1, false, stMatrix, 0)
     GLES20.glUniform4f(GLES20.glGetUniformLocation(prog, "uXf"), sx, sy, rotation.toFloat(), if (mirror) -1f else 1f)
     // Blur radius in texels of the camera buffer; downscaled sampling keeps it cheap.
-    GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uPx"), 2.5f / bufW, 2.5f / bufH)
+    val k = maxOf(1f, minOf(bufW, bufH) / 1080f)
+    GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uPx"), k / bufW, k / bufH)
     GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uBeauty"), beauty)
     val g = grade
     GLES20.glUniform3f(GLES20.glGetUniformLocation(prog, "uBCS"), g[0], g[1], g[2])
@@ -300,6 +301,58 @@ class BeautyRenderer(private val view: BeautyCameraView, lowEnd: Boolean) : GLSu
   }
 
   companion object {
+    /**
+     * Beauty core (GLSL ES 2). Needs `vec3 tx(vec2)`. s = perceptual strength 0..1.
+     * Wide YCbCr+hue skin mask (works for dark/brown skin), 1–2 ring edge-preserving smoothing with
+     * range sigma in luma, blemish/under-eye lift, glow, clarity on non-skin, vibrance, soft tone curve.
+     */
+    fun beautyGlsl(rings: Int) = """
+float luma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+float skinMask(vec3 c){
+  float y = luma(c);
+  float cb = dot(c, vec3(-0.168736, -0.331264, 0.5));
+  float cr = dot(c, vec3(0.5, -0.418688, -0.081312));
+  float m = smoothstep(0.004, 0.035, cr) * (1.0 - smoothstep(0.20, 0.27, cr))
+          * smoothstep(-0.25, -0.17, cb) * (1.0 - smoothstep(0.02, 0.08, cb));
+  float hue = smoothstep(-0.03, 0.03, c.r - c.g) * smoothstep(-0.06, 0.0, c.g - c.b);
+  return m * mix(0.55, 1.0, hue) * smoothstep(0.03, 0.10, y) * (1.0 - smoothstep(0.95, 1.0, y));
+}
+vec3 beauty(vec3 c, vec2 uv, vec2 px, float s){
+  float sk = skinMask(c);
+  float yc = luma(c);
+  float rs = 0.035 + 0.075 * s;
+  float inv = 1.0 / (2.0 * rs * rs);
+  vec3 sum = c; float ws = 1.0; vec3 near = vec3(0.0);
+  for (int r = 1; r <= $rings; r++) {
+    float rad = float(r) * (2.0 + 2.5 * s);
+    float rw = 1.0 / float(r);
+    for (int i = 0; i < 8; i++) {
+      float a = (float(i) + 0.5 * float(r - 1)) * 0.7853982;
+      vec3 q = tx(uv + vec2(cos(a), sin(a)) * px * rad);
+      if (r == 1) near += q;
+      float d = luma(q) - yc;
+      float w = exp(-d * d * inv) * rw;
+      sum += q * w; ws += w;
+    }
+  }
+  vec3 sm = sum / ws; near *= 0.125;
+  float k = sk * s;
+  vec3 o = sm + (c - sm) * (1.0 - 0.9 * k);
+  o += k * max(luma(sm) - yc, 0.0) * 1.3;
+  o = mix(o, 1.0 - (1.0 - o) * (1.0 - o * 0.4), k * 0.45);
+  o += s * 0.05 * (1.0 - o);
+  o = mix(o, o * vec3(1.035, 1.0, 0.975), k);
+  o += (c - near) * s * 1.2 * (1.0 - sk);
+  float sat = max(o.r, max(o.g, o.b)) - min(o.r, min(o.g, o.b));
+  o = mix(vec3(luma(o)), o, 1.0 + s * 0.35 * (1.0 - sat) * (1.0 - 0.6 * sk));
+  o = clamp(o, 0.0, 1.0);
+  o = mix(o, o * o * (3.0 - 2.0 * o), s * 0.15);
+  return clamp(o, 0.0, 1.0);
+}"""
+
+    /** Slider 0..1 → perceptual strength (low values still visible). */
+    fun curve(v: Float) = if (v <= 0f) 0f else Math.pow(v.coerceIn(0f, 1f).toDouble(), 0.6).toFloat()
+
     private const val VS = """
 attribute vec2 aPos; uniform mat4 uST; uniform vec4 uXf; varying vec2 vUv;
 void main(){
@@ -310,33 +363,17 @@ void main(){
   vUv = (uST * vec4(uv, 0.0, 1.0)).xy;
 }"""
 
-    /** Single-pass beauty: YCbCr skin mask + sparse bilateral (5x5 or 3x3 taps) + brighten/warm/sharpen + color grade. */
-    private fun fs(r: Int) = """
+    /** Beauty (shared with media-compress BeautyEffect) + color grade. */
+    private fun fs(rings: Int) = """
 #extension GL_OES_EGL_image_external : require
 precision mediump float;
 uniform samplerExternalOES uTex; uniform vec2 uPx; uniform float uBeauty; uniform vec3 uBCS; uniform vec4 uTint;
 varying vec2 vUv;
-float luma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec3 tx(vec2 p){ return texture2D(uTex, p).rgb; }
+${beautyGlsl(rings)}
 void main(){
-  vec3 c = texture2D(uTex, vUv).rgb;
-  vec3 o = c;
-  if (uBeauty > 0.001) {
-    float cb = -0.1687*c.r - 0.3313*c.g + 0.5*c.b; float cr = 0.5*c.r - 0.4187*c.g - 0.0813*c.b;
-    float skin = smoothstep(0.02, 0.06, cr) * (1.0 - smoothstep(0.18, 0.24, cr)) * smoothstep(-0.22, -0.16, cb) * (1.0 - smoothstep(0.02, 0.07, cb));
-    vec3 sum = vec3(0.0); float wsum = 0.0;
-    for (int x = -$r; x <= $r; x++) for (int y = -$r; y <= $r; y++) {
-      vec3 s = texture2D(uTex, vUv + vec2(float(x), float(y)) * uPx).rgb;
-      float d = distance(s, c);
-      float w = exp(-d * d * 60.0) * exp(-float(x*x + y*y) * 0.18);
-      sum += s * w; wsum += w;
-    }
-    vec3 smooth = sum / wsum;
-    float k = uBeauty * skin;
-    o = mix(c, smooth, k * 0.85);
-    o += (c - smooth) * (1.0 - skin) * uBeauty * 0.6;
-    o = o + uBeauty * 0.06 * (1.0 - o);
-    o.r += k * 0.02; o.b -= k * 0.01;
-  }
+  vec3 c = tx(vUv);
+  vec3 o = uBeauty > 0.001 ? beauty(c, vUv, uPx, uBeauty) : c;
   o += uBCS.x;
   o = (o - 0.5) * uBCS.y + 0.5;
   o = mix(vec3(luma(o)), o, uBCS.z);

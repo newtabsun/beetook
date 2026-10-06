@@ -15,6 +15,7 @@ import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
 import { BeautyCamera, beautyCameraAvailable, type BeautyCameraHandle } from '../../../modules/beauty-camera';
 import { BeautyLayer, FILTERS, FilterLayer } from '../editor/EditTools';
+import { ThinSlider } from '../../components/ThinSlider';
 import { DEFAULT_THEME_ID, type MediaEdit } from '../editor/edit';
 import { THEMES_105 } from '../editor/themes105';
 import type { PostDraft } from './usePosts';
@@ -319,13 +320,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
 
       <View style={s.bottom}>
         {panel === 'filters' && !recording && (
-          <View style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 12, marginBottom: 6 }}>
-            {[0, 0.3, 0.6, 1].map((v) => (
-              <Pressable key={v} accessibilityLabel={`Beauty ${Math.round(v * 100)}%`} onPress={() => setBeauty(v)} style={[s.chip, beauty === v && s.chipOn]}>
-                <Text style={[s.chipT, beauty === v && { color: '#000' }]}>{v ? `Beauty ${Math.round(v * 100)}%` : 'Beauty off'}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <ThinSlider value={beauty} onChange={setBeauty} />
         )}
         {panel === 'filters' && !recording && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>

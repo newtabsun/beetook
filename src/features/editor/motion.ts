@@ -126,7 +126,10 @@ type FIn = { id: string; name: string; tint?: string; tintA?: number } & Partial
 /** Beauty base: lifted, slightly lower contrast (softens skin texture), warm skin tone, soft glow. */
 const BEAUTY = { b: 1.06, c: 0.94, s: 1.06, h: 0, warm: 0.15, glow: 0.07 };
 const mk = (f: FIn): FilterDef => {
-  const d = { ...BEAUTY, ...f };
+  const r = { ...BEAUTY, ...f };
+  // Stronger looks: amplify each grade's deviation from neutral (same numbers drive preview and Media3 bake).
+  const A = f.id === 'none' ? 1 : 1.5;
+  const d = { ...r, b: 1 + (r.b - 1) * A, c: 1 + (r.c - 1) * A, s: Math.max(0, 1 + (r.s - 1) * A), warm: r.warm * A, glow: r.glow * 1.3, tintA: r.tintA != null ? r.tintA * 1.4 : undefined };
   return { ...d, css: f.id === 'none' ? '' : `brightness(${d.b}) contrast(${d.c}) saturate(${d.s})${d.h ? ` hue-rotate(${d.h}deg)` : ''}` };
 };
 export const FILTERS: FilterDef[] = [
