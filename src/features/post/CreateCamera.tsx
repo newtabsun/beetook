@@ -13,6 +13,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
+import { BeautyCamera, beautyCameraAvailable, type BeautyCameraHandle } from '../../../modules/beauty-camera';
 import { BeautyLayer, FILTERS, FilterLayer } from '../editor/EditTools';
 import { DEFAULT_THEME_ID, type MediaEdit } from '../editor/edit';
 import { THEMES_105 } from '../editor/themes105';
@@ -85,6 +86,10 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   useEffect(() => { try { music.pause(); music.loop = false; } catch { /* noop */ } }, [music]);
   useEffect(() => () => { try { music.pause(); } catch { /* released */ } }, [music]);
   const cam = useRef<CameraView>(null);
+  const bcam = useRef<BeautyCameraHandle>(null);
+  const [camFail, setCamFail] = useState(false);
+  /** Android GPU camera: beauty + filter are already in the captured pixels (no second bake). */
+  const useNative = beautyCameraAvailable && !camFail;
   const [perm, askPerm] = useCameraPermissions();
   const [mic, askMic] = useMicrophonePermissions();
   const [facing, setFacing] = useState<CameraType>('back');
@@ -111,7 +116,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   useEffect(() => () => { if (tick.current) clearInterval(tick.current); }, []);
 
   const edit = (extra?: MediaEdit): MediaEdit | undefined => {
-    const e = { ...(filter !== 'none' ? { filter } : {}), ...(beauty > 0 ? { beauty } : {}), ...(sound && !duet ? { ...(sound.id ? { soundId: sound.id } : { mix: true, muted: true }), soundUrl: sound.url, soundTitle: sound.title } : {}),
+    const e = { ...(filter !== 'none' && !useNative ? { filter } : {}), ...(beauty > 0 && !useNative ? { beauty } : {}), ...(sound && !duet ? { ...(sound.id ? { soundId: sound.id } : { mix: true, muted: true }), soundUrl: sound.url, soundTitle: sound.title } : {}),
       ...(duet ? { duet: { ...duet, ...duetLayout }, ...(duet.soundId ? { soundId: duet.soundId } : {}) } : {}), ...extra };
     return Object.keys(e).length ? e : undefined;
   };
@@ -126,6 +131,11 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     try {
       const web = webPreview();
       if (web) { onMedia({ kind: 'photos', sources: [captureWeb(web)], edit: edit() }); return; }
+      if (useNative) {
+        if (!bcam.current) throw new Error('Camera is not ready yet.');
+        const uri = await bcam.current.takePicture(flash !== 'off');
+        onMedia({ kind: 'photos', sources: [uri], edit: edit() }); return;
+      }
       if (!cam.current) throw new Error('Camera is not ready yet.');
       const p = await cam.current.takePictureAsync({ quality: 1, exif: false });
       if (!p?.uri) throw new Error('No photo was saved.');
@@ -134,7 +144,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   };
 
   const finishStop = () => {
-    if (isWeb) { if (webRec.current?.state === 'recording') webRec.current.stop(); } else cam.current?.stopRecording();
+    if (isWeb) { if (webRec.current?.state === 'recording') webRec.current.stop(); } else if (useNative) bcam.current?.stop(); else cam.current?.stopRecording();
   };
   const stopRec = () => {
     if (phase.current === 'starting') { stopWanted.current = true; return; }
@@ -156,6 +166,15 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
 
   const recordNative = async (hold: boolean) => {
     if (!silentMic && !mic?.granted && !(await askMic()).granted) throw new Error('Microphone access was denied. Allow it in Settings to record video.');
+    if (useNative) {
+      if (!bcam.current) throw new Error('Camera is not ready yet.');
+      const np = bcam.current.record(silentMic, maxSecs());
+      begin();
+      const uri = await np;
+      const nlen = recLen();
+      onMedia({ kind: 'video', sources: [uri], edit: edit(silentMic ? { soundDuration: nlen } : undefined) });
+      return;
+    }
     if (camMode !== 'video') {
       const wait = new Promise<void>((res) => { ready.current = res; setTimeout(res, 1500); });
       setCamMode('video');
@@ -246,7 +265,10 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   return (
     <View style={s.root}>
       {perm?.granted ? (
-        <View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
+        useNative ? (
+          <BeautyCamera ref={bcam} style={StyleSheet.absoluteFill} beauty={beauty} filter={filter} facing={facing === 'front' ? 'front' : 'back'}
+            torch={recording && flash === 'on'} onError={(m) => { setCamFail(true); notify('Beauty camera unavailable', m); }} />
+        ) : <View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
           <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={camMode === 'video' && flash === 'on'}
             flash={flash} videoStabilizationMode="off" zoom={0} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
             onMountError={(e) => notify('Camera error', e.message)} />
