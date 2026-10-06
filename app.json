@@ -51,7 +51,25 @@
     "plugins": [
       "expo-audio",
       "expo-asset",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000000",
+          "image": "./assets/splash-blank.png",
+          "imageWidth": 1,
+          "resizeMode": "contain",
+          "dark": {
+            "backgroundColor": "#000000",
+            "image": "./assets/splash-blank.png"
+          },
+          "android": {
+            "backgroundColor": "#000000",
+            "image": "./assets/splash-blank.png",
+            "imageWidth": 1
+          }
+        }
+      ]
     ],
     "backgroundColor": "#000000",
     "splash": {

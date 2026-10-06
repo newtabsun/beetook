@@ -114,14 +114,11 @@ export const FILTERS: FilterDef[] = [
   { id: 'warm', name: 'Golden', css: 'sepia(0.25) saturate(1.3) brightness(1.04)', tint: '#FFA040', tintA: 0.16 },
   { id: 'cool', name: 'Ice', css: 'saturate(0.9) hue-rotate(12deg) brightness(1.05)', tint: '#3FA9FF', tintA: 0.16 },
   { id: 'mono', name: 'Mono', css: 'grayscale(1) contrast(1.1)', tint: '#808080', tintA: 0.35 },
-  { id: 'noir', name: 'Noir', css: 'grayscale(1) contrast(1.5) brightness(0.9)', tint: '#000000', tintA: 0.25, vignette: 0.75 },
-  { id: 'vintage', name: 'Vintage', css: 'sepia(0.55) contrast(0.9) saturate(0.85)', tint: '#C89B5A', tintA: 0.2, vignette: 0.5 },
   { id: 'fade', name: 'Matte', css: 'contrast(0.82) brightness(1.08) saturate(0.85)', tint: '#FFFFFF', tintA: 0.1 },
-  { id: 'drama', name: 'Drama', css: 'contrast(1.45) saturate(0.8)', tint: '#0B1630', tintA: 0.14, vignette: 0.6 },
   { id: 'teal', name: 'Teal & Orange', css: 'saturate(1.25) contrast(1.15) hue-rotate(-8deg)', tint: '#008C9E', tintA: 0.13 },
   { id: 'pink', name: 'Pink Pop', css: 'saturate(1.35) brightness(1.06)', tint: '#FF4FD8', tintA: 0.15 },
-  { id: 'neon', name: 'Cyber Neon', css: 'saturate(1.8) contrast(1.2) hue-rotate(-25deg)', tint: '#7A00FF', tintA: 0.17, vignette: 0.4 },
   { id: 'sunset', name: 'Sunset', css: 'saturate(1.3) contrast(1.05)', tint: '#FF5E3A', tintA: 0.18 },
   { id: 'emerald', name: 'Emerald', css: 'saturate(1.2) hue-rotate(-18deg)', tint: '#00C27A', tintA: 0.14 },
 ];
+/** Removed ids (noir, vintage, drama, neon) resolve to undefined → rendered as Original. */
 export const filterOf = (id?: string) => FILTERS.find((f) => f.id === id);

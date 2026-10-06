@@ -88,7 +88,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   const [perm, askPerm] = useCameraPermissions();
   const [mic, askMic] = useMicrophonePermissions();
   const [facing, setFacing] = useState<CameraType>('back');
-  const [flash, setFlash] = useState(false);
+  const [flash, setFlash] = useState<'off' | 'on' | 'auto'>('off');
   const [timer, setTimer] = useState(0);
   const [count, setCount] = useState(0);
   const [filter, setFilter] = useState('none');
@@ -246,8 +246,8 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     <View style={s.root}>
       {perm?.granted ? (
         <View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
-          <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={flash}
-            flash={flash ? 'on' : 'off'} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
+          <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={camMode === 'video' && flash === 'on'}
+            flash={flash} videoStabilizationMode="off" zoom={0} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
             onMountError={(e) => notify('Camera error', e.message)} />
           <FilterLayer id={filter} />
         </View>
@@ -285,7 +285,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
 
       <View style={s.rail}>
         <Side icon="rotateR" label="Flip" onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))} />
-        <Side icon="flame" label="Flash" on={flash} onPress={() => setFlash((v) => !v)} />
+        <Side icon={flash === 'off' ? 'flashOff' : 'flash'} label={flash === 'auto' ? 'Auto' : flash === 'on' ? 'Flash on' : 'Flash off'} on={flash !== 'off'} onPress={() => setFlash((v) => (v === 'off' ? 'on' : v === 'on' ? 'auto' : 'off'))} />
         <Side icon="clock" label={timer ? `${timer}s` : 'Timer'} on={!!timer} onPress={() => setTimer((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))} />
         <Side icon="sparkles" label="Filters" on={panel === 'filters'} onPress={() => setPanel((p) => (p === 'filters' ? 'none' : 'filters'))} />
         {!duet && <Side icon="music" label={audioBusy ? 'Uploading' : sound ? (musicReady ? 'Audio ✓' : 'Loading') : 'Audio'} on={!!sound} onPress={() => (audioBusy ? undefined : void pickAudio())} />}
