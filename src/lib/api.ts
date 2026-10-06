@@ -3,7 +3,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
-import { compressVideo } from '../../modules/media-compress';
+import { compressVideo, renderVideo } from '../../modules/media-compress';
 
 export const PAGE = 8;
 
@@ -216,10 +216,19 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   onProgress?.(0, total);
   const media_urls: string[] = [];
   let stream_uid: string | null = null;
+  let baked = false;
   for (const s of p.sources) {
     if (p.kind === 'video' && mode === 'publish' && !/^https?:/.test(s)) {
-      // Android: Media3 compression (≤1080p, ~4 Mbps) → Cloudflare Stream; any failure falls back to Supabase Storage.
-      const small = await compressVideo(s);
+      // Android: on-device Media3 mux of segments/speed/sound into one MP4 (falls back to compression only).
+      const e = p.edit;
+      const needsMux = !!e && !e.duet && (!!e.segments?.length || e.trimStart || e.trimEnd || (e.speed && e.speed !== 1) || !!e.soundUrl || e.muted);
+      const muxed = needsMux && e ? await renderVideo(s, {
+        segments: e.segments?.length ? e.segments : (e.trimStart || e.trimEnd) ? [{ s: e.trimStart ?? 0, e: e.trimEnd ?? 1e6 }] : undefined,
+        speed: e.speed, volume: e.volume, keepOriginal: !e.muted && (!e.soundUrl || !!e.mix),
+        soundUrl: e.soundUrl, soundVolume: e.soundVolume,
+      }) : null;
+      if (muxed) baked = true;
+      const small = muxed ?? await compressVideo(s);
       try { stream_uid = await uploadToStream(small); media_urls.push(streamHls(stream_uid)); }
       catch (e) { if (/1 GB|10 minutes|1080p/.test((e as Error).message)) throw e; media_urls.push(await uploadMedia(small, 'video')); }
     } else media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video'));
@@ -233,6 +242,8 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   if (p.settings.thumbnail) tick();
   // Local audio (blob:/file:/content:) must live in Storage, otherwise the feed can never play it.
   let edit = p.edit ?? null;
+  // Muxed file already contains cuts, speed and sound: drop them so players don't apply them twice.
+  if (edit && baked) edit = { ...edit, segments: undefined, trimStart: undefined, trimEnd: undefined, speed: undefined, muted: undefined, volume: undefined, soundUrl: undefined, soundVolume: undefined, mix: undefined };
   if (edit?.soundUrl && !/^https?:/.test(edit.soundUrl)) edit = { ...edit, soundUrl: await uploadAudio(edit.soundUrl, edit.soundTitle) };
   const scheduled = mode === 'publish' && !!p.scheduleAt && p.scheduleAt > Date.now();
   const st = p.settings;

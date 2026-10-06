@@ -3,7 +3,14 @@ package expo.modules.mediacompress
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
+import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.effect.SpeedChangeEffect
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.common.MimeTypes
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
@@ -56,6 +63,81 @@ class MediaCompressModule : Module() {
             .start(item, out.absolutePath)
         } catch (e: Throwable) {
           promise.reject("E_COMPRESS", e.message ?: "Compression failed", e)
+        }
+      }
+    }
+
+    /** On-device mux: kept segments + speed + optional added sound → one H.264/AAC MP4 (≤1080p). */
+    AsyncFunction("render") { uri: String, spec: Map<String, Any?>, promise: Promise ->
+      val ctx = appContext.reactContext
+      if (ctx == null) {
+        promise.reject("E_NO_CONTEXT", "No Android context", null)
+        return@AsyncFunction
+      }
+      val out = File(ctx.cacheDir, "bee-r-${System.currentTimeMillis()}.mp4")
+      Handler(Looper.getMainLooper()).post {
+        try {
+          @Suppress("UNCHECKED_CAST")
+          val segs = (spec["segments"] as? List<Map<String, Any?>>).orEmpty()
+            .map { ((it["s"] as Number).toDouble() * 1000).toLong() to ((it["e"] as Number).toDouble() * 1000).toLong() }
+            .filter { it.second > it.first }
+          val speed = (spec["speed"] as? Number)?.toFloat()?.takeIf { it > 0f } ?: 1f
+          val volume = (spec["volume"] as? Number)?.toFloat() ?: 1f
+          val keepOriginal = spec["keepOriginal"] as? Boolean ?: true
+          val soundUrl = spec["soundUrl"] as? String
+          val soundVolume = (spec["soundVolume"] as? Number)?.toFloat() ?: 1f
+          val bitrate = (spec["bitrate"] as? Number)?.toInt() ?: 4_000_000
+
+          fun gain(v: Float): ChannelMixingAudioProcessor = ChannelMixingAudioProcessor().apply {
+            putChannelMixingMatrix(ChannelMixingMatrix.create(1, 1).scaleBy(v))
+            putChannelMixingMatrix(ChannelMixingMatrix.create(2, 2).scaleBy(v))
+          }
+          val ranges = if (segs.isEmpty()) listOf<Pair<Long, Long>?>(null) else segs
+          val videoItems = ranges.map { r ->
+            val mi = MediaItem.Builder().setUri(Uri.parse(uri))
+            if (r != null) mi.setClippingConfiguration(
+              MediaItem.ClippingConfiguration.Builder().setStartPositionMs(r.first).setEndPositionMs(r.second).build()
+            )
+            val audioFx = mutableListOf<AudioProcessor>()
+            if (speed != 1f) audioFx.add(SonicAudioProcessor().apply { setSpeed(speed); setPitch(1f) })
+            if (volume != 1f) audioFx.add(gain(volume))
+            val videoFx = mutableListOf<Effect>(Presentation.createForShortSide(1080))
+            if (speed != 1f) videoFx.add(0, SpeedChangeEffect(speed))
+            EditedMediaItem.Builder(mi.build())
+              .setRemoveAudio(!keepOriginal)
+              .setEffects(Effects(audioFx, videoFx))
+              .build()
+          }
+          val sequences = mutableListOf(EditedMediaItemSequence(videoItems, false))
+          if (!soundUrl.isNullOrEmpty()) {
+            val snd = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(soundUrl)))
+              .setRemoveVideo(true)
+              .setEffects(Effects(if (soundVolume != 1f) listOf(gain(soundVolume)) else listOf(), listOf()))
+              .build()
+            sequences.add(EditedMediaItemSequence(listOf(snd), true))
+          }
+          val composition = Composition.Builder(sequences).build()
+          val encoders = DefaultEncoderFactory.Builder(ctx)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+            .build()
+          Transformer.Builder(ctx)
+            .setVideoMimeType(MimeTypes.VIDEO_H264)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoders)
+            .addListener(object : Transformer.Listener {
+              override fun onCompleted(composition: Composition, result: ExportResult) {
+                promise.resolve("file://${out.absolutePath}")
+              }
+              override fun onError(composition: Composition, result: ExportResult, e: ExportException) {
+                out.delete()
+                promise.reject("E_RENDER", e.message ?: "Render failed", e)
+              }
+            })
+            .build()
+            .start(composition, out.absolutePath)
+        } catch (e: Throwable) {
+          out.delete()
+          promise.reject("E_RENDER", e.message ?: "Render failed", e)
         }
       }
     }
