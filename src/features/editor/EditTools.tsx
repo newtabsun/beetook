@@ -24,6 +24,12 @@ export function FilterLayer({ id }: { id?: string }) {
 }
 
 
+/** Preview approximation of the GPU beauty bake (soft light lift); the real skin smoothing is applied on export (Android). */
+export function BeautyLayer({ v }: { v?: number }) {
+  if (!v) return null;
+  return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#FFE9DE', opacity: 0.06 + 0.1 * v }]} />;
+}
+
 export function filterCss(e?: MediaEdit): string {
   const base = FILTERS.find((f) => f.id === e?.filter)?.css ?? '';
   return `${base} brightness(${e?.brightness ?? 1}) contrast(${e?.contrast ?? 1}) saturate(${e?.saturation ?? 1})`.trim();
@@ -48,6 +54,7 @@ export function EditedFrame({ edit, width, height, children, time, editable, ui 
         <TransformBox edit={edit} style={{ ...(fr?.style ?? {}), filter: filterCss(edit) } as ViewStyle}>{children}</TransformBox>
       </View>
       <FilterLayer id={edit?.filter} />
+      <BeautyLayer v={edit?.beauty} />
       {fr?.overlay && <View pointerEvents="none" style={[StyleSheet.absoluteFill, fr.overlay]} />}
       {ui}
       <ObjLayer edit={edit} width={width} height={height} time={time} selected={editable?.selected} onSelect={editable?.onSelect} onMove={editable?.onMove} />

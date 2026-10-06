@@ -10,6 +10,8 @@ export interface RenderSpec {
   soundUrl?: string;
   soundVolume?: number;
   bitrate?: number;
+  /** GPU beauty strength 0..1 (skin smoothing). */
+  beauty?: number;
   /** Filter bake (see colorSpecOf in editor/motion.ts). */
   color?: { brightness: number; contrast: number; saturation: number; hue: number; r: number; g: number; b: number } | null;
 }

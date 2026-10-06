@@ -31,6 +31,8 @@ export interface MediaEdit {
   speed?: number;
   muted?: boolean;
   filter?: string;
+  /** Beauty (skin smoothing) strength 0..1; baked on Android by Media3 GPU shader. */
+  beauty?: number;
   brightness?: number;
   contrast?: number;
   saturation?: number;
