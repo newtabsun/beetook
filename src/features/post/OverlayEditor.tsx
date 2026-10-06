@@ -168,11 +168,12 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
     let prev = Date.now();
     const t = setInterval(() => {
       const n = Date.now();
-      const next = clock.current + (n - prev) / 1000; prev = n;
-      if (next >= slideDur) { soundRef.current.seek(0); clock.current = next % slideDur; return; }
-      clock.current = next;
+      let next = clock.current + (n - prev) / 1000; prev = n;
+      // Sound = master clock (photos follow it); no drift seeks during playback, one seek per loop.
       const at = soundRef.current.time();
-      if (at >= 0 && Math.abs(at - next) > 0.35) soundRef.current.seek(next);
+      if (at >= 0 && at < slideDur && Math.abs(at - next) > 0.15 && Math.abs(at - next) < 2) next = at;
+      if (next >= slideDur) { soundRef.current.seek(0); next %= slideDur; }
+      clock.current = next;
     }, 50);
     return () => clearInterval(t);
   }, [isVideo, slideDur, audioUrl, act]);

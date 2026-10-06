@@ -10,6 +10,8 @@ export interface RenderSpec {
   soundUrl?: string;
   soundVolume?: number;
   bitrate?: number;
+  /** Filter bake (see colorSpecOf in editor/motion.ts). */
+  color?: { brightness: number; contrast: number; saturation: number; hue: number; r: number; g: number; b: number } | null;
 }
 interface Native {
   compress(uri: string, bitrate: number): Promise<string>;

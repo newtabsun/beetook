@@ -4,6 +4,7 @@ import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
 import { compressVideo, renderVideo } from '../../modules/media-compress';
+import { colorSpecOf } from '../features/editor/motion';
 
 export const PAGE = 8;
 
@@ -221,11 +222,12 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
     if (p.kind === 'video' && mode === 'publish' && !/^https?:/.test(s)) {
       // Android: on-device Media3 mux of segments/speed/sound into one MP4 (falls back to compression only).
       const e = p.edit;
-      const needsMux = !!e && !e.duet && (!!e.segments?.length || e.trimStart || e.trimEnd || (e.speed && e.speed !== 1) || !!e.soundUrl || e.muted);
+      const color = e && !e.duet ? colorSpecOf(e.filter, e) : null;
+      const needsMux = !!e && !e.duet && (!!color || !!e.segments?.length || e.trimStart || e.trimEnd || (e.speed && e.speed !== 1) || !!e.soundUrl || e.muted);
       const muxed = needsMux && e ? await renderVideo(s, {
         segments: e.segments?.length ? e.segments : (e.trimStart || e.trimEnd) ? [{ s: e.trimStart ?? 0, e: e.trimEnd ?? 1e6 }] : undefined,
         speed: e.speed, volume: e.volume, keepOriginal: !e.muted && (!e.soundUrl || !!e.mix),
-        soundUrl: e.soundUrl, soundVolume: e.soundVolume,
+        soundUrl: e.soundUrl, soundVolume: e.soundVolume, color,
       }) : null;
       if (muxed) baked = true;
       const small = muxed ?? await compressVideo(s);
@@ -243,7 +245,7 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   // Local audio (blob:/file:/content:) must live in Storage, otherwise the feed can never play it.
   let edit = p.edit ?? null;
   // Muxed file already contains cuts, speed and sound: drop them so players don't apply them twice.
-  if (edit && baked) edit = { ...edit, segments: undefined, trimStart: undefined, trimEnd: undefined, speed: undefined, muted: undefined, volume: undefined, soundUrl: undefined, soundVolume: undefined, mix: undefined };
+  if (edit && baked) edit = { ...edit, segments: undefined, trimStart: undefined, trimEnd: undefined, speed: undefined, muted: undefined, volume: undefined, soundUrl: undefined, soundVolume: undefined, mix: undefined, filter: undefined, brightness: undefined, contrast: undefined, saturation: undefined };
   if (edit?.soundUrl && !/^https?:/.test(edit.soundUrl)) edit = { ...edit, soundUrl: await uploadAudio(edit.soundUrl, edit.soundTitle) };
   const scheduled = mode === 'publish' && !!p.scheduleAt && p.scheduleAt > Date.now();
   const st = p.settings;

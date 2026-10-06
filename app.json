@@ -69,6 +69,13 @@
             "imageWidth": 1
           }
         }
+      ],
+      [
+        "expo-media-library",
+        {
+          "savePhotosPermission": "Allow Bee Took to save downloaded videos to your gallery.",
+          "isAccessMediaLocationEnabled": false
+        }
       ]
     ],
     "backgroundColor": "#000000",

@@ -25,6 +25,7 @@ import { UserProfileScreen } from './src/features/profile/UserProfileScreen';
 import { AuthScreen, useSession } from './src/features/auth/AuthScreen';
 import { SoundScreen, stopSoundPreview, type PickedSound } from './src/features/sound/SoundScreen';
 import type { Post } from './src/lib/api';
+import { DownloadOverlay } from './src/lib/download';
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { Icon, type IconName } from './src/components/Icons';
 import type { PostMode } from './src/features/post/PostFlowScreen';
@@ -101,9 +102,10 @@ function Main({ userId }: { userId: string }) {
       <View style={s.body}>
         {body}
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
+        <DownloadOverlay />
       </View>
       {!liveRoom && !notesOpen && !sub && !viewUser && !sound && !(tab === 'live' && liveFull) && (
-        <BottomNav tab={tab} onTab={(t) => { if (t === 'post') return setCreateOpen(true); if (t === 'live') setLiveCreate(0); setChatReturn(null); setTab(t); }} />
+        <BottomNav tab={tab} onTab={(t) => { if (t === 'post') { setDuetSrc(null); setCaptured(null); return setCreateOpen(true); } if (t === 'live') setLiveCreate(0); setCaptured(null); setChatReturn(null); setTab(t); }} />
       )}
       {createOpen && (
         <CreateCamera key={duetSrc?.postId ?? 'cam'} sound={useSound} onClearSound={() => setUseSound(null)} duet={duetSrc} onClearDuet={() => setDuetSrc(null)}

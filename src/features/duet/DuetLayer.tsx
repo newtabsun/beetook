@@ -62,7 +62,9 @@ function NativeDuetVideo({ url, time, playing, muted, onMeta }: PlayerProps) {
     } catch { /* released */ }
   }, [player, time, playing]);
   useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
-  return <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false} />;
+  // Hidden until THIS player renders a frame: avoids a stale frame of a previous duet flashing on a reused surface.
+  const [shown, setShown] = useState(false);
+  return <VideoView player={player} style={[StyleSheet.absoluteFill, { opacity: shown ? 1 : 0 }]} contentFit="cover" nativeControls={false} surfaceType="textureView" onFirstFrameRender={() => setShown(true)} />;
 }
 
 export function DuetLayer({ url, layout, cw, ch, time, playing, muted, onChange, onDuration }: {

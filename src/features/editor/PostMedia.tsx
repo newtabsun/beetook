@@ -2,7 +2,7 @@
 import { useAudioPlayer } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { createElement, useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
@@ -13,7 +13,7 @@ import { activeFx, fxFrame } from './ObjTools';
 import { Theme105Stage } from './themes105/Theme105Stage';
 
 type Editable = ComponentProps<typeof EditedFrame>['editable'];
-type VideoProps = { uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void; onDuetMove?: (d: DuetEdit) => void;
+type VideoProps = { poster?: string | null; uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void; onDuetMove?: (d: DuetEdit) => void;
   /** External seek request (source seconds); a new value triggers a seek. */ seekTo?: number | null;
   /** Plays muted without taking audio ownership (thumbnail-size previews). */ silent?: boolean };
 
@@ -158,7 +158,7 @@ function SoundVideo(props: VideoProps & { soundUrl: string }) {
     const paused = now === last.current;
     last.current = now;
     if (paused || target >= end - 0.05) { if (audio.playing) audio.pause(); return; }
-    if (jumped || Math.abs(audio.currentTime - target) > 0.35) void audio.seekTo(target);
+    if (jumped || Math.abs(audio.currentTime - target) > 0.8) void audio.seekTo(target);
     if (!audio.playing) audio.play();
   };
   const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
@@ -186,7 +186,8 @@ function MixVideo(props: VideoProps & { soundUrl: string }) {
     // One master clock = the video: the added sound follows the edited timeline and is corrected on drift.
     const target = editedTime(edit, now, dur) / Math.max(0.1, edit?.speed ?? 1);
     const cur = audio.time();
-    if (cur >= 0 && Math.abs(cur - target) > 0.25) audio.seek(target);
+    // expo-audio reports time coarsely; tight thresholds caused audible re-seeks. Only correct real jumps.
+    if (cur >= 0 && Math.abs(cur - target) > 0.8) audio.seek(target);
   };
   const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
   return <Impl {...props} onProgress={sync} onPaused={setUserPaused} />;
@@ -219,7 +220,8 @@ export function EditedVideo(props: VideoProps) {
   return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
 }
 
-function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo }: VideoProps) {
+function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster }: VideoProps) {
+  const [shown, setShown] = useState(false);
   const [soundOn, setSoundOn] = useSound(sound ?? true);
   const [now, setNow] = useState(0);
   const [dur, setDur] = useState(0);
@@ -228,7 +230,11 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
   pausedRef.current = paused;
   const activeRef = useRef(active);
   activeRef.current = active;
-  const player = useVideoPlayer(uri, (p) => { p.loop = true; p.muted = !active; p.volume = 1; if (active) p.play(); });
+  const player = useVideoPlayer(uri, (p) => {
+    p.loop = true; p.muted = !active; p.volume = 1;
+    try { p.bufferOptions = { preferredForwardBufferDuration: 8, minBufferForPlayback: 1, waitsToMinimizeStalling: true }; } catch { /* unsupported */ }
+    if (active) p.play();
+  });
   const cfg = useRef({ edit, onProgress });
   cfg.current = { edit, onProgress };
   useEffect(() => { player.muted = !active || !!edit?.muted || !soundOn; player.volume = Math.max(0, Math.min(1, edit?.volume ?? 1)); if (!active) player.pause(); }, [player, edit?.muted, edit?.volume, soundOn, active]);
@@ -245,8 +251,8 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
           if (Number.isFinite(r) && r > 0 && Math.abs(player.playbackRate - r) > 0.01) player.playbackRate = r;
         }
         if (!player.playing && !pausedRef.current && activeRef.current && player.status === 'readyToPlay') player.play();
-        setNow(cur);
-        setDur(d);
+        setNow((o) => (Math.abs(o - cur) < 0.08 ? o : cur));
+        setDur((o) => (o === d ? o : d));
         cb?.(cur, d);
       } catch { /* player released or not ready */ }
     }, 100);
@@ -264,15 +270,16 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
         </Pressable>
       )}
     </>}>
-      <VideoView player={player} style={{ width, height }} contentFit="cover" nativeControls={false} surfaceType="textureView" />
+      <VideoView player={player} style={{ width, height }} contentFit="cover" nativeControls={false} surfaceType="textureView" onFirstFrameRender={() => setShown(true)} />
+      {!shown && poster ? <Image source={{ uri: poster }} style={[StyleSheet.absoluteFill, { width, height }]} resizeMode="cover" fadeDuration={0} /> : null}
     </EditedFrame>
   );
 }
 
-export function PostMedia({ kind, sources, edit, width, height, active = true }: {
-  kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean;
+export function PostMedia({ kind, sources, edit, width, height, active = true, poster }: {
+  kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean; poster?: string | null;
 }) {
-  if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} active={active} />;
+  if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} active={active} poster={poster} />;
   return <PhotoSlideshow sources={sources} edit={edit} width={width} height={height} active={active} />;
 }
 
@@ -295,11 +302,14 @@ function PhotoSlideshow({ sources, edit, width, height, active }: { sources: str
     const t = setInterval(() => {
       const n = Date.now();
       if (runRef.current) {
-        const next = clock.current + (n - prev) / 1000;
-        // Sound length follows the photos: at the end of the last photo the sound restarts with photo 1.
-        if (next >= dur) audio.seek(0);
-        else if (Math.abs(audio.time() - next) > 0.35 && audio.time() >= 0) audio.seek(next);
-        clock.current = next % dur; setNow(clock.current);
+        let next = clock.current + (n - prev) / 1000;
+        // The SOUND is the master clock: photos follow it; the audio is never seeked during playback
+        // (periodic drift seeks were what chopped the music at photo changes). Only at the end of the
+        // last photo does the sound restart with photo 1 (one seek per loop).
+        const at = audio.time();
+        if (at >= 0 && at < dur && Math.abs(at - next) > 0.15 && Math.abs(at - next) < 2) next = at;
+        if (next >= dur) { audio.seek(0); next %= dur; }
+        clock.current = next; setNow(next);
       }
       prev = n;
     }, 50);

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { deletePost, fetchFriends, recordShare, sendMessage, setPinned, updatePostFields, type MiniProfile, type Post } from '../../lib/api';
 import { notify } from '../../lib/notify';
+import { downloadPost } from '../../lib/download';
 import { Icon, type IconName } from '../../components/Icons';
 import { Sheet } from '../social/Sheets';
 
@@ -31,12 +32,7 @@ export function ShareSheet({ post, onClose, onShared, onBoost, onDuet, onReport 
   const count = async (n = 1) => { onShared(n); await recordShare(post.id).catch(() => undefined); };
 
   const copy = async () => { await Clipboard.setStringAsync(url); await count(); notify('Link copied to clipboard'); };
-  const download = async () => {
-    if (post.allow_download === false) return notify('The creator turned off downloads for this video');
-    const src = post.media_urls[0];
-    if (!src) return notify('Download failed — please try again');
-    try { await Linking.openURL(src); notify('Download started'); } catch { notify('Download failed — please try again'); }
-  };
+  const download = () => { onClose(); void downloadPost(post); };
   const duet = () => {
     if (post.allow_duet === false) return notify('The creator turned off Duet for this video');
     onClose(); onDuet?.();

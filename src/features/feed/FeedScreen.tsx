@@ -170,7 +170,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   return (
     <View style={{ height, overflow: 'hidden', backgroundColor: '#000' }} onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w && Math.abs(w - width) > 1) setWidth(w); }}>
       <WatchTracker id={p.id} active={active} />
-      {<PostMedia kind={p.kind} sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} active={active && !open && !shareOpen && !giftOpen && !orig} />}
+      {<PostMedia kind={p.kind} sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} poster={p.thumbnail_url} active={active && !open && !shareOpen && !giftOpen && !orig} />}
       <View style={s.shade} pointerEvents="none" />
       <View style={s.rail}>
         <View style={{ marginBottom: 8 }}>
@@ -218,6 +218,8 @@ function WatchTracker({ id, active }: { id: string; active: boolean }) {
   return null;
 }
 
+const VIEWABILITY = { itemVisiblePercentThreshold: 80, minimumViewTime: 120 };
+
 export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser: (id: string) => void; onSound: (p: Post) => void; onDuet?: (p: Post) => void; visible?: boolean }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const onViewable = useRef(({ viewableItems }: { viewableItems: { item: Post }[] }) => { if (viewableItems[0]) setActiveId(viewableItems[0].item.id); }).current;
@@ -259,7 +261,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
         ) : h > 0 && (
           <FlatList data={shown} keyExtractor={(v) => v.id} pagingEnabled showsVerticalScrollIndicator={false}
             renderItem={({ item, index }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} onDuet={onDuet} active={visible && tab !== 'Market' && (activeId ? activeId === item.id : index === 0)} />}
-            extraData={`${activeId}-${visible}-${tab}`} onViewableItemsChanged={onViewable} viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+            extraData={`${activeId}-${visible}-${tab}`} onViewableItemsChanged={onViewable} viewabilityConfig={VIEWABILITY}
             getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
             windowSize={3} initialNumToRender={2} maxToRenderPerBatch={2} removeClippedSubviews
             onEndReachedThreshold={1.5} onEndReached={() => { if (more && !refreshing) void load(false); }}

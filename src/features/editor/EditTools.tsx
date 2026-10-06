@@ -16,6 +16,7 @@ export function FilterLayer({ id }: { id?: string }) {
   if (!f || f.id === 'none') return null;
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {f.glow ? <View style={[StyleSheet.absoluteFill, { backgroundColor: '#FFF4EC', opacity: f.glow * 0.6 }]} /> : null}
       {f.tint ? <View style={[StyleSheet.absoluteFill, { backgroundColor: f.tint, opacity: f.tintA ?? 0.15 }]} /> : null}
       {f.vignette ? <View style={[StyleSheet.absoluteFill, { borderWidth: 60, borderColor: `rgba(0,0,0,${f.vignette * 0.55})`, borderRadius: 40, margin: -30 }]} /> : null}
     </View>

@@ -12,6 +12,10 @@ import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.effect.SpeedChangeEffect
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.RgbAdjustment
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.common.MimeTypes
 import androidx.media3.effect.Presentation
@@ -103,7 +107,7 @@ class MediaCompressModule : Module() {
             val audioFx = mutableListOf<AudioProcessor>()
             if (speed != 1f) audioFx.add(SonicAudioProcessor().apply { setSpeed(speed); setPitch(1f) })
             if (volume != 1f) audioFx.add(gain(volume))
-            val videoFx = mutableListOf<Effect>().apply { fit1080(ctx, uri)?.let { add(it) } }
+            val videoFx = mutableListOf<Effect>().apply { addAll(colorFx(spec["color"])); fit1080(ctx, uri)?.let { add(it) } }
             if (speed != 1f) videoFx.add(0, SpeedChangeEffect(speed))
             EditedMediaItem.Builder(mi.build())
               .setRemoveAudio(!keepOriginal)
@@ -158,4 +162,19 @@ internal fun fit1080(ctx: Context, uri: String): Presentation? {
     if (minOf(w, h) <= 1080) null
     else Presentation.createForHeight(if (h <= w) 1080 else ((h * 1080L / w).toInt() and 1.inv()))
   } catch (e: Exception) { null } finally { try { r.release() } catch (_: Exception) {} }
+}
+
+/** Filter bake: same numbers the app previews (brightness/contrast -1..1, saturation -100..100, hue deg, RGB scales). */
+internal fun colorFx(raw: Any?): List<Effect> {
+  @Suppress("UNCHECKED_CAST")
+  val c = raw as? Map<String, Any?> ?: return emptyList()
+  fun n(k: String, d: Float) = (c[k] as? Number)?.toFloat() ?: d
+  val out = mutableListOf<Effect>()
+  val b = n("brightness", 0f); val ct = n("contrast", 0f); val s = n("saturation", 0f); val h = n("hue", 0f)
+  if (b != 0f) out.add(Brightness(b.coerceIn(-1f, 1f)))
+  if (ct != 0f) out.add(Contrast(ct.coerceIn(-1f, 1f)))
+  if (s != 0f || h != 0f) out.add(HslAdjustment.Builder().adjustSaturation(s.coerceIn(-100f, 100f)).adjustHue(h).build())
+  val r = n("r", 1f); val g = n("g", 1f); val bl = n("b", 1f)
+  if (r != 1f || g != 1f || bl != 1f) out.add(RgbAdjustment.Builder().setRedScale(r).setGreenScale(g).setBlueScale(bl).build())
+  return out
 }
