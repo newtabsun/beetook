@@ -2,10 +2,10 @@
   "expo": {
     "name": "Bee Took",
     "slug": "beetook",
-    "owner": "bee-took",
+    "owner": "aysheshims-team",
     "extra": {
       "eas": {
-        "projectId": "ef976320-d06c-493a-a221-4981e37f4d9a"
+        "projectId": "5c47c327-2325-4203-8de4-02ac1fc96673"
       }
     },
     "version": "1.0.0",
