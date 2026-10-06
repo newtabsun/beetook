@@ -2,10 +2,10 @@
   "expo": {
     "name": "Bee Took",
     "slug": "beetook",
-    "owner": "desie16",
+    "owner": "bee-took",
     "extra": {
       "eas": {
-        "projectId": "fa895dbe-3eca-4b62-a947-9e69d0ee4d77"
+        "projectId": "ef976320-d06c-493a-a221-4981e37f4d9a"
       }
     },
     "version": "1.0.0",
@@ -36,7 +36,13 @@
         "image": "./assets/splash-blank.png",
         "resizeMode": "contain",
         "backgroundColor": "#000000"
-      }
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png",

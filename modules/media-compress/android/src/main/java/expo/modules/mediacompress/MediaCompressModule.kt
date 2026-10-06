@@ -1,5 +1,7 @@
 package expo.modules.mediacompress
 
+import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -42,7 +44,7 @@ class MediaCompressModule : Module() {
       Handler(Looper.getMainLooper()).post {
         try {
           val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(uri)))
-            .setEffects(Effects(listOf(), listOf(Presentation.createForShortSide(1080))))
+            .setEffects(Effects(listOf(), listOfNotNull(fit1080(ctx, uri))))
             .build()
           val encoders = DefaultEncoderFactory.Builder(ctx)
             .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
@@ -101,7 +103,7 @@ class MediaCompressModule : Module() {
             val audioFx = mutableListOf<AudioProcessor>()
             if (speed != 1f) audioFx.add(SonicAudioProcessor().apply { setSpeed(speed); setPitch(1f) })
             if (volume != 1f) audioFx.add(gain(volume))
-            val videoFx = mutableListOf<Effect>(Presentation.createForShortSide(1080))
+            val videoFx = mutableListOf<Effect>().apply { fit1080(ctx, uri)?.let { add(it) } }
             if (speed != 1f) videoFx.add(0, SpeedChangeEffect(speed))
             EditedMediaItem.Builder(mi.build())
               .setRemoveAudio(!keepOriginal)
@@ -142,4 +144,18 @@ class MediaCompressModule : Module() {
       }
     }
   }
+}
+
+/** Downscale so the short side is <=1080 (displayed orientation); null when already small or unknown. */
+internal fun fit1080(ctx: Context, uri: String): Presentation? {
+  val r = MediaMetadataRetriever()
+  return try {
+    r.setDataSource(ctx, Uri.parse(uri))
+    var w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return null
+    var h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return null
+    val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+    if (rot == 90 || rot == 270) { val t = w; w = h; h = t }
+    if (minOf(w, h) <= 1080) null
+    else Presentation.createForHeight(if (h <= w) 1080 else ((h * 1080L / w).toInt() and 1.inv()))
+  } catch (e: Exception) { null } finally { try { r.release() } catch (_: Exception) {} }
 }
