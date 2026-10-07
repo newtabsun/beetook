@@ -13,12 +13,9 @@ import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { BeautyCamera, beautyCameraAvailable, type BeautyCameraHandle } from '../../../modules/beauty-camera';
 import { BeautyLayer, FILTERS, FilterLayer } from '../editor/EditTools';
 import { DEFAULT_FILTER } from '../editor/motion';
 import { ThinSlider } from '../../components/ThinSlider';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-const BEAUTY_CAM_KEY = 'bee.beautyCamera';
 import { DEFAULT_THEME_ID, type MediaEdit } from '../editor/edit';
 import { THEMES_105 } from '../editor/themes105';
 import type { PostDraft } from './usePosts';
@@ -90,14 +87,6 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   useEffect(() => { try { music.pause(); music.loop = false; } catch { /* noop */ } }, [music]);
   useEffect(() => () => { try { music.pause(); } catch { /* released */ } }, [music]);
   const cam = useRef<CameraView>(null);
-  const bcam = useRef<BeautyCameraHandle>(null);
-  const [camFail, setCamFail] = useState(false);
-  /** Android GPU camera: beauty + filter are already in the captured pixels (no second bake). */
-  const [beautyCamOn, setBeautyCamOn] = useState(true);
-  const [diag, setDiag] = useState('');
-  useEffect(() => { void AsyncStorage.getItem(BEAUTY_CAM_KEY).then((v) => { if (v === '0') setBeautyCamOn(false); }); }, []);
-  const toggleBeautyCam = () => setBeautyCamOn((v) => { const n = !v; void AsyncStorage.setItem(BEAUTY_CAM_KEY, n ? '1' : '0'); if (n) setCamFail(false); return n; });
-  const useNative = beautyCameraAvailable && beautyCamOn && !camFail;
   const [perm, askPerm] = useCameraPermissions();
   const [mic, askMic] = useMicrophonePermissions();
   const [facing, setFacing] = useState<CameraType>('back');
@@ -124,7 +113,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   useEffect(() => () => { if (tick.current) clearInterval(tick.current); }, []);
 
   const edit = (extra?: MediaEdit): MediaEdit | undefined => {
-    const e = { ...(filter !== 'none' && !useNative ? { filter } : {}), ...(beauty > 0 && !useNative ? { beauty } : {}), ...(sound && !duet ? { ...(sound.id ? { soundId: sound.id } : { mix: true, muted: true }), soundUrl: sound.url, soundTitle: sound.title } : {}),
+    const e = { ...(filter !== 'none' ? { filter } : {}), ...(beauty > 0 ? { beauty } : {}), ...(sound && !duet ? { ...(sound.id ? { soundId: sound.id } : { mix: true, muted: true }), soundUrl: sound.url, soundTitle: sound.title } : {}),
       ...(duet ? { duet: { ...duet, ...duetLayout }, ...(duet.soundId ? { soundId: duet.soundId } : {}) } : {}), ...extra };
     return Object.keys(e).length ? e : undefined;
   };
@@ -139,11 +128,6 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     try {
       const web = webPreview();
       if (web) { onMedia({ kind: 'photos', sources: [captureWeb(web)], edit: edit() }); return; }
-      if (useNative) {
-        if (!bcam.current) throw new Error('Camera is not ready yet.');
-        const uri = await bcam.current.takePicture(flash !== 'off');
-        onMedia({ kind: 'photos', sources: [uri], edit: edit() }); return;
-      }
       if (!cam.current) throw new Error('Camera is not ready yet.');
       const p = await cam.current.takePictureAsync({ quality: 1, exif: false });
       if (!p?.uri) throw new Error('No photo was saved.');
@@ -152,7 +136,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   };
 
   const finishStop = () => {
-    if (isWeb) { if (webRec.current?.state === 'recording') webRec.current.stop(); } else if (useNative) bcam.current?.stop(); else cam.current?.stopRecording();
+    if (isWeb) { if (webRec.current?.state === 'recording') webRec.current.stop(); } else cam.current?.stopRecording();
   };
   const stopRec = () => {
     if (phase.current === 'starting') { stopWanted.current = true; return; }
@@ -174,15 +158,6 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
 
   const recordNative = async (hold: boolean) => {
     if (!silentMic && !mic?.granted && !(await askMic()).granted) throw new Error('Microphone access was denied. Allow it in Settings to record video.');
-    if (useNative) {
-      if (!bcam.current) throw new Error('Camera is not ready yet.');
-      const np = bcam.current.record(silentMic, maxSecs());
-      begin();
-      const uri = await np;
-      const nlen = recLen();
-      onMedia({ kind: 'video', sources: [uri], edit: edit(silentMic ? { soundDuration: nlen } : undefined) });
-      return;
-    }
     if (camMode !== 'video') {
       const wait = new Promise<void>((res) => { ready.current = res; setTimeout(res, 1500); });
       setCamMode('video');
@@ -263,8 +238,8 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   };
 
   const css = FILTERS.find((f) => f.id === filter)?.css;
-  const Side = ({ icon, label, on, onPress }: { icon: IconName; label: string; on?: boolean; onPress: () => void }) => (
-    <Pressable accessibilityLabel={label} onPress={onPress} style={s.side} disabled={recording && label !== 'Flash'}>
+  const Side = ({ icon, label, on, onPress, onLongPress }: { icon: IconName; label: string; on?: boolean; onPress: () => void; onLongPress?: () => void }) => (
+    <Pressable accessibilityLabel={label} onPress={onPress} onLongPress={onLongPress} style={s.side} disabled={recording && label !== 'Flash'}>
       <View style={[s.sideIc, on && { backgroundColor: colors.primary }]}><Icon name={icon} size={20} color={on ? '#000' : '#fff'} /></View>
       <Text style={s.sideT}>{label}</Text>
     </Pressable>
@@ -273,10 +248,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   return (
     <View style={s.root}>
       {perm?.granted ? (
-        useNative ? (
-          <BeautyCamera ref={bcam} style={StyleSheet.absoluteFill} beauty={beauty} filter={filter} facing={facing === 'front' ? 'front' : 'back'}
-            torch={recording && flash === 'on'} onDiag={setDiag} onError={(m) => { setCamFail(true); notify('Beauty camera unavailable', m); }} />
-        ) : <View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
+<View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
           <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={camMode === 'video' && flash === 'on'}
             flash={flash} videoStabilizationMode="off" zoom={0} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
             onMountError={(e) => notify('Camera error', e.message)} />
@@ -320,11 +292,9 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
         <Side icon={flash === 'off' ? 'flashOff' : 'flash'} label={flash === 'auto' ? 'Auto' : flash === 'on' ? 'Flash on' : 'Flash off'} on={flash !== 'off'} onPress={() => setFlash((v) => (v === 'off' ? 'on' : v === 'on' ? 'auto' : 'off'))} />
         <Side icon="clock" label={timer ? `${timer}s` : 'Timer'} on={!!timer} onPress={() => setTimer((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))} />
         <Side icon="sparkles" label="Filters" on={panel === 'filters'} onPress={() => setPanel((p) => (p === 'filters' ? 'none' : 'filters'))} />
-        {beautyCameraAvailable && <Side icon="camera" label={beautyCamOn && !camFail ? 'Beauty cam on' : 'Beauty cam off'} on={beautyCamOn && !camFail} onPress={toggleBeautyCam} />}
         {!duet && <Side icon="music" label={audioBusy ? 'Uploading' : sound ? (musicReady ? 'Audio ✓' : 'Loading') : 'Audio'} on={!!sound} onPress={() => (audioBusy ? undefined : void pickAudio())} />}
       </View>
 
-      {useNative && !!diag && <Text pointerEvents="none" style={s.diag}>{diag}</Text>}
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
@@ -391,7 +361,6 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
 
 const shadow = { textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } };
 const s = StyleSheet.create({
-  diag: { position: 'absolute', top: 100, left: 8, right: 70, color: '#0f0', fontSize: 10, backgroundColor: 'rgba(0,0,0,0.55)', padding: 4 },
   soundChip: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: 200, backgroundColor: '#FFA500', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 6 },
   soundChipT: { color: '#000', fontWeight: '800', fontSize: 12, flexShrink: 1 },
   root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000', zIndex: 50 },

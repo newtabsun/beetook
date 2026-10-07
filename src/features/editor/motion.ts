@@ -132,14 +132,16 @@ const mk = (f: FIn): FilterDef => {
 /** Real looks (no overlays): global grade + skin-only warmth/lift + clarity, all in the GPU shader. */
 export const FILTERS: FilterDef[] = [
   mk({ id: 'none', name: 'Original' }),
-  mk({ id: 'clear', name: 'Clear HD', b: 1.02, c: 1.06, s: 1.04, clarity: 0.55, skinLift: 0.04 }),
-  mk({ id: 'vivid', name: 'Vivid', b: 1.02, c: 1.05, s: 1.28, clarity: 0.25, skinWarm: 0.15 }),
-  mk({ id: 'velvet', name: 'Velvet Night', b: 1.06, c: 0.97, s: 1.08, warm: 0.25, skinLift: 0.12, skinWarm: 0.2, clarity: 0.1 }),
-  mk({ id: 'glow', name: 'Natural Glow', b: 1.04, c: 0.98, s: 1.04, skinLift: 0.12, skinWarm: 0.2, clarity: 0.15 }),
-  mk({ id: 'rosy', name: 'Rosy Skin', b: 1.03, s: 1.06, skinWarm: 0.45, skinLift: 0.08, clarity: 0.15 }),
-  mk({ id: 'honey', name: 'Honey Warm', b: 1.03, c: 1.02, s: 1.08, warm: 0.3, skinWarm: 0.3, skinLift: 0.06, clarity: 0.15 }),
-  mk({ id: 'studio', name: 'Soft Studio', b: 1.05, c: 0.95, s: 1.0, skinLift: 0.15, skinWarm: 0.1, clarity: 0.1 }),
-  mk({ id: 'bright', name: 'Bright Day', b: 1.08, c: 1.04, s: 1.1, skinLift: 0.08, skinWarm: 0.1, clarity: 0.3 }),
+  mk({ id: 'clear', name: 'Clear HD', b: 1.04, c: 1.1, s: 1.08, glow: 0.12, tint: '#FFF2EA', tintA: 0.08, clarity: 0.55, skinLift: 0.06 }),
+  mk({ id: 'glow', name: 'Glass Skin', b: 1.1, c: 0.96, s: 1.04, glow: 0.38, tint: '#FFE3D6', tintA: 0.16, skinLift: 0.18, skinWarm: 0.2, clarity: 0.1 }),
+  mk({ id: 'rosy', name: 'Peach Blush', b: 1.06, c: 1.0, s: 1.1, glow: 0.22, tint: '#FF9FB0', tintA: 0.16, skinWarm: 0.45, skinLift: 0.1, clarity: 0.15 }),
+  mk({ id: 'honey', name: 'Golden Hour', b: 1.05, c: 1.06, s: 1.15, warm: 0.6, glow: 0.2, tint: '#FFB347', tintA: 0.18, vignette: 0.35, skinWarm: 0.3, skinLift: 0.06, clarity: 0.2 }),
+  mk({ id: 'velvet', name: 'Velvet Night', b: 1.04, c: 1.12, s: 1.12, glow: 0.15, tint: '#7A3CFF', tintA: 0.16, vignette: 0.5, skinLift: 0.12, skinWarm: 0.2, clarity: 0.2 }),
+  mk({ id: 'studio', name: 'Studio Soft', b: 1.12, c: 0.92, s: 0.98, glow: 0.32, tint: '#FFFFFF', tintA: 0.1, skinLift: 0.2, skinWarm: 0.1, clarity: 0.1 }),
+  mk({ id: 'vivid', name: 'Vivid Pop', b: 1.04, c: 1.14, s: 1.4, glow: 0.08, tint: '#FF5E7E', tintA: 0.06, clarity: 0.35, skinWarm: 0.15 }),
+  mk({ id: 'bright', name: 'Sunny Day', b: 1.14, c: 1.06, s: 1.16, glow: 0.2, tint: '#FFE680', tintA: 0.1, skinLift: 0.1, skinWarm: 0.1, clarity: 0.3 }),
+  mk({ id: 'cinema', name: 'Teal Cinema', b: 1.0, c: 1.16, s: 1.06, tint: '#1FA5B8', tintA: 0.16, vignette: 0.45, skinWarm: 0.35, clarity: 0.3 }),
+  mk({ id: 'lux', name: 'Luxe Mono', b: 1.06, c: 1.22, s: 0.15, glow: 0.12, tint: '#F2E6D8', tintA: 0.08, vignette: 0.4, clarity: 0.4 }),
 ];
 export const DEFAULT_FILTER = 'clear';
 /** Retired looks map to the closest kept one (skin-ish → glow/rosy/honey, rest → Clear HD). */

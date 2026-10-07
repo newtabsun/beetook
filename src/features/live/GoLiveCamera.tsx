@@ -1,6 +1,5 @@
 // Full-screen Go Live setup: camera preview, title overlay on top, live settings stacked on the right edge,
 // big Go Live button with a 3-2-1 countdown, then the existing createLiveRoom flow.
-import { BeautyCamera, beautyCameraAvailable } from '../../../modules/beauty-camera';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useState } from 'react';
@@ -9,7 +8,7 @@ import { Icon, type IconName } from '../../components/Icons';
 import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { FILTERS, FilterLayer } from '../editor/EditTools';
+import { BeautyLayer, FILTERS, FilterLayer } from '../editor/EditTools';
 import { DEFAULT_FILTER } from '../editor/motion';
 import { ThinSlider } from '../../components/ThinSlider';
 
@@ -45,7 +44,6 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [layout, setLayout] = useState<Layout>('fullscreen');
   const [filter, setFilter] = useState(DEFAULT_FILTER);
   const [beauty, setBeauty] = useState(0.7);
-  const [camFail, setCamFail] = useState(false);
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -90,13 +88,11 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
 
   return (
     <View style={s.root}>
-      {mode === 'video' && perm?.granted && beautyCameraAvailable && !camFail ? (
-        <BeautyCamera style={StyleSheet.absoluteFill} beauty={beauty} filter={filter} facing={facing === 'front' ? 'front' : 'back'} torch={false}
-          onError={() => setCamFail(true)} />
-      ) : mode === 'video' && perm?.granted ? (
+      {mode === 'video' && perm?.granted ? (
         <View style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
           <CameraView style={StyleSheet.absoluteFill} facing={facing} mirror={facing === 'front'} />
           <FilterLayer id={filter} />
+          <BeautyLayer v={beauty} />
         </View>
       ) : (
         <View style={s.center}>

@@ -13,22 +13,27 @@ export { FILTERS };
 /** Color-grade layer drawn above media/camera: tint + vignette. Works on every Android version and over SurfaceViews. */
 export function FilterLayer({ id }: { id?: string }) {
   const f = filterOf(id);
-  // Native: looks are rendered by the GPU shader / Media3 bake — never stack color overlays. Web keeps an approximation.
-  if (!f || f.id === 'none' || Platform.OS !== 'web') return null;
+  // Preview layers (camera / Live / editor, all platforms); the real grade is baked by Media3 on export.
+  if (!f || f.id === 'none') return null;
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {f.glow ? <View style={[StyleSheet.absoluteFill, { backgroundColor: '#FFF4EC', opacity: f.glow * 0.6 }]} /> : null}
+      {f.glow ? <View style={[StyleSheet.absoluteFill, { backgroundColor: '#FFF4EC', opacity: f.glow * 0.45 }]} /> : null}
       {f.tint ? <View style={[StyleSheet.absoluteFill, { backgroundColor: f.tint, opacity: f.tintA ?? 0.15 }]} /> : null}
-      {f.vignette ? <View style={[StyleSheet.absoluteFill, { borderWidth: 60, borderColor: `rgba(0,0,0,${f.vignette * 0.55})`, borderRadius: 40, margin: -30 }]} /> : null}
+      {f.vignette ? <View style={[StyleSheet.absoluteFill, { borderWidth: 70, borderColor: `rgba(0,0,0,${f.vignette * 0.5})`, borderRadius: 60, margin: -36 }]} /> : null}
     </View>
   );
 }
 
-
-/** Preview approximation of the GPU beauty bake (soft light lift); the real skin smoothing is applied on export (Android). */
+/** Preview APPROXIMATION of beauty (soft bright skin-tone light). Real skin smoothing is only baked on export (Android Media3). */
 export function BeautyLayer({ v }: { v?: number }) {
   if (!v) return null;
-  return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#FFE9DE', opacity: 0.22 * Math.pow(Math.min(1, v > 1 ? v / 100 : v), 0.6) }]} />;
+  const k = Math.pow(Math.min(1, v > 1 ? v / 100 : v), 0.6);
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: '#FFE4D6', opacity: 0.2 * k }]} />
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: '#FFFFFF', opacity: 0.1 * k }]} />
+    </View>
+  );
 }
 
 export function filterCss(e?: MediaEdit): string {

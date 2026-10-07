@@ -1,26 +1,34 @@
 package expo.modules.beautycamera
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.SurfaceTexture
+import android.content.pm.PackageManager
 import android.net.Uri
-import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
-import android.util.Size
-import android.view.Surface
 import android.view.ViewGroup
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.MirrorMode
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.Promise
@@ -28,122 +36,84 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.io.File
 
+/**
+ * T30: official CameraX pipeline. Preview → PreviewView (FILL_CENTER, COMPATIBLE), ImageCapture, VideoCapture(Recorder)
+ * and one CameraEffect (BeautyProcessor) bound together in a UseCaseGroup. CameraX handles rotation/crop/mirror/aspect.
+ */
 class BeautyCameraView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val onReady by EventDispatcher()
   private val onCameraError by EventDispatcher()
   private val onFirstFrame by EventDispatcher()
-
   private val onDiag by EventDispatcher()
 
-  fun frameShown() { main.post { onFirstFrame(mapOf<String, Any>()) } }
-  fun diag(text: String) { main.post { onDiag(mapOf("text" to text)) } }
   private val main = Handler(Looper.getMainLooper())
   private val lowEnd = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
-  private val renderer = BeautyRenderer(this, lowEnd)
-  private val gl = GLSurfaceView(context)
+  private val previewView = PreviewView(context).apply {
+    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+    scaleType = PreviewView.ScaleType.FILL_CENTER
+  }
+  private val processor = BeautyProcessor(lowEnd, { fail(it) }, { main.post { onFirstFrame(mapOf<String, Any>()) } })
   private var provider: ProcessCameraProvider? = null
   private var camera: Camera? = null
-  private var preview: Preview? = null
-  private var surfaceTexture: SurfaceTexture? = null
+  private var imageCapture: ImageCapture? = null
+  private var videoCapture: VideoCapture<Recorder>? = null
+  private var recording: Recording? = null
   private var lensFacing = CameraSelector.LENS_FACING_BACK
   private var torch = false
-  private var observed: LifecycleOwner? = null
-  private var recPromise: Promise? = null
   private var failed = false
-  private val lifecycleObserver = LifecycleEventObserver { _, e ->
-    when (e) {
-      Lifecycle.Event.ON_PAUSE -> { renderer.stopRecording(); gl.onPause() }
-      Lifecycle.Event.ON_RESUME -> gl.onResume()
-      else -> Unit
-    }
-  }
+  private var bindPending = false
 
   init {
-    try {
-      gl.setEGLContextClientVersion(2)
-      gl.setEGLConfigChooser(RecordableConfigChooser())
-      gl.setRenderer(renderer)
-      gl.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
-      renderer.target = gl
-      addView(gl, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-    } catch (t: Throwable) {
-      fail("GL init failed: ${t.message}")
-    }
+    addView(previewView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
   }
 
-  // Fabric does not lay out native children: size the GL view ourselves.
+  // Fabric does not lay out native children: size PreviewView ourselves.
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
-    gl.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
-    gl.layout(0, 0, w, h)
+    previewView.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+    previewView.layout(0, 0, w, h)
   }
 
-  override fun onAttachedToWindow() {
-    super.onAttachedToWindow()
-    try { gl.onResume() } catch (t: Throwable) { fail("GL resume failed: ${t.message}") }
-  }
+  override fun onAttachedToWindow() { super.onAttachedToWindow(); bind() }
 
   override fun onDetachedFromWindow() {
-    renderer.stopRecording()
-    try {
-      preview?.let { provider?.unbind(it) }
-      camera?.cameraControl?.enableTorch(false)
-    } catch (_: Throwable) { }
-    preview = null; camera = null
-    observed?.lifecycle?.removeObserver(lifecycleObserver); observed = null
-    try { gl.onPause() } catch (_: Throwable) { }
+    try { recording?.stop() } catch (_: Throwable) { }
+    recording = null
+    try { camera?.cameraControl?.enableTorch(false); provider?.unbindAll() } catch (_: Throwable) { }
+    camera = null
     super.onDetachedFromWindow()
   }
 
-  fun fail(msg: String) {
-    main.post {
-      if (!failed) {
-        failed = true
-        onCameraError(mapOf("message" to msg))
-      }
-    }
-  }
-
-  fun onGlReady(st: SurfaceTexture) { main.post { surfaceTexture = st; bind() } }
+  private fun fail(msg: String) { main.post { if (!failed) { failed = true; onCameraError(mapOf("message" to msg)) } } }
 
   private fun bind() {
-    val st = surfaceTexture ?: return
-    val owner = appContext.currentActivity as? LifecycleOwner
-    if (owner == null) { fail("Camera needs an active screen"); return }
-    if (observed !== owner) {
-      observed?.lifecycle?.removeObserver(lifecycleObserver)
-      owner.lifecycle.addObserver(lifecycleObserver)
-      observed = owner
-    }
+    if (bindPending) return
+    val owner = appContext.currentActivity as? LifecycleOwner ?: return fail("Camera needs an active screen")
+    bindPending = true
     val future = ProcessCameraProvider.getInstance(context)
     future.addListener({
+      bindPending = false
       try {
-        val p = future.get()
-        provider = p
-        preview?.let { p.unbind(it) }
-        val exec = ContextCompat.getMainExecutor(context)
-        val selector = ResolutionSelector.Builder()
-          .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-          .setResolutionStrategy(ResolutionStrategy(Size(1920, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
-          .build()
-        val pv = Preview.Builder().setResolutionSelector(selector).setPreviewStabilizationEnabled(false).build()
-        pv.setSurfaceProvider(exec) { req ->
-          val res = req.resolution
-          st.setDefaultBufferSize(res.width, res.height)
-          renderer.setBuffer(res.width, res.height)
-          // T29: rotation + mirror come ONLY from CameraX TransformationInfo (SurfaceTexture matrix = flip/crop only).
-          req.setTransformationInfoListener(exec) { info ->
-            renderer.rotation = info.rotationDegrees
-            renderer.mirror = info.isMirroring
-            renderer.crop = info.cropRect
-          }
-          val surface = Surface(st)
-          req.provideSurface(surface, exec) { surface.release() }
-        }
-        val cam = p.bindToLifecycle(owner, CameraSelector.Builder().requireLensFacing(lensFacing).build(), pv)
-        camera = cam; preview = pv
-        cam.cameraControl.setLinearZoom(0f)
+        val p = future.get(); provider = p
+        p.unbindAll()
+        val rotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
+        val res = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build()
+        val preview = Preview.Builder().setResolutionSelector(res).setTargetRotation(rotation).build()
+          .also { it.surfaceProvider = previewView.surfaceProvider }
+        val ic = ImageCapture.Builder().setResolutionSelector(res).setTargetRotation(rotation)
+          .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+        val recorder = Recorder.Builder()
+          .setQualitySelector(QualitySelector.from(Quality.FHD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD))).build()
+        val vc = VideoCapture.Builder(recorder).setTargetRotation(rotation).setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY).build()
+        val group = UseCaseGroup.Builder().setViewPort(previewView.viewPort ?: return@addListener fail("Preview has no size yet"))
+          .addUseCase(preview).addUseCase(ic).addUseCase(vc)
+          .addEffect(BeautyCameraEffect(processor) { fail("Effect error: ${it.message}") }).build()
+        val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+        val cam = p.bindToLifecycle(owner, selector, group)
+        camera = cam; imageCapture = ic; videoCapture = vc
+        cam.cameraControl.setZoomRatio(1f)
         if (cam.cameraInfo.hasFlashUnit()) cam.cameraControl.enableTorch(torch)
+        main.post { onDiag(mapOf("text" to "CameraX effect · ${if (lensFacing == CameraSelector.LENS_FACING_FRONT) "front" else "back"} · rot=$rotation · ${preview.resolutionInfo?.resolution ?: "-"}")) }
         onReady(mapOf<String, Any>())
       } catch (t: Throwable) {
         fail("Camera start failed: ${t.message}")
@@ -151,13 +121,13 @@ class BeautyCameraView(context: Context, appContext: AppContext) : ExpoView(cont
     }, ContextCompat.getMainExecutor(context))
   }
 
-  fun setBeauty(v: Float) { renderer.beauty = BeautyRenderer.curve(if (v > 1f) v / 100f else v) }
-  fun setColor(m: Map<String, Any?>?) { renderer.setGrade(m) }
+  fun setBeauty(v: Float) { processor.beauty = Shaders.curve(if (v > 1f) v / 100f else v) }
+  fun setColor(m: Map<String, Any?>?) { processor.setGrade(m) }
   fun setFacing(f: String) {
     val n = if (f == "front") CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
     if (n == lensFacing) return
     lensFacing = n
-    if (provider != null) bind()
+    if (isAttachedToWindow) bind()
   }
   fun setTorch(t: Boolean) {
     torch = t
@@ -165,43 +135,35 @@ class BeautyCameraView(context: Context, appContext: AppContext) : ExpoView(cont
   }
 
   fun takePicture(flash: Boolean, promise: Promise) {
-    val cam = camera ?: return promise.reject("E_NOT_READY", "Camera is not ready yet", null)
-    val pulse = flash && !torch && cam.cameraInfo.hasFlashUnit()
-    if (pulse) cam.cameraControl.enableTorch(true)
-    main.postDelayed({
-      renderer.requestPhoto { bmp ->
-        main.post {
-          if (pulse) try { camera?.cameraControl?.enableTorch(torch) } catch (_: Throwable) { }
-          if (bmp == null) return@post promise.reject("E_PHOTO", "Could not capture photo", null)
-          try {
-            val f = File(context.cacheDir, "beauty-${System.currentTimeMillis()}.jpg")
-            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-            bmp.recycle()
-            promise.resolve(Uri.fromFile(f).toString())
-          } catch (t: Throwable) {
-            promise.reject("E_PHOTO", t.message ?: "Could not save photo", t)
-          }
-        }
-      }
-      gl.requestRender()
-    }, if (pulse) 700L else 0L)
+    val ic = imageCapture ?: return promise.reject("E_NOT_READY", "Camera is not ready yet", null)
+    ic.flashMode = if (flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+    val f = File(context.cacheDir, "beauty-${System.currentTimeMillis()}.jpg")
+    val meta = ImageCapture.Metadata().apply { isReversedHorizontal = lensFacing == CameraSelector.LENS_FACING_FRONT }
+    val opts = ImageCapture.OutputFileOptions.Builder(f).setMetadata(meta).build()
+    ic.takePicture(opts, ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
+      override fun onImageSaved(r: ImageCapture.OutputFileResults) { promise.resolve(Uri.fromFile(f).toString()) }
+      override fun onError(e: ImageCaptureException) { promise.reject("E_PHOTO", e.message ?: "Could not capture photo", e) }
+    })
   }
 
+  @SuppressLint("MissingPermission")
   fun startRecording(mute: Boolean, maxSeconds: Double, promise: Promise) {
-    if (recPromise != null) return promise.reject("E_BUSY", "Already recording", null)
-    if (camera == null) return promise.reject("E_NOT_READY", "Camera is not ready yet", null)
-    recPromise = promise
-    val file = File(context.cacheDir, "beauty-${System.currentTimeMillis()}.mp4")
-    gl.queueEvent {
-      renderer.startRecording(file, mute, (maxSeconds * 1000).toLong()) { uri, err ->
-        main.post {
-          val p = recPromise
-          recPromise = null
-          if (uri != null) p?.resolve(uri) else p?.reject("E_RECORD", err ?: "Recording failed", null)
-        }
+    if (recording != null) return promise.reject("E_BUSY", "Already recording", null)
+    val vc = videoCapture ?: return promise.reject("E_NOT_READY", "Camera is not ready yet", null)
+    val f = File(context.cacheDir, "beauty-${System.currentTimeMillis()}.mp4")
+    val out = FileOutputOptions.Builder(f).setDurationLimitMillis((maxSeconds * 1000).toLong().coerceAtLeast(1000)).build()
+    var pending = vc.output.prepareRecording(context, out)
+    val mic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    if (!mute && mic) pending = pending.withAudioEnabled()
+    recording = pending.start(ContextCompat.getMainExecutor(context)) { e ->
+      if (e is VideoRecordEvent.Finalize) {
+        recording = null
+        val ok = e.error == VideoRecordEvent.Finalize.ERROR_NONE || e.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED
+        if (ok && f.length() > 0) promise.resolve(Uri.fromFile(f).toString())
+        else promise.reject("E_RECORD", "Recording failed (code ${e.error}): ${e.cause?.message ?: ""}", e.cause)
       }
     }
   }
 
-  fun stopRecording() { renderer.stopRecording() }
+  fun stopRecording() { recording?.stop() }
 }
