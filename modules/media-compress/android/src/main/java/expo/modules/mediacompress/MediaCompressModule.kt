@@ -73,6 +73,65 @@ class MediaCompressModule : Module() {
       }
     }
 
+    /** Photo/slideshow post → one 1080x1920 H.264/AAC MP4: photos in order, `seconds` each, filter baked,
+     *  optional sound on a looping sequence that the photo sequence length trims (single clock → no A/V drift). */
+    AsyncFunction("slideshow") { uris: List<String>, spec: Map<String, Any?>, promise: Promise ->
+      val ctx = appContext.reactContext
+      if (ctx == null || uris.isEmpty()) {
+        promise.reject("E_SLIDES", "Nothing to render", null)
+        return@AsyncFunction
+      }
+      val out = File(ctx.cacheDir, "bee-s-${System.currentTimeMillis()}.mp4")
+      Handler(Looper.getMainLooper()).post {
+        try {
+          val ms = (((spec["seconds"] as? Number)?.toDouble() ?: 2.0).coerceIn(0.3, 30.0) * 1000).toLong()
+          val soundUrl = spec["soundUrl"] as? String
+          val soundVolume = (spec["soundVolume"] as? Number)?.toFloat() ?: 1f
+          val videoFx = mutableListOf<Effect>().apply {
+            addAll(colorFx(spec["color"]))
+            add(Presentation.createForWidthAndHeight(1080, 1920, Presentation.LAYOUT_SCALE_TO_FIT))
+          }
+          val photos = uris.map { u ->
+            EditedMediaItem.Builder(
+              MediaItem.Builder().setUri(Uri.parse(u)).setMimeType(MimeTypes.IMAGE_JPEG).setImageDurationMs(ms).build()
+            ).setFrameRate(30).setEffects(Effects(listOf(), videoFx)).build()
+          }
+          val sequences = mutableListOf(EditedMediaItemSequence(photos, false))
+          if (!soundUrl.isNullOrEmpty()) {
+            val gainFx = if (soundVolume != 1f) listOf<AudioProcessor>(ChannelMixingAudioProcessor().apply {
+              putChannelMixingMatrix(ChannelMixingMatrix.create(1, 1).scaleBy(soundVolume))
+              putChannelMixingMatrix(ChannelMixingMatrix.create(2, 2).scaleBy(soundVolume))
+            }) else listOf()
+            val snd = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(soundUrl)))
+              .setRemoveVideo(true).setEffects(Effects(gainFx, listOf())).build()
+            sequences.add(EditedMediaItemSequence(listOf(snd), true))
+          }
+          val composition = Composition.Builder(sequences).experimentalSetForceAudioTrack(true).build()
+          val encoders = DefaultEncoderFactory.Builder(ctx)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(8_000_000).build())
+            .build()
+          Transformer.Builder(ctx)
+            .setVideoMimeType(MimeTypes.VIDEO_H264)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoders)
+            .addListener(object : Transformer.Listener {
+              override fun onCompleted(composition: Composition, result: ExportResult) {
+                promise.resolve("file://${out.absolutePath}")
+              }
+              override fun onError(composition: Composition, result: ExportResult, e: ExportException) {
+                out.delete()
+                promise.reject("E_SLIDES", e.message ?: "Slideshow render failed", e)
+              }
+            })
+            .build()
+            .start(composition, out.absolutePath)
+        } catch (e: Throwable) {
+          out.delete()
+          promise.reject("E_SLIDES", e.message ?: "Slideshow render failed", e)
+        }
+      }
+    }
+
     /** On-device mux: kept segments + speed + optional added sound → one H.264/AAC MP4 (≤1080p). */
     AsyncFunction("render") { uri: String, spec: Map<String, Any?>, promise: Promise ->
       val ctx = appContext.reactContext

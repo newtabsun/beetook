@@ -20,6 +20,19 @@ export interface RenderSpec {
 interface Native {
   compress(uri: string, bitrate: number): Promise<string>;
   render(uri: string, spec: RenderSpec): Promise<string>;
+  slideshow?(uris: string[], spec: SlideshowSpec): Promise<string>;
+}
+export interface SlideshowSpec {
+  seconds: number;
+  soundUrl?: string;
+  soundVolume?: number;
+  color?: RenderSpec['color'];
+}
+
+/** Android-only: photos → one 1080x1920 H.264/AAC MP4 (sound trimmed to the slideshow). Throws the real error. */
+export async function renderSlideshow(uris: string[], spec: SlideshowSpec): Promise<string> {
+  if (!native?.slideshow) throw new Error('Slideshow export needs the latest Android app');
+  return native.slideshow(uris, spec);
 }
 const native = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('MediaCompress') : null;
 

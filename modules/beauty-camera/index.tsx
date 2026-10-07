@@ -19,7 +19,11 @@ if (Platform.OS === 'android') {
   try { Native = requireNativeViewManager('BeautyCamera'); } catch { Native = null; }
 }
 /** True when the native GPU beauty camera is linked into this build (Android only). */
-export const beautyCameraAvailable = !!Native;
+/** Feature flag (T27): the native GL preview showed rotated/distorted frames on device (vC25). Until its
+ *  rotation/aspect mapping is verified on real phones, the stable expo-camera path is used everywhere;
+ *  beauty + filter are still baked at export by Media3 (BeautyEffect). Flip to true to re-enable. */
+export const NATIVE_BEAUTY_CAMERA_ENABLED = false;
+export const beautyCameraAvailable = NATIVE_BEAUTY_CAMERA_ENABLED && !!Native;
 
 export interface BeautyCameraHandle {
   takePicture(flash: boolean): Promise<string>;

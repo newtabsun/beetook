@@ -8,7 +8,8 @@ import type * as MediaLibraryT from 'expo-media-library';
 const ml = (): typeof MediaLibraryT => require('expo-media-library');
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { renderVideo } from '../../modules/media-compress';
+import { renderSlideshow, renderVideo } from '../../modules/media-compress';
+import { colorSpecOf } from '../features/editor/motion';
 import type { Post } from './api';
 import { notify } from './notify';
 import { supabase } from './supabase';
@@ -48,10 +49,86 @@ async function assertMp4(uri: string) {
   if (bytes.slice(4, 8) !== 'ftyp') throw new Error('The server did not return a video file');
 }
 
+/** JPEG/PNG/WebP magic check for downloaded photos. */
+async function assertImage(uri: string) {
+  const info = await FileSystem.getInfoAsync(uri);
+  if (!info.exists || !info.size || info.size < 1_000) throw new Error('The downloaded photo is empty or incomplete');
+  const b = atob(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64, position: 0, length: 12 }));
+  const ok = (b.charCodeAt(0) === 0xff && b.charCodeAt(1) === 0xd8) || b.slice(1, 4) === 'PNG' || b.slice(8, 12) === 'WEBP';
+  if (!ok) throw new Error('The server did not return an image file');
+}
+
+/** Saves into the gallery ("Bee Took" album). Success only when MediaLibrary returns an asset id. */
+async function saveToGallery(uri: string) {
+  const M = ml();
+  const asset = await M.createAssetAsync(uri);
+  if (!asset?.id) throw new Error('The gallery did not accept the file');
+  try {
+    const album = await M.getAlbumAsync('Bee Took');
+    if (album) await M.addAssetsToAlbumAsync([asset], album, true);
+    else await M.createAlbumAsync('Bee Took', asset, true);
+  } catch { /* asset is already in the gallery; album is optional */ }
+}
+
+async function ensurePermission() {
+  const M = ml();
+  let perm = await M.getPermissionsAsync(true);
+  if (!perm.granted) perm = await M.requestPermissionsAsync(true);
+  if (!perm.granted) throw new Error('Allow photo/video access in Settings to save downloads');
+}
+
+/** Photo posts: 1 photo without sound → JPEG; otherwise a 1080p MP4 slideshow (Android, sound trimmed to length). */
+async function downloadPhotos(p: Post, isCancelled: () => boolean, files: string[]) {
+  const e = p.edit ?? undefined;
+  const urls = p.media_urls.filter(Boolean);
+  const local: string[] = [];
+  for (let i = 0; i < urls.length; i++) {
+    if (isCancelled()) throw new Cancelled();
+    const ext = urls[i].match(/\.(png|webp|jpe?g)(\?|$)/i)?.[1]?.toLowerCase() ?? 'jpg';
+    const to = `${FileSystem.cacheDirectory}bee-dl-${p.id}-${i}-${Date.now()}.${ext}`;
+    files.push(to);
+    const r = await FileSystem.downloadAsync(urls[i], to);
+    if (r.status !== 200) throw new Error(`Download failed (HTTP ${r.status})`);
+    await assertImage(r.uri);
+    local.push(r.uri);
+    set({ label: 'Downloading photos', pct: Math.round(((i + 1) / urls.length) * 40) });
+  }
+  const sound = e?.soundUrl && /^https?:/.test(e.soundUrl) ? e.soundUrl : undefined;
+  if (local.length === 1 && !sound) { set({ label: 'Saving', pct: 99 }); await saveToGallery(local[0]); return; }
+  if (Platform.OS !== 'android') throw new Error('Slideshows can be downloaded in the Android app');
+  set({ label: 'Making video', pct: 50 });
+  const c = colorSpecOf(e?.filter, { brightness: e?.brightness, contrast: e?.contrast, saturation: e?.saturation });
+  const mp4 = await renderSlideshow(local, { seconds: Math.max(0.3, e?.seconds ?? 2), soundUrl: sound, soundVolume: e?.soundVolume, color: c });
+  if (isCancelled()) throw new Cancelled();
+  files.push(mp4);
+  await assertMp4(mp4);
+  set({ label: 'Saving', pct: 99 });
+  await saveToGallery(mp4);
+}
+
 export async function downloadPost(p: Post): Promise<void> {
   if (state) return notify('A download is already running');
-  if (p.allow_download === false) return notify('The creator turned off downloads for this video');
-  if (p.kind !== 'video' || !p.media_urls[0]) return notify('Only videos can be downloaded');
+  if (p.allow_download === false) return notify('The creator turned off downloads for this post');
+  if (!p.media_urls[0]) return notify('Nothing to download');
+  if (p.kind === 'photos') {
+    let cancelled = false;
+    const files: string[] = [];
+    cancelFn = () => { cancelled = true; };
+    set({ label: 'Starting', pct: 0 });
+    try {
+      if (Platform.OS === 'web') { await webDownload(p.media_urls[0], `beetook-${p.id}.jpg`, () => cancelled, true); return; }
+      await ensurePermission();
+      await downloadPhotos(p, () => cancelled, files);
+      notify('Saved to your gallery');
+    } catch (err) {
+      if (err instanceof Cancelled || cancelled) notify('Download cancelled');
+      else notify('Download failed', (err as Error).message || 'Check your connection and try again');
+    } finally {
+      files.forEach((f) => void FileSystem.deleteAsync(f, { idempotent: true }).catch(() => undefined));
+      cancelFn = null; set(null);
+    }
+    return;
+  }
   const e = p.edit ?? undefined;
   const separateSound = !!e?.soundUrl && /^https?:/.test(e.soundUrl);
   if (separateSound && Platform.OS !== 'android') return notify('This video uses a separate sound and can only be downloaded in the Android app');
@@ -62,8 +139,7 @@ export async function downloadPost(p: Post): Promise<void> {
   const tmp = `${FileSystem.cacheDirectory}bee-dl-${p.id}-${Date.now()}.mp4`;
   try {
     if (Platform.OS !== 'web') {
-      const perm = await ml().requestPermissionsAsync(true);
-      if (!perm.granted) throw new Error('Allow photo/video access to save downloads');
+      await ensurePermission();
     }
     const uid = streamUidOf(p);
     const src = uid ? await streamMp4(uid, () => cancelled) : p.media_urls[0];
@@ -90,7 +166,8 @@ export async function downloadPost(p: Post): Promise<void> {
       final = muxed;
     }
     set({ label: 'Saving', pct: 99 });
-    await ml().saveToLibraryAsync(final);
+    await saveToGallery(final);
+    if (final !== res.uri) void FileSystem.deleteAsync(final, { idempotent: true }).catch(() => undefined);
     notify('Saved to your gallery');
   } catch (err) {
     if (err instanceof Cancelled || cancelled) notify('Download cancelled');
@@ -101,7 +178,7 @@ export async function downloadPost(p: Post): Promise<void> {
   }
 }
 
-async function webDownload(src: string, name: string, isCancelled: () => boolean) {
+async function webDownload(src: string, name: string, isCancelled: () => boolean, image = false) {
   const r = await fetch(src);
   if (!r.ok || !r.body) throw new Error(`Download failed (HTTP ${r.status})`);
   const total = Number(r.headers.get('content-length')) || 0;
@@ -114,9 +191,10 @@ async function webDownload(src: string, name: string, isCancelled: () => boolean
     parts.push(value); got += value.length;
     if (total) set({ label: 'Downloading', pct: Math.min(99, Math.round((got / total) * 100)) });
   }
-  const blob = new Blob(parts, { type: 'video/mp4' });
+  const blob = new Blob(parts, { type: image ? 'image/jpeg' : 'video/mp4' });
   const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
-  if (String.fromCharCode(...head.slice(4, 8)) !== 'ftyp') throw new Error('The server did not return a video file');
+  if (!image && String.fromCharCode(...head.slice(4, 8)) !== 'ftyp') throw new Error('The server did not return a video file');
+  if (image && blob.size < 1_000) throw new Error('The downloaded photo is empty');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
