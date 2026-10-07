@@ -33,7 +33,10 @@ class BeautyCameraView(context: Context, appContext: AppContext) : ExpoView(cont
   private val onCameraError by EventDispatcher()
   private val onFirstFrame by EventDispatcher()
 
+  private val onDiag by EventDispatcher()
+
   fun frameShown() { main.post { onFirstFrame(mapOf<String, Any>()) } }
+  fun diag(text: String) { main.post { onDiag(mapOf("text" to text)) } }
   private val main = Handler(Looper.getMainLooper())
   private val lowEnd = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
   private val renderer = BeautyRenderer(this, lowEnd)
@@ -128,13 +131,15 @@ class BeautyCameraView(context: Context, appContext: AppContext) : ExpoView(cont
           val res = req.resolution
           st.setDefaultBufferSize(res.width, res.height)
           renderer.setBuffer(res.width, res.height)
-          req.setTransformationInfoListener(exec) { info -> renderer.rotation = info.rotationDegrees }
+          // T29: rotation + mirror come ONLY from CameraX TransformationInfo (SurfaceTexture matrix = flip/crop only).
+          req.setTransformationInfoListener(exec) { info ->
+            renderer.rotation = info.rotationDegrees
+            renderer.mirror = info.isMirroring
+            renderer.crop = info.cropRect
+          }
           val surface = Surface(st)
           req.provideSurface(surface, exec) { surface.release() }
         }
-        // Front camera: the camera HAL already writes FLIP_H into the SurfaceTexture transform (selfie mirror),
-        // so no extra mirror is applied (an extra one would un-mirror / double-flip).
-        renderer.mirror = false
         val cam = p.bindToLifecycle(owner, CameraSelector.Builder().requireLensFacing(lensFacing).build(), pv)
         camera = cam; preview = pv
         cam.cameraControl.setLinearZoom(0f)

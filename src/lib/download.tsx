@@ -8,7 +8,7 @@ import type * as MediaLibraryT from 'expo-media-library';
 const ml = (): typeof MediaLibraryT => require('expo-media-library');
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { openMediaUri, renderSlideshow, renderVideo, saveToMediaStore } from '../../modules/media-compress';
+import { openMediaUri, renderSlideshow, renderVideoStrict as renderVideo, saveToMediaStore } from '../../modules/media-compress';
 import { colorSpecOf } from '../features/editor/motion';
 import type { Post } from './api';
 import { notify } from './notify';
@@ -121,7 +121,9 @@ async function downloadPhotos(p: Post, isCancelled: () => boolean, files: string
   if (Platform.OS !== 'android') throw new Error('Slideshows can be downloaded in the Android app');
   set({ label: 'Making video', pct: 50 });
   const c = colorSpecOf(e?.filter, { brightness: e?.brightness, contrast: e?.contrast, saturation: e?.saturation });
-  const mp4 = await renderSlideshow(local, { seconds: Math.max(0.3, e?.seconds ?? 2), soundUrl: sound, soundVolume: e?.soundVolume, color: c });
+  const mp4 = await renderSlideshow(local, { seconds: Math.max(0.3, e?.seconds ?? 2), soundUrl: sound, soundVolume: e?.soundVolume, color: c })
+    .catch(async (er) => { notify('Slideshow: retrying without filter', (er as Error).message.slice(0, 120)); return renderSlideshow(local, { seconds: Math.max(0.3, e?.seconds ?? 2), soundUrl: sound, soundVolume: e?.soundVolume }); })
+    .catch((er) => { throw new Error(`Render: ${(er as Error).message}`); });
   if (isCancelled()) throw new Cancelled();
   files.push(mp4);
   await assertMp4(mp4).catch((er) => { throw new Error(`Render: ${(er as Error).message}`); });
@@ -176,13 +178,20 @@ export async function downloadPost(p: Post): Promise<void> {
     let final = res.uri;
     if (separateSound && e) {
       set({ label: 'Adding sound', pct: 92 });
-      const muxed = await renderVideo(res.uri, {
-        segments: e.segments?.length ? e.segments : undefined, speed: e.speed, volume: e.volume,
-        keepOriginal: !e.muted && !!e.mix, soundUrl: e.soundUrl, soundVolume: e.soundVolume,
-      });
-      if (!muxed) throw new Error('Could not merge the sound into the video, so nothing was saved');
-      await assertMp4(muxed);
-      final = muxed;
+      // T29: full edit render → plain sound mux → original file. A post never ends without a saved file.
+      const keep = !e.muted && !!e.mix;
+      const tries: [string, Parameters<typeof renderVideo>[1]][] = [
+        ['render', { segments: e.segments?.length ? e.segments : undefined, speed: e.speed, volume: e.volume, keepOriginal: keep, soundUrl: e.soundUrl, soundVolume: e.soundVolume }],
+        ['mux', { keepOriginal: keep, soundUrl: e.soundUrl, soundVolume: e.soundVolume }],
+      ];
+      const errs: string[] = [];
+      for (const [step, spec] of tries) {
+        try {
+          const out = await renderVideo(res.uri, spec);
+          await assertMp4(out); final = out; break;
+        } catch (er) { errs.push(`${step}: ${(er as Error).message}`); }
+      }
+      if (final === res.uri) notify('Saved without the edit', errs.join(' | ').slice(0, 160));
     }
     set({ label: 'Saving', pct: 99 });
     await saveToGallery(final);

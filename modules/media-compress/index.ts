@@ -50,6 +50,12 @@ export async function renderVideo(uri: string, spec: RenderSpec): Promise<string
   try { return await native.render(uri, { bitrate: 8_000_000, ...spec }); } catch { return null; }
 }
 
+/** Same as renderVideo but rejects with the native error message (download step diagnostics). */
+export async function renderVideoStrict(uri: string, spec: RenderSpec): Promise<string> {
+  if (!native?.render) throw new Error('Render needs the latest Android app');
+  return native.render(uri, { bitrate: 8_000_000, ...spec });
+}
+
 /** Android: MediaStore insert into Pictures/BeeTook or Movies/BeeTook; returns content:// URI. */
 export async function saveToMediaStore(path: string, mime: string): Promise<string> {
   if (!native?.saveToGallery) throw new Error('Gallery save needs the latest Android app');

@@ -86,19 +86,23 @@ class BeautyRenderer(private val view: BeautyCameraView, lowEnd: Boolean) : GLSu
 
   override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { viewW = w; viewH = h }
 
-  /** Content size after sensor rotation. */
-  // CameraX gives the SurfaceTexture a camera transform (sensor rotation is inside getTransformMatrix); `rotation`
-  // is only the residual display rotation. The app is portrait-locked, so the matrix output is portrait:
-  // short side = width. Residual 90/270 swaps it back. (Old code swapped on residual 0 → landscape aspect = stretch.)
-  private fun content(): Pair<Int, Int> {
-    val s = minOf(bufW, bufH); val l = maxOf(bufW, bufH)
-    return if (rotation % 180 != 0) l to s else s to l
-  }
+  @Volatile var crop: android.graphics.Rect? = null
+  private var lastDiag = ""
+
+  /** Displayed content size = buffer rotated by rotationDegrees (90/270 swap w↔h).
+   *  T29 root cause: T28 returned landscape for rotation 90 (the normal back-camera value) → only ~25% of the
+   *  width was sampled (≈4x zoom on the face) and the aspect was wrong. Verified by scripts/camera-transform-sim.mjs. */
+  private fun content(): Pair<Int, Int> = if (rotation % 180 != 0) bufH to bufW else bufW to bufH
 
   private fun draw(w: Int, h: Int) {
     val (cw, ch) = content()
     val ca = cw.toFloat() / ch; val va = w.toFloat() / h
-    val sx = if (ca > va) va / ca else 1f; val sy = if (ca > va) 1f else ca / va // centre-crop: sample a sub-rect
+    // Minimal aspect-fill (centre-crop) of the full sensor FOV; no extra zoom.
+    val sx = if (ca > va) va / ca else 1f; val sy = if (ca > va) 1f else ca / va
+    if (w == viewW && h == viewH) {
+      val d = "rot=$rotation buf=${bufW}x$bufH view=${w}x$h crop=${crop?.flattenToString() ?: "-"} mirror=$mirror scale=${"%.2f".format(sx)}x${"%.2f".format(sy)}"
+      if (d != lastDiag) { lastDiag = d; view.diag(d) }
+    }
     GLES20.glViewport(0, 0, w, h)
     GLES20.glUseProgram(prog)
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -382,10 +386,10 @@ vec3 beauty(vec3 c, vec2 uv, vec2 px, float s, vec3 fx){
 attribute vec2 aPos; uniform mat4 uST; uniform vec4 uXf; varying vec2 vUv;
 void main(){
   gl_Position = vec4(aPos, 0.0, 1.0);
-  // Display-space uv with centre-crop (aspect-fill) + optional x-mirror; sensor rotation comes ONLY from
-  // the SurfaceTexture matrix; uXf.z is CameraX's residual rotation (0 on portrait-locked phones).
+  // Display uv: centre-crop + mirror (TransformationInfo.isMirroring), then rotate display→buffer by
+  // -rotationDegrees exactly once. uST only flips/crops (CameraX does not put rotation in it).
   vec2 uv = vec2(aPos.x * uXf.x * uXf.w, aPos.y * uXf.y) * 0.5;
-  float a = radians(uXf.z); float c = cos(a); float s = sin(a);
+  float a = radians(-uXf.z); float c = cos(a); float s = sin(a);
   uv = vec2(c * uv.x - s * uv.y, s * uv.x + c * uv.y) + 0.5;
   vUv = (uST * vec4(uv, 0.0, 1.0)).xy;
 }"""

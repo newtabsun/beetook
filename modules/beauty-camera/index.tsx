@@ -33,7 +33,7 @@ export interface BeautyCameraHandle {
 export interface BeautyCameraProps extends ViewProps {
   /** 0..100 */
   beauty: number; filter: string; facing: 'front' | 'back'; torch: boolean;
-  onReady?: () => void; onError?: (message: string) => void;
+  onReady?: () => void; onError?: (message: string) => void; onDiag?: (text: string) => void;
 }
 
 /** Maps the shared filter spec (colorSpecOf) to the shader's grade uniforms. */
@@ -46,7 +46,7 @@ function gradeOf(filter: string): Record<string, number> | null {
 }
 
 export const BeautyCamera = forwardRef<BeautyCameraHandle, BeautyCameraProps>(function BeautyCamera(
-  { beauty, filter, facing, torch, onReady, onError, ...rest }, ref) {
+  { beauty, filter, facing, torch, onReady, onError, onDiag, ...rest }, ref) {
   const n = useRef<NativeRef>(null);
   useImperativeHandle(ref, () => ({
     takePicture: (flash) => (n.current ? n.current.takePicture(flash) : Promise.reject(new Error('Camera is not ready yet.'))),
@@ -63,6 +63,6 @@ export const BeautyCamera = forwardRef<BeautyCameraHandle, BeautyCameraProps>(fu
   if (!N) return null;
   return (
     <N ref={n} {...rest} beauty={beauty} color={gradeOf(filter)} facing={facing} torch={torch}
-      onReady={() => onReady?.()} onFirstFrame={() => { shown.current = true; }} onCameraError={(e: { nativeEvent: { message: string } }) => onError?.(e.nativeEvent.message)} />
+      onReady={() => onReady?.()} onFirstFrame={() => { shown.current = true; }} onDiag={(e: { nativeEvent: { text: string } }) => onDiag?.(e.nativeEvent.text)} onCameraError={(e: { nativeEvent: { message: string } }) => onError?.(e.nativeEvent.message)} />
   );
 });

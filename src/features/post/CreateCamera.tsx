@@ -17,6 +17,8 @@ import { BeautyCamera, beautyCameraAvailable, type BeautyCameraHandle } from '..
 import { BeautyLayer, FILTERS, FilterLayer } from '../editor/EditTools';
 import { DEFAULT_FILTER } from '../editor/motion';
 import { ThinSlider } from '../../components/ThinSlider';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+const BEAUTY_CAM_KEY = 'bee.beautyCamera';
 import { DEFAULT_THEME_ID, type MediaEdit } from '../editor/edit';
 import { THEMES_105 } from '../editor/themes105';
 import type { PostDraft } from './usePosts';
@@ -91,7 +93,11 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   const bcam = useRef<BeautyCameraHandle>(null);
   const [camFail, setCamFail] = useState(false);
   /** Android GPU camera: beauty + filter are already in the captured pixels (no second bake). */
-  const useNative = beautyCameraAvailable && !camFail;
+  const [beautyCamOn, setBeautyCamOn] = useState(true);
+  const [diag, setDiag] = useState('');
+  useEffect(() => { void AsyncStorage.getItem(BEAUTY_CAM_KEY).then((v) => { if (v === '0') setBeautyCamOn(false); }); }, []);
+  const toggleBeautyCam = () => setBeautyCamOn((v) => { const n = !v; void AsyncStorage.setItem(BEAUTY_CAM_KEY, n ? '1' : '0'); if (n) setCamFail(false); return n; });
+  const useNative = beautyCameraAvailable && beautyCamOn && !camFail;
   const [perm, askPerm] = useCameraPermissions();
   const [mic, askMic] = useMicrophonePermissions();
   const [facing, setFacing] = useState<CameraType>('back');
@@ -269,7 +275,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
       {perm?.granted ? (
         useNative ? (
           <BeautyCamera ref={bcam} style={StyleSheet.absoluteFill} beauty={beauty} filter={filter} facing={facing === 'front' ? 'front' : 'back'}
-            torch={recording && flash === 'on'} onError={(m) => { setCamFail(true); notify('Beauty camera unavailable', m); }} />
+            torch={recording && flash === 'on'} onDiag={setDiag} onError={(m) => { setCamFail(true); notify('Beauty camera unavailable', m); }} />
         ) : <View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
           <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={camMode === 'video' && flash === 'on'}
             flash={flash} videoStabilizationMode="off" zoom={0} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
@@ -314,9 +320,11 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
         <Side icon={flash === 'off' ? 'flashOff' : 'flash'} label={flash === 'auto' ? 'Auto' : flash === 'on' ? 'Flash on' : 'Flash off'} on={flash !== 'off'} onPress={() => setFlash((v) => (v === 'off' ? 'on' : v === 'on' ? 'auto' : 'off'))} />
         <Side icon="clock" label={timer ? `${timer}s` : 'Timer'} on={!!timer} onPress={() => setTimer((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))} />
         <Side icon="sparkles" label="Filters" on={panel === 'filters'} onPress={() => setPanel((p) => (p === 'filters' ? 'none' : 'filters'))} />
+        {beautyCameraAvailable && <Side icon="camera" label={beautyCamOn && !camFail ? 'Beauty cam on' : 'Beauty cam off'} on={beautyCamOn && !camFail} onPress={toggleBeautyCam} />}
         {!duet && <Side icon="music" label={audioBusy ? 'Uploading' : sound ? (musicReady ? 'Audio ✓' : 'Loading') : 'Audio'} on={!!sound} onPress={() => (audioBusy ? undefined : void pickAudio())} />}
       </View>
 
+      {useNative && !!diag && <Text pointerEvents="none" style={s.diag}>{diag}</Text>}
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
@@ -383,6 +391,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
 
 const shadow = { textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } };
 const s = StyleSheet.create({
+  diag: { position: 'absolute', top: 100, left: 8, right: 70, color: '#0f0', fontSize: 10, backgroundColor: 'rgba(0,0,0,0.55)', padding: 4 },
   soundChip: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: 200, backgroundColor: '#FFA500', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 6 },
   soundChipT: { color: '#000', fontWeight: '800', fontSize: 12, flexShrink: 1 },
   root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000', zIndex: 50 },

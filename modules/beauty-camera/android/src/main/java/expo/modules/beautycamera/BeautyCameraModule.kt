@@ -10,7 +10,7 @@ class BeautyCameraModule : Module() {
     Name("BeautyCamera")
 
     View(BeautyCameraView::class) {
-      Events("onReady", "onCameraError", "onFirstFrame")
+      Events("onReady", "onCameraError", "onFirstFrame", "onDiag")
       Prop("beauty") { view: BeautyCameraView, v: Double -> view.setBeauty(v.toFloat()) }
       Prop("color") { view: BeautyCameraView, m: Map<String, Any?>? -> view.setColor(m) }
       Prop("facing") { view: BeautyCameraView, f: String -> view.setFacing(f) }
