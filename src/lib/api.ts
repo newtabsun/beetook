@@ -1,9 +1,10 @@
+import { Platform } from 'react-native';
 // Single data-access layer for Supabase. All screens go through here.
 import * as ImageManipulator from 'expo-image-manipulator';
 import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
-import { compressVideo, renderVideo } from '../../modules/media-compress';
+import { compressVideo, renderSlideshow, renderVideo } from '../../modules/media-compress';
 import { colorSpecOf, skinOf } from '../features/editor/motion';
 
 export const PAGE = 8;
@@ -249,6 +250,14 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   // Muxed file already contains cuts, speed and sound: drop them so players don't apply them twice.
   if (edit && baked) edit = { ...edit, segments: undefined, trimStart: undefined, trimEnd: undefined, speed: undefined, muted: undefined, volume: undefined, soundUrl: undefined, soundVolume: undefined, mix: undefined, filter: undefined, beauty: undefined, brightness: undefined, contrast: undefined, saturation: undefined };
   if (edit?.soundUrl && !/^https?:/.test(edit.soundUrl)) edit = { ...edit, soundUrl: await uploadAudio(edit.soundUrl, edit.soundTitle) };
+  // T32: bake the download file at post time (one MP4 with picture + final audio). Never blocks posting.
+  if (Platform.OS === 'android' && mode === 'publish' && p.kind === 'photos' && edit?.soundUrl && !edit.muted) {
+    try {
+      const mp4 = await renderSlideshow(p.sources, { seconds: Math.max(0.3, edit.seconds ?? 2), soundUrl: edit.soundUrl, soundVolume: edit.soundVolume, color: colorSpecOf(edit.filter, edit) });
+      edit = { ...edit, dlUid: await uploadToStream(mp4) };
+    } catch { /* download falls back to the on-device path */ }
+  }
+  if (baked && stream_uid && edit) edit = { ...edit, dlUid: stream_uid };
   const scheduled = mode === 'publish' && !!p.scheduleAt && p.scheduleAt > Date.now();
   const st = p.settings;
   const row = {

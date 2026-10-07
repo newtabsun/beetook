@@ -135,6 +135,7 @@ export async function downloadPost(p: Post): Promise<void> {
   if (state) return notify('A download is already running');
   if (p.allow_download === false) return notify('The creator turned off downloads for this post');
   if (!p.media_urls[0]) return notify('Nothing to download');
+  if (p.edit?.dlUid) { await downloadBaked(p, p.edit.dlUid); return; }
   if (p.kind === 'photos') {
     let cancelled = false;
     const files: string[] = [];
@@ -200,6 +201,36 @@ export async function downloadPost(p: Post): Promise<void> {
   } catch (err) {
     if (err instanceof Cancelled || cancelled) notify('Download cancelled');
     else notify('Download failed', (err as Error).message || 'Check your connection and try again');
+  } finally {
+    if (Platform.OS !== 'web') void FileSystem.deleteAsync(tmp, { idempotent: true }).catch(() => undefined);
+    cancelFn = null; set(null);
+  }
+}
+
+/** T32: pre-baked MP4 (picture + final audio already mixed) → saved exactly as stored. Steps are named in errors. */
+async function downloadBaked(p: Post, uid: string) {
+  let cancelled = false;
+  let task: FileSystem.DownloadResumable | null = null;
+  cancelFn = () => { cancelled = true; void task?.cancelAsync().catch(() => undefined); };
+  set({ label: 'Starting', pct: 0 });
+  const tmp = `${FileSystem.cacheDirectory}bee-dl-${p.id}-${Date.now()}.mp4`;
+  let step = 'Prepare';
+  try {
+    const src = await streamMp4(uid, () => cancelled);
+    if (Platform.OS === 'web') { step = 'Download'; await webDownload(src, `beetook-${p.id}.mp4`, () => cancelled); return; }
+    step = 'Download';
+    task = FileSystem.createDownloadResumable(src, tmp, {}, ({ totalBytesWritten: w, totalBytesExpectedToWrite: t }) => {
+      if (t > 0) set({ label: 'Downloading', pct: Math.min(98, Math.round(30 + (w / t) * 68)) });
+    });
+    const res = await task.downloadAsync();
+    if (cancelled || !res) throw new Cancelled();
+    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+    step = 'Check file'; await assertMp4(res.uri);
+    step = 'Save'; set({ label: 'Saving', pct: 99 }); await saveToGallery(res.uri);
+    completed();
+  } catch (err) {
+    if (err instanceof Cancelled || cancelled) notify('Download cancelled');
+    else notify('Download failed', `${step}: ${(err as Error).message || 'Check your connection and try again'}`);
   } finally {
     if (Platform.OS !== 'web') void FileSystem.deleteAsync(tmp, { idempotent: true }).catch(() => undefined);
     cancelFn = null; set(null);

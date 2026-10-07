@@ -50,6 +50,8 @@ export interface MediaEdit {
   /** "Use this sound": original video audio is muted and this sound plays in sync. */
   soundId?: string;
   soundUrl?: string;
+  /** Cloudflare Stream uid of a pre-baked MP4 (video + final audio) used for downloads as-is. */
+  dlUid?: string;
   soundTitle?: string;
   /** Seconds of the sound used (= recorded video length); playback stops the sound here. */
   soundDuration?: number;
