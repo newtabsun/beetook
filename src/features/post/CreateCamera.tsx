@@ -99,7 +99,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   const [timer, setTimer] = useState(0);
   const [count, setCount] = useState(0);
   const [filter, setFilter] = useState(DEFAULT_FILTER);
-  const [beauty, setBeauty] = useState(0);
+  const [beauty, setBeauty] = useState(0.7);
   const [panel, setPanel] = useState<'none' | 'filters' | 'themes'>('none');
   const [mode, setMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');
   const [camMode, setCamMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');

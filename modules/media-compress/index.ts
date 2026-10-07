@@ -21,6 +21,8 @@ interface Native {
   compress(uri: string, bitrate: number): Promise<string>;
   render(uri: string, spec: RenderSpec): Promise<string>;
   slideshow?(uris: string[], spec: SlideshowSpec): Promise<string>;
+  saveToGallery?(path: string, mime: string): Promise<string>;
+  openUri?(uri: string, mime: string): Promise<boolean>;
 }
 export interface SlideshowSpec {
   seconds: number;
@@ -46,4 +48,15 @@ export async function compressVideo(uri: string): Promise<string> {
 export async function renderVideo(uri: string, spec: RenderSpec): Promise<string | null> {
   if (!native?.render) return null;
   try { return await native.render(uri, { bitrate: 8_000_000, ...spec }); } catch { return null; }
+}
+
+/** Android: MediaStore insert into Pictures/BeeTook or Movies/BeeTook; returns content:// URI. */
+export async function saveToMediaStore(path: string, mime: string): Promise<string> {
+  if (!native?.saveToGallery) throw new Error('Gallery save needs the latest Android app');
+  return native.saveToGallery(path, mime);
+}
+/** Android: opens a content:// URI in the default viewer/player (ACTION_VIEW + read grant). */
+export async function openMediaUri(uri: string, mime: string): Promise<void> {
+  if (!native?.openUri) throw new Error('Open needs the latest Android app');
+  await native.openUri(uri, mime);
 }

@@ -44,6 +44,7 @@ class BeautyRenderer(private val view: BeautyCameraView, lowEnd: Boolean) : GLSu
   @Volatile var beauty = 0f
   @Volatile var rotation = 0
   @Volatile var mirror = false
+  @Volatile private var firstFrame = false
   @Volatile private var bufW = 1920
   @Volatile private var bufH = 1080
   @Volatile private var grade = floatArrayOf(0f, 1f, 1f, 1f, 1f, 1f, 0f) // brightness, contrast, saturation, r, g, b, warmth
@@ -86,12 +87,18 @@ class BeautyRenderer(private val view: BeautyCameraView, lowEnd: Boolean) : GLSu
   override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { viewW = w; viewH = h }
 
   /** Content size after sensor rotation. */
-  private fun content(): Pair<Int, Int> = if (rotation % 180 != 0) bufH to bufW else bufW to bufH
+  // CameraX gives the SurfaceTexture a camera transform (sensor rotation is inside getTransformMatrix); `rotation`
+  // is only the residual display rotation. The app is portrait-locked, so the matrix output is portrait:
+  // short side = width. Residual 90/270 swaps it back. (Old code swapped on residual 0 → landscape aspect = stretch.)
+  private fun content(): Pair<Int, Int> {
+    val s = minOf(bufW, bufH); val l = maxOf(bufW, bufH)
+    return if (rotation % 180 != 0) l to s else s to l
+  }
 
   private fun draw(w: Int, h: Int) {
     val (cw, ch) = content()
     val ca = cw.toFloat() / ch; val va = w.toFloat() / h
-    val sx = if (ca > va) va / ca else 1f; val sy = if (ca > va) 1f else ca / va
+    val sx = if (ca > va) va / ca else 1f; val sy = if (ca > va) 1f else ca / va // centre-crop: sample a sub-rect
     GLES20.glViewport(0, 0, w, h)
     GLES20.glUseProgram(prog)
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -124,6 +131,7 @@ class BeautyRenderer(private val view: BeautyCameraView, lowEnd: Boolean) : GLSu
         if (!r.frame(s.timestamp) { w, h -> draw(w, h) }) rec = null
       }
       draw(viewW, viewH)
+      if (!firstFrame) { firstFrame = true; view.frameShown() }
       photoCb?.let { cb -> photoCb = null; cb(readPhoto()) }
     } catch (t: Throwable) {
       view.fail("Render failed: ${t.message}")
@@ -334,7 +342,7 @@ vec3 beauty(vec3 c, vec2 uv, vec2 px, float s, vec3 fx){
   float yc = luma(c);
   vec3 m1 = c; vec3 m2 = c * c; float n = 1.0; vec3 near = vec3(0.0);
   for (int r = 1; r <= RINGS; r++) {
-    float rad = float(r) * (2.5 + 4.0 * s);
+    float rad = float(r) * (3.0 + 9.0 * s);
     for (int i = 0; i < 8; i++) {
       float a = (float(i) + 0.5 * float(r - 1)) * 0.7853982;
       vec3 q = tx(uv + vec2(cos(a), sin(a)) * px * rad);
@@ -344,17 +352,17 @@ vec3 beauty(vec3 c, vec2 uv, vec2 px, float s, vec3 fx){
   }
   vec3 mean = m1 / n; near *= 0.125;
   vec3 vr = max(m2 / n - mean * mean, 0.0);
-  float eps = mix(0.0006, 0.009, s);
+  float eps = mix(0.001, 0.03, s);
   vec3 base = mean + (vr / (vr + eps)) * (c - mean);
   float sk = skinMask(mean) * smoothstep(0.0, 0.25, skinMask(c) + 0.1);
   float k = sk * s;
   float kt = sk * clamp(s + fx.x + fx.y, 0.0, 1.0);
-  vec3 o = mix(c, base + (c - base) * 0.28, k);
+  vec3 o = mix(c, base + (c - base) * mix(0.35, 0.15, s), k);
   o += k * max(luma(mean) - yc, 0.0) * 1.1;
   float y = luma(o);
-  o += kt * (0.10 + fx.y) * (1.0 - y) * (1.0 - y) * smoothstep(0.02, 0.2, y) * 1.4;
+  o += kt * (0.16 + fx.y) * (1.0 - y) * (1.0 - y) * smoothstep(0.02, 0.2, y) * 1.4;
   float w = kt * (0.55 + fx.x);
-  o = mix(o, o * vec3(1.07, 1.005, 0.93), w);
+  o = mix(o, o * vec3(1.09, 1.0, 0.92), w);
   o.r += w * 0.02 * (1.0 - o.r);
   o.g -= w * 0.008;
   float sat = max(o.r, max(o.g, o.b)) - min(o.r, min(o.g, o.b));
@@ -374,6 +382,8 @@ vec3 beauty(vec3 c, vec2 uv, vec2 px, float s, vec3 fx){
 attribute vec2 aPos; uniform mat4 uST; uniform vec4 uXf; varying vec2 vUv;
 void main(){
   gl_Position = vec4(aPos, 0.0, 1.0);
+  // Display-space uv with centre-crop (aspect-fill) + optional x-mirror; sensor rotation comes ONLY from
+  // the SurfaceTexture matrix; uXf.z is CameraX's residual rotation (0 on portrait-locked phones).
   vec2 uv = vec2(aPos.x * uXf.x * uXf.w, aPos.y * uXf.y) * 0.5;
   float a = radians(uXf.z); float c = cos(a); float s = sin(a);
   uv = vec2(c * uv.x - s * uv.y, s * uv.x + c * uv.y) + 0.5;

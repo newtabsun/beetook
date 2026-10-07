@@ -44,7 +44,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [mode, setMode] = useState<'video' | 'audio'>('video');
   const [layout, setLayout] = useState<Layout>('fullscreen');
   const [filter, setFilter] = useState(DEFAULT_FILTER);
-  const [beauty, setBeauty] = useState(0.6);
+  const [beauty, setBeauty] = useState(0.7);
   const [camFail, setCamFail] = useState(false);
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);

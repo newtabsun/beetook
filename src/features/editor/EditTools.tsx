@@ -27,8 +27,8 @@ export function FilterLayer({ id }: { id?: string }) {
 
 /** Preview approximation of the GPU beauty bake (soft light lift); the real skin smoothing is applied on export (Android). */
 export function BeautyLayer({ v }: { v?: number }) {
-  if (!v || Platform.OS !== 'web') return null;
-  return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#FFE9DE', opacity: 0.16 * Math.pow(Math.min(1, v > 1 ? v / 100 : v), 0.6) }]} />;
+  if (!v) return null;
+  return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#FFE9DE', opacity: 0.22 * Math.pow(Math.min(1, v > 1 ? v / 100 : v), 0.6) }]} />;
 }
 
 export function filterCss(e?: MediaEdit): string {

@@ -7,8 +7,8 @@ import type * as MediaLibraryT from 'expo-media-library';
 // Loaded lazily: the native module does not exist on web and throws at import time.
 const ml = (): typeof MediaLibraryT => require('expo-media-library');
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { renderSlideshow, renderVideo } from '../../modules/media-compress';
+import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { openMediaUri, renderSlideshow, renderVideo, saveToMediaStore } from '../../modules/media-compress';
 import { colorSpecOf } from '../features/editor/motion';
 import type { Post } from './api';
 import { notify } from './notify';
@@ -58,16 +58,39 @@ async function assertImage(uri: string) {
   if (!ok) throw new Error('The server did not return an image file');
 }
 
-/** Saves into the gallery ("Bee Took" album). Success only when MediaLibrary returns an asset id. */
+type Saved = { uri: string; mime: string };
+let saved: Saved | null = null;
+/** Saves to the gallery. Android: MediaStore first (no permission needed on 10+), expo-media-library fallback.
+ *  Success only with a real content/asset URI; every failure carries the failing step. */
 async function saveToGallery(uri: string) {
-  const M = ml();
-  const asset = await M.createAssetAsync(uri);
-  if (!asset?.id) throw new Error('The gallery did not accept the file');
+  const mime = /\.mp4$/i.test(uri) ? 'video/mp4' : /\.png$/i.test(uri) ? 'image/png' : 'image/jpeg';
+  const errs: string[] = [];
+  if (Platform.OS === 'android') {
+    try { saved = { uri: await saveToMediaStore(uri, mime), mime }; return; } catch (e) { errs.push((e as Error).message); }
+  }
   try {
-    const album = await M.getAlbumAsync('Bee Took');
-    if (album) await M.addAssetsToAlbumAsync([asset], album, true);
-    else await M.createAlbumAsync('Bee Took', asset, true);
-  } catch { /* asset is already in the gallery; album is optional */ }
+    await ensurePermission();
+    const M = ml();
+    const asset = await M.createAssetAsync(uri);
+    if (!asset?.id) throw new Error('createAssetAsync returned no asset');
+    let out = asset.uri;
+    try { const i = await M.getAssetInfoAsync(asset); out = i.localUri || asset.uri; } catch { /* keep asset uri */ }
+    try {
+      const album = await M.getAlbumAsync('Bee Took');
+      if (album) await M.addAssetsToAlbumAsync([asset], album, true); else await M.createAlbumAsync('Bee Took', asset, true);
+    } catch { /* album optional */ }
+    saved = { uri: out, mime }; return;
+  } catch (e) { errs.push(`MediaLibrary: ${(e as Error).message}`); }
+  throw new Error(`Save to gallery failed — ${errs.join(' | ')}`);
+}
+
+function completed() {
+  const s = saved; saved = null;
+  if (!s) return notify('Download complete');
+  Alert.alert('Completed', 'Saved to your gallery (Bee Took).', [
+    { text: 'Close', style: 'cancel' },
+    { text: 'Open', onPress: () => { void openMediaUri(s.uri, s.mime).catch((e) => notify('Could not open', (e as Error).message)); } },
+  ]);
 }
 
 async function ensurePermission() {
@@ -88,7 +111,7 @@ async function downloadPhotos(p: Post, isCancelled: () => boolean, files: string
     const to = `${FileSystem.cacheDirectory}bee-dl-${p.id}-${i}-${Date.now()}.${ext}`;
     files.push(to);
     const r = await FileSystem.downloadAsync(urls[i], to);
-    if (r.status !== 200) throw new Error(`Download failed (HTTP ${r.status})`);
+    if (r.status !== 200) throw new Error(`Fetch failed: HTTP ${r.status} ${urls[i].slice(0, 80)}`);
     await assertImage(r.uri);
     local.push(r.uri);
     set({ label: 'Downloading photos', pct: Math.round(((i + 1) / urls.length) * 40) });
@@ -101,7 +124,7 @@ async function downloadPhotos(p: Post, isCancelled: () => boolean, files: string
   const mp4 = await renderSlideshow(local, { seconds: Math.max(0.3, e?.seconds ?? 2), soundUrl: sound, soundVolume: e?.soundVolume, color: c });
   if (isCancelled()) throw new Cancelled();
   files.push(mp4);
-  await assertMp4(mp4);
+  await assertMp4(mp4).catch((er) => { throw new Error(`Render: ${(er as Error).message}`); });
   set({ label: 'Saving', pct: 99 });
   await saveToGallery(mp4);
 }
@@ -117,9 +140,8 @@ export async function downloadPost(p: Post): Promise<void> {
     set({ label: 'Starting', pct: 0 });
     try {
       if (Platform.OS === 'web') { await webDownload(p.media_urls[0], `beetook-${p.id}.jpg`, () => cancelled, true); return; }
-      await ensurePermission();
       await downloadPhotos(p, () => cancelled, files);
-      notify('Saved to your gallery');
+      completed();
     } catch (err) {
       if (err instanceof Cancelled || cancelled) notify('Download cancelled');
       else notify('Download failed', (err as Error).message || 'Check your connection and try again');
@@ -138,9 +160,6 @@ export async function downloadPost(p: Post): Promise<void> {
   set({ label: 'Starting', pct: 0 });
   const tmp = `${FileSystem.cacheDirectory}bee-dl-${p.id}-${Date.now()}.mp4`;
   try {
-    if (Platform.OS !== 'web') {
-      await ensurePermission();
-    }
     const uid = streamUidOf(p);
     const src = uid ? await streamMp4(uid, () => cancelled) : p.media_urls[0];
     if (/\.m3u8(\?|$)/.test(src)) throw new Error('This video is not available as a file yet');
@@ -168,7 +187,7 @@ export async function downloadPost(p: Post): Promise<void> {
     set({ label: 'Saving', pct: 99 });
     await saveToGallery(final);
     if (final !== res.uri) void FileSystem.deleteAsync(final, { idempotent: true }).catch(() => undefined);
-    notify('Saved to your gallery');
+    completed();
   } catch (err) {
     if (err instanceof Cancelled || cancelled) notify('Download cancelled');
     else notify('Download failed', (err as Error).message || 'Check your connection and try again');

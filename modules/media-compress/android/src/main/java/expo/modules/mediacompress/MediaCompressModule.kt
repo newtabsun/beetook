@@ -37,6 +37,47 @@ class MediaCompressModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MediaCompress")
 
+    // T28: direct MediaStore insert (Pictures/BeeTook or Movies/BeeTook) → returns content:// URI.
+    AsyncFunction("saveToGallery") { path: String, mime: String, promise: Promise ->
+      try {
+        val ctx = appContext.reactContext ?: throw IllegalStateException("No context")
+        val src = java.io.File(Uri.parse(path).path ?: path)
+        if (!src.exists() || src.length() == 0L) throw IllegalStateException("File missing (${src.length()} bytes)")
+        val video = mime.startsWith("video")
+        val cr = ctx.contentResolver
+        val coll = if (video) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val v = android.content.ContentValues().apply {
+          put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "BeeTook_${System.currentTimeMillis()}.${if (video) "mp4" else "jpg"}")
+          put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+          if (android.os.Build.VERSION.SDK_INT >= 29) {
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, if (video) "Movies/BeeTook" else "Pictures/BeeTook")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+          } else {
+            val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(if (video) android.os.Environment.DIRECTORY_MOVIES else android.os.Environment.DIRECTORY_PICTURES), "BeeTook").apply { mkdirs() }
+            put(android.provider.MediaStore.MediaColumns.DATA, java.io.File(dir, "BeeTook_${System.currentTimeMillis()}.${if (video) "mp4" else "jpg"}").path)
+          }
+        }
+        val out = cr.insert(coll, v) ?: throw IllegalStateException("MediaStore insert returned null")
+        try {
+          cr.openOutputStream(out)!!.use { o -> src.inputStream().use { it.copyTo(o) } }
+          if (android.os.Build.VERSION.SDK_INT >= 29) cr.update(out, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (t: Throwable) { cr.delete(out, null, null); throw t }
+        promise.resolve(out.toString())
+      } catch (t: Throwable) { promise.reject("E_SAVE", "MediaStore: ${t.message}", t) }
+    }
+
+    AsyncFunction("openUri") { uri: String, mime: String, promise: Promise ->
+      try {
+        val ctx = appContext.currentActivity ?: appContext.reactContext ?: throw IllegalStateException("No context")
+        val i = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+          setDataAndType(Uri.parse(uri), mime)
+          addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(android.content.Intent.createChooser(i, "Open with").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        promise.resolve(true)
+      } catch (t: Throwable) { promise.reject("E_OPEN", t.message ?: "No app can open this file", t) }
+    }
+
     AsyncFunction("compress") { uri: String, bitrate: Int, promise: Promise ->
       val ctx = appContext.reactContext
       if (ctx == null) {

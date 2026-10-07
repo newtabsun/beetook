@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, type ComponentType } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, type ComponentType } from 'react';
 import { Platform, type ViewProps } from 'react-native';
 import { requireNativeViewManager } from 'expo-modules-core';
 import { colorSpecOf, skinOf } from '../../src/features/editor/motion';
@@ -19,10 +19,10 @@ if (Platform.OS === 'android') {
   try { Native = requireNativeViewManager('BeautyCamera'); } catch { Native = null; }
 }
 /** True when the native GPU beauty camera is linked into this build (Android only). */
-/** Feature flag (T27): the native GL preview showed rotated/distorted frames on device (vC25). Until its
+/** Feature flag (T27 off, T28 on after single-rotation/aspect fix; 2s first-frame watchdog → expo-camera): the native GL preview showed rotated/distorted frames on device (vC25). Until its
  *  rotation/aspect mapping is verified on real phones, the stable expo-camera path is used everywhere;
  *  beauty + filter are still baked at export by Media3 (BeautyEffect). Flip to true to re-enable. */
-export const NATIVE_BEAUTY_CAMERA_ENABLED = false;
+export const NATIVE_BEAUTY_CAMERA_ENABLED = true;
 export const beautyCameraAvailable = NATIVE_BEAUTY_CAMERA_ENABLED && !!Native;
 
 export interface BeautyCameraHandle {
@@ -53,10 +53,16 @@ export const BeautyCamera = forwardRef<BeautyCameraHandle, BeautyCameraProps>(fu
     record: (mute, max) => (n.current ? n.current.startRecording(mute, max) : Promise.reject(new Error('Camera is not ready yet.'))),
     stop: () => { void n.current?.stopRecording().catch(() => undefined); },
   }), []);
+  const shown = useRef(false);
+  const errRef = useRef(onError); errRef.current = onError;
+  useEffect(() => {
+    const t = setTimeout(() => { if (!shown.current) errRef.current?.('No camera frame within 2s'); }, 2500);
+    return () => clearTimeout(t);
+  }, [facing]);
   const N = Native;
   if (!N) return null;
   return (
     <N ref={n} {...rest} beauty={beauty} color={gradeOf(filter)} facing={facing} torch={torch}
-      onReady={() => onReady?.()} onCameraError={(e: { nativeEvent: { message: string } }) => onError?.(e.nativeEvent.message)} />
+      onReady={() => onReady?.()} onFirstFrame={() => { shown.current = true; }} onCameraError={(e: { nativeEvent: { message: string } }) => onError?.(e.nativeEvent.message)} />
   );
 });

@@ -31,6 +31,9 @@ import java.io.File
 class BeautyCameraView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val onReady by EventDispatcher()
   private val onCameraError by EventDispatcher()
+  private val onFirstFrame by EventDispatcher()
+
+  fun frameShown() { main.post { onFirstFrame(mapOf<String, Any>()) } }
   private val main = Handler(Looper.getMainLooper())
   private val lowEnd = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
   private val renderer = BeautyRenderer(this, lowEnd)
@@ -129,7 +132,9 @@ class BeautyCameraView(context: Context, appContext: AppContext) : ExpoView(cont
           val surface = Surface(st)
           req.provideSurface(surface, exec) { surface.release() }
         }
-        renderer.mirror = lensFacing == CameraSelector.LENS_FACING_FRONT
+        // Front camera: the camera HAL already writes FLIP_H into the SurfaceTexture transform (selfie mirror),
+        // so no extra mirror is applied (an extra one would un-mirror / double-flip).
+        renderer.mirror = false
         val cam = p.bindToLifecycle(owner, CameraSelector.Builder().requireLensFacing(lensFacing).build(), pv)
         camera = cam; preview = pv
         cam.cameraControl.setLinearZoom(0f)

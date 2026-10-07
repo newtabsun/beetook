@@ -93,7 +93,7 @@ vec3 beauty(vec3 c, vec2 uv, vec2 px, float s, vec3 fx){
   float yc = luma(c);
   vec3 m1 = c; vec3 m2 = c * c; float n = 1.0; vec3 near = vec3(0.0);
   for (int r = 1; r <= 2; r++) {
-    float rad = float(r) * (2.5 + 4.0 * s);
+    float rad = float(r) * (3.0 + 9.0 * s);
     for (int i = 0; i < 8; i++) {
       float a = (float(i) + 0.5 * float(r - 1)) * 0.7853982;
       vec3 q = tx(uv + vec2(cos(a), sin(a)) * px * rad);
@@ -103,17 +103,17 @@ vec3 beauty(vec3 c, vec2 uv, vec2 px, float s, vec3 fx){
   }
   vec3 mean = m1 / n; near *= 0.125;
   vec3 vr = max(m2 / n - mean * mean, 0.0);
-  float eps = mix(0.0006, 0.009, s);
+  float eps = mix(0.001, 0.03, s);
   vec3 base = mean + (vr / (vr + eps)) * (c - mean);
   float sk = skinMask(mean) * smoothstep(0.0, 0.25, skinMask(c) + 0.1);
   float k = sk * s;
   float kt = sk * clamp(s + fx.x + fx.y, 0.0, 1.0);
-  vec3 o = mix(c, base + (c - base) * 0.28, k);
+  vec3 o = mix(c, base + (c - base) * mix(0.35, 0.15, s), k);
   o += k * max(luma(mean) - yc, 0.0) * 1.1;
   float y = luma(o);
-  o += kt * (0.10 + fx.y) * (1.0 - y) * (1.0 - y) * smoothstep(0.02, 0.2, y) * 1.4;
+  o += kt * (0.16 + fx.y) * (1.0 - y) * (1.0 - y) * smoothstep(0.02, 0.2, y) * 1.4;
   float w = kt * (0.55 + fx.x);
-  o = mix(o, o * vec3(1.07, 1.005, 0.93), w);
+  o = mix(o, o * vec3(1.09, 1.0, 0.92), w);
   o.r += w * 0.02 * (1.0 - o.r);
   o.g -= w * 0.008;
   float sat = max(o.r, max(o.g, o.b)) - min(o.r, min(o.g, o.b));
