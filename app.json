@@ -22,7 +22,7 @@
     },
     "android": {
       "package": "com.beetook.app",
-      "versionCode": 32,
+      "versionCode": 33,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#000000",

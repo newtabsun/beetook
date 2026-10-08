@@ -2,14 +2,16 @@
 // big Go Live button with a 3-2-1 countdown, then the existing createLiveRoom flow.
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
 import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { DEFAULT_BEAUTY, GpuPixelCamera, gpuPixelAvailable, type BeautyLevels } from '../../../modules/gpupixel-camera';
-import { BeautySliders } from '../../components/BeautySliders';
+import { GpuPixelCamera, gpuPixelAvailable, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
+import { BeautyPanel } from '../../components/BeautyPanel';
+import { levelsOf, useBeauty } from '../../lib/beautyStore';
+import { CameraBlocked } from '../../components/CameraBlocked';
 
 type Layout = 'fullscreen' | 'seats' | 'seats2';
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'category';
@@ -41,9 +43,10 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [cover, setCover] = useState<string>();
   const [mode, setMode] = useState<'video' | 'audio'>('video');
   const [layout, setLayout] = useState<Layout>('fullscreen');
-  const [levels, setLevels] = useState<BeautyLevels>(DEFAULT_BEAUTY);
+  const levels = levelsOf(useBeauty());
   const [gpuFailed, setGpuFailed] = useState(false);
   const useGpu = gpuPixelAvailable && !gpuFailed;
+  const gpu = useRef<GpuPixelCameraHandle>(null);
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -89,7 +92,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
     <View style={s.root}>
       {mode === 'video' && perm?.granted ? (
         <View style={StyleSheet.absoluteFill}>
-          {useGpu ? <GpuPixelCamera style={StyleSheet.absoluteFill} facing={facing} torch={false} levels={levels} onError={(m) => { setGpuFailed(true); notify('Beauty camera unavailable', m); }} />
+          {useGpu ? <GpuPixelCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={false} levels={levels} onError={(m) => { setGpuFailed(true); notify('Beauty camera unavailable', m); }} />
             : <CameraView style={StyleSheet.absoluteFill} facing={facing} mirror={facing === 'front'} />}
         </View>
       ) : (
@@ -97,7 +100,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
           {cover ? <Image source={{ uri: cover }} style={[StyleSheet.absoluteFill, { opacity: 0.45 }]} blurRadius={20} /> : null}
           <Icon name={mode === 'audio' ? 'mic' : 'camera'} size={40} />
           <Text style={s.centerT}>{mode === 'audio' ? 'Audio live · voice only' : 'Allow camera to preview your live'}</Text>
-          {mode === 'video' && <Pressable style={s.permBtn} onPress={() => void askPerm()}><Text style={s.permBtnT}>Allow camera</Text></Pressable>}
+          {mode === 'video' && <CameraBlocked perm={perm} ask={askPerm} />}
         </View>
       )}
       <View pointerEvents="none" style={s.scrimTop} />
@@ -124,7 +127,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
-        {panel === 'filters' && <BeautySliders levels={levels} onChange={setLevels} active={useGpu} />}
+        {panel === 'filters' && <BeautyPanel active={useGpu} onLive={(l) => gpu.current?.setLevels(l)} />}
         {panel === 'type' && <Chips items={[{ k: 'video' as const, label: 'Video live' }, { k: 'audio' as const, label: 'Audio live' }]} value={mode} onPick={setMode} />}
         {panel === 'layout' && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>

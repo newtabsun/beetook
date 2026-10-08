@@ -1,6 +1,9 @@
 package expo.modules.gpupixelcamera
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
@@ -138,6 +141,7 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
   // ---- camera ----
   private fun openCamera() {
     if (device != null || source == null || !texture.isAvailable) return
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { fail("Camera permission not granted"); return }
     val mgr = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     try {
       val want = if (facing == "front") CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
@@ -275,7 +279,8 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     try {
       val rw = sr.GetWidth(); val rh = (sr.GetRgbaBuffer()?.size ?: 0) / (rw * 4)
       if (rh <= 0) throw IllegalStateException("No processed frame yet")
-      recorder = Recorder(f, rw and 1.inv(), rh and 1.inv(), front, !mute)
+      val mic = !mute && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+      recorder = Recorder(f, rw and 1.inv(), rh and 1.inv(), front, mic)
       recPromise = p
       if (maxSeconds > 0) main.postDelayed({ stopRecording() }, (maxSeconds * 1000).toLong())
     } catch (t: Throwable) { recorder = null; p.reject("E_REC", "Recorder: ${t.message}", t) }

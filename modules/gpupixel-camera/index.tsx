@@ -4,6 +4,7 @@ import { Platform, type ViewProps } from 'react-native';
 import { requireNativeViewManager } from 'expo-modules-core';
 
 type NativeRef = {
+  setLevels(s: number, w: number, t: number, e: number): Promise<void>;
   takePicture(): Promise<string>;
   startRecording(mute: boolean, maxSeconds: number): Promise<string>;
   stopRecording(): Promise<void>;
@@ -17,10 +18,10 @@ if (Platform.OS === 'android') {
 export const gpuPixelAvailable = !!Native;
 
 export type BeautyLevels = { smoothing: number; whitening: number; thinFace: number; bigEyes: number };
-/** Soft, natural defaults (0..1). */
-export const DEFAULT_BEAUTY: BeautyLevels = { smoothing: 0.6, whitening: 0.3, thinFace: 0.3, bigEyes: 0.2 };
 
 export interface GpuPixelCameraHandle {
+  /** Live update while dragging (no prop change, no re-render, no native reinit). */
+  setLevels(l: BeautyLevels): void;
   takePicture(): Promise<string>;
   record(mute: boolean, maxSeconds: number): Promise<string>;
   stop(): void;
@@ -35,6 +36,7 @@ export const GpuPixelCamera = forwardRef<GpuPixelCameraHandle, GpuPixelCameraPro
   { facing, torch, levels, onReady, onError, ...rest }, ref) {
   const n = useRef<NativeRef>(null);
   useImperativeHandle(ref, () => ({
+    setLevels: (l) => { void n.current?.setLevels(l.smoothing, l.whitening, l.thinFace, l.bigEyes).catch(() => undefined); },
     takePicture: () => (n.current ? n.current.takePicture() : Promise.reject(new Error('Camera is not ready yet.'))),
     record: (mute, max) => (n.current ? n.current.startRecording(mute, max) : Promise.reject(new Error('Camera is not ready yet.'))),
     stop: () => { void n.current?.stopRecording().catch(() => undefined); },

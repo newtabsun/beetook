@@ -16,6 +16,9 @@ class GpuPixelCameraModule : Module() {
       Prop("whitening") { v: GpuPixelCameraView, x: Double -> v.setLevel("white", x.toFloat()) }
       Prop("thinFace") { v: GpuPixelCameraView, x: Double -> v.setLevel("thin", x.toFloat()) }
       Prop("bigEyes") { v: GpuPixelCameraView, x: Double -> v.setLevel("eye", x.toFloat()) }
+      AsyncFunction("setLevels") { v: GpuPixelCameraView, s: Double, w: Double, t: Double, e: Double ->
+        v.setLevel("smooth", s.toFloat()); v.setLevel("white", w.toFloat()); v.setLevel("thin", t.toFloat()); v.setLevel("eye", e.toFloat())
+      }
       AsyncFunction("takePicture") { v: GpuPixelCameraView, p: Promise -> v.takePicture(p) }
       AsyncFunction("startRecording") { v: GpuPixelCameraView, mute: Boolean, max: Double, p: Promise -> v.startRecording(mute, max, p) }
       AsyncFunction("stopRecording") { v: GpuPixelCameraView -> v.stopRecording() }

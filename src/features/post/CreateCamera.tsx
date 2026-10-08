@@ -13,8 +13,10 @@ import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { DEFAULT_BEAUTY, GpuPixelCamera, gpuPixelAvailable, type BeautyLevels, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
-import { BeautySliders } from '../../components/BeautySliders';
+import { GpuPixelCamera, gpuPixelAvailable, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
+import { BeautyPanel } from '../../components/BeautyPanel';
+import { levelsOf, useBeauty } from '../../lib/beautyStore';
+import { CameraBlocked } from '../../components/CameraBlocked';
 import { DEFAULT_THEME_ID, type MediaEdit } from '../editor/edit';
 import { THEMES_105 } from '../editor/themes105';
 import type { PostDraft } from './usePosts';
@@ -92,7 +94,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   const [flash, setFlash] = useState<'off' | 'on' | 'auto'>('off');
   const [timer, setTimer] = useState(0);
   const [count, setCount] = useState(0);
-  const [levels, setLevels] = useState<BeautyLevels>(DEFAULT_BEAUTY);
+  const levels = levelsOf(useBeauty());
   const [gpuFailed, setGpuFailed] = useState(false);
   const gpu = useRef<GpuPixelCameraHandle>(null);
   const useGpu = gpuPixelAvailable && !gpuFailed && !isWeb;
@@ -268,7 +270,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
         <View style={s.perm}>
           <Icon name="camera" size={40} />
           <Text style={s.permT}>Allow camera access to shoot photos and videos</Text>
-          <Pressable style={s.permBtn} onPress={() => void askPerm()}><Text style={s.permBtnT}>Allow camera</Text></Pressable>
+          <CameraBlocked perm={perm} ask={askPerm} />
           <Text style={s.permS}>You can still Upload, Go Live or use a Theme below.</Text>
         </View>
       )}
@@ -307,7 +309,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
-        {panel === 'filters' && !recording && <BeautySliders levels={levels} onChange={setLevels} active={useGpu} />}
+        {panel === 'filters' && !recording && <BeautyPanel active={useGpu} onLive={(l) => gpu.current?.setLevels(l)} />}
         {panel === 'themes' && !recording && (
           <View>
             <Text style={s.themeH}>Pick a theme, then up to {MAX_THEME_PHOTOS} photos</Text>
