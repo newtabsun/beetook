@@ -13,7 +13,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { GpuPixelCamera, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
+import { BeautyCamera, type BeautyCameraHandle } from '../../../modules/beauty-gl';
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { CameraBlocked } from '../../components/CameraBlocked';
@@ -73,7 +73,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   const [timer, setTimer] = useState(0);
   const [count, setCount] = useState(0);
   const levels = levelsOf(useBeauty());
-  const gpu = useRef<GpuPixelCameraHandle>(null);
+  const gpu = useRef<BeautyCameraHandle>(null);
   const [panel, setPanel] = useState<'none' | 'filters' | 'themes'>('none');
   const [mode, setMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');
   const [recording, setRecording] = useState(false);
@@ -183,7 +183,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     <View style={s.root}>
       {perm?.granted ? (
 <View nativeID="create-camera" style={StyleSheet.absoluteFill}>
-          <GpuPixelCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={flash === 'on'} levels={levels} />
+          <BeautyCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={flash === 'on'} levels={levels} />
         </View>
       ) : (
         <View style={s.perm}>

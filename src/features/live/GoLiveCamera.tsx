@@ -8,7 +8,7 @@ import { Icon, type IconName } from '../../components/Icons';
 import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { GpuPixelCamera, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
+import { BeautyCamera, type BeautyCameraHandle } from '../../../modules/beauty-gl';
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { CameraBlocked } from '../../components/CameraBlocked';
@@ -44,7 +44,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [mode, setMode] = useState<'video' | 'audio'>('video');
   const [layout, setLayout] = useState<Layout>('fullscreen');
   const levels = levelsOf(useBeauty());
-  const gpu = useRef<GpuPixelCameraHandle>(null);
+  const gpu = useRef<BeautyCameraHandle>(null);
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -90,7 +90,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
     <View style={s.root}>
       {mode === 'video' && perm?.granted ? (
         <View style={StyleSheet.absoluteFill}>
-          <GpuPixelCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={false} levels={levels} />
+          <BeautyCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={false} levels={levels} />
         </View>
       ) : (
         <View style={s.center}>

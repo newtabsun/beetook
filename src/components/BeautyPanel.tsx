@@ -1,19 +1,25 @@
 // Beauty presets strip (10, horizontal, with thumbnails). Sliders only for "Adjust".
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { BeautyLevels } from '../../modules/gpupixel-camera';
+import type { BeautyLevels } from '../../modules/beauty-gl';
 import { commitCustom, PRESETS, selectPreset, useBeauty } from '../lib/beautyStore';
 import { FastSlider } from './FastSlider';
 import { colors } from '../theme';
 
 const THUMBS: Record<string, number> = {
-  adjust: require('../../assets/beauty/adjust.jpg'), natural: require('../../assets/beauty/natural.jpg'),
-  soft: require('../../assets/beauty/soft.jpg'), clear: require('../../assets/beauty/clear.jpg'),
-  glow: require('../../assets/beauty/glow.jpg'), fair: require('../../assets/beauty/fair.jpg'),
-  porcelain: require('../../assets/beauty/porcelain.jpg'), slim: require('../../assets/beauty/slim.jpg'),
-  doll: require('../../assets/beauty/doll.jpg'), glam: require('../../assets/beauty/glam.jpg'),
+  none: require('../../assets/beauty/none.jpg'),
+  adjust: require('../../assets/beauty/adjust.jpg'),
+  natural: require('../../assets/beauty/natural.jpg'),
+  soft: require('../../assets/beauty/soft.jpg'),
+  clear: require('../../assets/beauty/clear.jpg'),
+  glow: require('../../assets/beauty/glow.jpg'),
+  fair: require('../../assets/beauty/fair.jpg'),
+  porcelain: require('../../assets/beauty/porcelain.jpg'),
+  silk: require('../../assets/beauty/silk.jpg'),
+  bright: require('../../assets/beauty/bright.jpg'),
+  studio: require('../../assets/beauty/studio.jpg'),
 };
 const ROWS: { k: keyof BeautyLevels; label: string }[] = [
-  { k: 'smoothing', label: 'Smoothing' }, { k: 'whitening', label: 'Whitening' }, { k: 'thinFace', label: 'Thin face' }, { k: 'bigEyes', label: 'Big eyes' },
+  { k: 'smoothing', label: 'Smoothing' }, { k: 'whitening', label: 'Whitening' }
 ];
 
 /** onLive pushes values straight to the native camera while dragging (no re-render). */

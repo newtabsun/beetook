@@ -22,7 +22,7 @@
     },
     "android": {
       "package": "com.beetook.app",
-      "versionCode": 33,
+      "versionCode": 34,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#000000",
@@ -76,8 +76,7 @@
           "savePhotosPermission": "Allow Bee Took to save downloaded videos to your gallery.",
           "isAccessMediaLocationEnabled": false
         }
-      ],
-      "./modules/gpupixel-camera/plugin/withGpuPixel.js"
+      ]
     ],
     "backgroundColor": "#000000",
     "splash": {

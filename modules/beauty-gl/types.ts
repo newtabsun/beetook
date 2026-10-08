@@ -1,6 +1,6 @@
-export type BeautyLevels = { smoothing: number; whitening: number; thinFace: number; bigEyes: number };
+export type BeautyLevels = { smoothing: number; whitening: number };
 
-export interface GpuPixelCameraHandle {
+export interface BeautyCameraHandle {
   /** Live update while dragging (no prop change, no re-render, no native reinit). */
   setLevels(l: BeautyLevels): void;
   takePicture(): Promise<string>;

@@ -1,12 +1,12 @@
 // Web beauty camera: getUserMedia → WebGL beauty shader (edge-preserving smoothing + whitening) → canvas.
-// Photo = canvas JPEG, video = canvas.captureStream + mic → MediaRecorder. Thin face / Big eyes are not available on web.
+// Photo = canvas JPEG, video = canvas.captureStream + mic → MediaRecorder. Same presets as Android.
 import { createElement, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
-import type { BeautyLevels, GpuPixelCameraHandle } from './types';
+import type { BeautyLevels, BeautyCameraHandle } from './types';
 
-export type { BeautyLevels, GpuPixelCameraHandle } from './types';
+export type { BeautyLevels, BeautyCameraHandle } from './types';
 
-export interface GpuPixelCameraProps extends ViewProps {
+export interface BeautyCameraProps extends ViewProps {
   facing: 'front' | 'back'; torch: boolean; levels: BeautyLevels;
 }
 
@@ -26,7 +26,7 @@ function snapshot(v: HTMLVideoElement | null): HTMLCanvasElement | null {
   return c;
 }
 
-export const GpuPixelCamera = forwardRef<GpuPixelCameraHandle, GpuPixelCameraProps>(function GpuPixelCamera(
+export const BeautyCamera = forwardRef<BeautyCameraHandle, BeautyCameraProps>(function BeautyCamera(
   { facing, levels, style }, ref) {
   const host = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -65,13 +65,15 @@ export const GpuPixelCamera = forwardRef<GpuPixelCameraHandle, GpuPixelCameraPro
         const loop = () => {
           if (stop) return;
           if (video.videoWidth && (cv.width !== video.videoWidth || cv.height !== video.videoHeight)) { cv.width = video.videoWidth; cv.height = video.videoHeight; gl.viewport(0, 0, cv.width, cv.height); }
-          if (video.readyState < 2) { raf = requestAnimationFrame(loop); return; }
+          if (video.readyState < 2) { schedule(); return; }
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
           gl.uniform2f(u('px'), 1 / Math.max(1, cv.width), 1 / Math.max(1, cv.height));
           gl.uniform1f(u('sm'), lv.current.smoothing); gl.uniform1f(u('wh'), lv.current.whitening); gl.uniform1f(u('m'), facing === 'front' ? 1 : 0);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-          raf = requestAnimationFrame(loop);
+          schedule();
         };
+        const v2 = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
+        const schedule = () => { if (v2.requestVideoFrameCallback) v2.requestVideoFrameCallback(loop); else raf = requestAnimationFrame(loop); };
         loop();
       } catch { if (!stop) setErr(true); }
     })();

@@ -1,27 +1,29 @@
 // Shared beauty selection (Create, Go Live, recording, editor round-trips). Persisted in AsyncStorage.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
-import type { BeautyLevels } from '../../modules/gpupixel-camera';
+import type { BeautyLevels } from '../../modules/beauty-gl';
 
 export type BeautyPreset = { id: string; name: string; levels: BeautyLevels | null };
 
 /** First entry "Adjust" uses the user's own slider values; the other 9 are fixed, balanced looks. */
+/** "None" = untouched camera (default), "Adjust" = user sliders; the rest are Smoothing + Whitening levels only. */
 export const PRESETS: BeautyPreset[] = [
+  { id: 'none', name: 'None', levels: { smoothing: 0, whitening: 0 } },
   { id: 'adjust', name: 'Adjust', levels: null },
-  { id: 'natural', name: 'Natural', levels: { smoothing: 0.35, whitening: 0.15, thinFace: 0.1, bigEyes: 0.05 } },
-  { id: 'soft', name: 'Soft', levels: { smoothing: 0.6, whitening: 0.25, thinFace: 0.15, bigEyes: 0.1 } },
-  { id: 'clear', name: 'Clear', levels: { smoothing: 0.75, whitening: 0.3, thinFace: 0.1, bigEyes: 0.1 } },
-  { id: 'glow', name: 'Glow', levels: { smoothing: 0.55, whitening: 0.55, thinFace: 0.15, bigEyes: 0.1 } },
-  { id: 'fair', name: 'Fair', levels: { smoothing: 0.5, whitening: 0.8, thinFace: 0.1, bigEyes: 0.05 } },
-  { id: 'porcelain', name: 'Porcelain', levels: { smoothing: 0.95, whitening: 0.6, thinFace: 0.2, bigEyes: 0.15 } },
-  { id: 'slim', name: 'Slim', levels: { smoothing: 0.5, whitening: 0.3, thinFace: 0.7, bigEyes: 0.15 } },
-  { id: 'doll', name: 'Doll', levels: { smoothing: 0.7, whitening: 0.4, thinFace: 0.45, bigEyes: 0.6 } },
-  { id: 'glam', name: 'Glam', levels: { smoothing: 0.85, whitening: 0.5, thinFace: 0.55, bigEyes: 0.35 } },
+  { id: 'natural', name: 'Natural', levels: { smoothing: 0.3, whitening: 0.1 } },
+  { id: 'soft', name: 'Soft', levels: { smoothing: 0.5, whitening: 0.2 } },
+  { id: 'clear', name: 'Clear', levels: { smoothing: 0.7, whitening: 0.25 } },
+  { id: 'glow', name: 'Glow', levels: { smoothing: 0.5, whitening: 0.5 } },
+  { id: 'fair', name: 'Fair', levels: { smoothing: 0.4, whitening: 0.75 } },
+  { id: 'porcelain', name: 'Porcelain', levels: { smoothing: 0.9, whitening: 0.55 } },
+  { id: 'silk', name: 'Silk', levels: { smoothing: 1, whitening: 0.3 } },
+  { id: 'bright', name: 'Bright', levels: { smoothing: 0.25, whitening: 0.9 } },
+  { id: 'studio', name: 'Studio', levels: { smoothing: 0.8, whitening: 0.8 } },
 ];
 
 export type BeautyState = { preset: string; custom: BeautyLevels };
-const KEY = 'bee.beauty.v1';
-let state: BeautyState = { preset: 'soft', custom: { smoothing: 0.6, whitening: 0.3, thinFace: 0.3, bigEyes: 0.2 } };
+const KEY = 'bee.beauty.v2';
+let state: BeautyState = { preset: 'none', custom: { smoothing: 0.5, whitening: 0.3 } };
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 
@@ -29,7 +31,7 @@ void AsyncStorage.getItem(KEY).then((raw) => {
   if (!raw) return;
   try {
     const v = JSON.parse(raw) as BeautyState;
-    if (PRESETS.some((p) => p.id === v.preset) && v.custom) { state = { preset: v.preset, custom: { ...state.custom, ...v.custom } }; emit(); }
+    if (PRESETS.some((p) => p.id === v.preset) && v.custom) { state = { preset: v.preset, custom: { smoothing: Number(v.custom.smoothing) || 0, whitening: Number(v.custom.whitening) || 0 } }; emit(); }
   } catch { /* keep defaults */ }
 }).catch(() => undefined);
 
