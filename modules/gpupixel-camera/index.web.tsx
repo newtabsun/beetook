@@ -18,12 +18,21 @@ float w=exp(-dot(s-c.rgb,s-c.rgb)*60.0)*exp(-float(i*i+j*j)/8.0);sum+=s*w;ws+=w;
 vec3 b=sum/ws;float skin=smoothstep(0.02,0.12,c.r-c.b)*smoothstep(0.15,0.35,c.r);
 vec3 o=mix(c.rgb,b,sm*mix(0.35,1.0,skin));o=mix(o,1.0-(1.0-o)*(1.0-o*0.6),wh*0.6);gl_FragColor=vec4(o,1.);}`;
 
+/** Still frame from the fallback <video>. */
+function snapshot(v: HTMLVideoElement | null): HTMLCanvasElement | null {
+  if (!v || !v.videoWidth) return null;
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d')?.drawImage(v, 0, 0);
+  return c;
+}
+
 export const GpuPixelCamera = forwardRef<GpuPixelCameraHandle, GpuPixelCameraProps>(function GpuPixelCamera(
   { facing, levels, style }, ref) {
   const host = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const lv = useRef(levels); lv.current = levels;
   const rec = useRef<{ r: MediaRecorder; done: Promise<string>; mic: MediaStream | null } | null>(null);
+  const fallbackVideo = useRef<HTMLVideoElement | null>(null);
   const [err, setErr] = useState(false);
   const [gen, setGen] = useState(0);
 
@@ -38,11 +47,17 @@ export const GpuPixelCamera = forwardRef<GpuPixelCameraHandle, GpuPixelCameraPro
         if (stop) return;
         video.srcObject = stream; await video.play();
         const gl = cv.getContext('webgl', { preserveDrawingBuffer: true });
-        if (!gl) throw new Error('WebGL');
+        if (!gl) {
+          // No WebGL: show the live video with a CSS soften/brighten approximation (never a black screen).
+          video.style.cssText = `width:100%;height:100%;object-fit:cover;display:block;${facing === 'front' ? 'transform:scaleX(-1);' : ''}filter:brightness(${1 + lv.current.whitening * 0.15}) contrast(${1 - lv.current.smoothing * 0.08})`;
+          cv.replaceWith(video); canvas.current = null; fallbackVideo.current = video;
+          return;
+        }
         const sh = (type: number, src: string) => { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); return s; };
         const pr = gl.createProgram()!; gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
         gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
         const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+        if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error('shader');
         gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
         [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE));
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -50,6 +65,7 @@ export const GpuPixelCamera = forwardRef<GpuPixelCameraHandle, GpuPixelCameraPro
         const loop = () => {
           if (stop) return;
           if (video.videoWidth && (cv.width !== video.videoWidth || cv.height !== video.videoHeight)) { cv.width = video.videoWidth; cv.height = video.videoHeight; gl.viewport(0, 0, cv.width, cv.height); }
+          if (video.readyState < 2) { raf = requestAnimationFrame(loop); return; }
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
           gl.uniform2f(u('px'), 1 / Math.max(1, cv.width), 1 / Math.max(1, cv.height));
           gl.uniform1f(u('sm'), lv.current.smoothing); gl.uniform1f(u('wh'), lv.current.whitening); gl.uniform1f(u('m'), facing === 'front' ? 1 : 0);
@@ -59,20 +75,22 @@ export const GpuPixelCamera = forwardRef<GpuPixelCameraHandle, GpuPixelCameraPro
         loop();
       } catch { if (!stop) setErr(true); }
     })();
-    return () => { stop = true; cancelAnimationFrame(raf); stream?.getTracks().forEach((t) => t.stop()); cv.remove(); canvas.current = null; };
+    return () => { stop = true; fallbackVideo.current?.remove(); fallbackVideo.current = null; cancelAnimationFrame(raf); stream?.getTracks().forEach((t) => t.stop()); cv.remove(); canvas.current = null; };
   }, [facing, gen]);
 
   useImperativeHandle(ref, () => ({
     setLevels: (l) => { lv.current = l; },
     takePicture: async () => {
-      const c = canvas.current;
+      const c = canvas.current ?? snapshot(fallbackVideo.current);
       if (!c || !c.width) throw new Error('Camera is not ready yet.');
       return c.toDataURL('image/jpeg', 0.95);
     },
     record: async (mute) => {
       const c = canvas.current;
-      if (!c || !c.width) throw new Error('Camera is not ready yet.');
-      const tracks = [...c.captureStream(30).getVideoTracks()];
+      const fv = fallbackVideo.current;
+      if ((!c || !c.width) && !fv) throw new Error('Camera is not ready yet.');
+      const src = c && c.width ? c.captureStream(30) : (fv!.srcObject as MediaStream);
+      const tracks = [...src.getVideoTracks()];
       let mic: MediaStream | null = null;
       if (!mute) { try { mic = await navigator.mediaDevices.getUserMedia({ audio: true }); tracks.push(...mic.getAudioTracks()); } catch { mic = null; } }
       const mimeType = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
