@@ -1,6 +1,6 @@
 // Full-screen camera-first create entry: tap = photo, hold = video, upload, Go Live, filters, theme slideshows.
 // WYSIWYG: what the preview shows (incl. front-camera mirroring) is exactly what gets saved.
-import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
+import { useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
@@ -13,7 +13,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { GpuPixelCamera, gpuPixelAvailable, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
+import { GpuPixelCamera, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { CameraBlocked } from '../../components/CameraBlocked';
@@ -28,7 +28,6 @@ const MAX_VIDEO_SECONDS = 180;
 const MIN_VIDEO_MS = 1000;
 const RING_R = 44;
 const RING_C = 2 * Math.PI * RING_R;
-const isWeb = Platform.OS === 'web';
 const themeFor = (cats: string[]) => THEMES_105.find((t) => cats.includes(t.cat))?.id ?? DEFAULT_THEME_ID;
 const THEMES = [
   { key: 'celebrate', name: 'Celebrate', cats: ['ethio_flag'], img: require('../../../assets/themes/theme-celebrate-1.jpg') },
@@ -38,26 +37,6 @@ const THEMES = [
 ];
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Web: the <video> CameraView renders, plus whether its preview is CSS-mirrored. */
-function webPreview(): { video: HTMLVideoElement; mirrored: boolean } | null {
-  if (!isWeb || typeof document === 'undefined') return null;
-  const video = document.querySelector('#create-camera video') as HTMLVideoElement | null;
-  if (!video || !video.videoWidth) return null;
-  return { video, mirrored: getComputedStyle(video).transform.startsWith('matrix(-1') };
-}
-
-/** Full-resolution still that matches the on-screen preview orientation. */
-function captureWeb({ video, mirrored }: { video: HTMLVideoElement; mirrored: boolean }): string {
-  const c = document.createElement('canvas');
-  c.width = video.videoWidth;
-  c.height = video.videoHeight;
-  const ctx = c.getContext('2d');
-  if (!ctx) throw new Error('Canvas is not available.');
-  if (mirrored) { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
-  ctx.drawImage(video, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.95);
-}
 
 export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onClearSound, duet, onClearDuet }: {
   onMedia: (m: CapturedMedia) => void; onLive: () => void; onClose: () => void; sound?: PickedSound | null; onClearSound?: () => void;
@@ -87,7 +66,6 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   const clearSound = () => { if (routeSound) onClearSound?.(); else setFileSound(null); };
   useEffect(() => { try { music.pause(); music.loop = false; } catch { /* noop */ } }, [music]);
   useEffect(() => () => { try { music.pause(); } catch { /* released */ } }, [music]);
-  const cam = useRef<CameraView>(null);
   const [perm, askPerm] = useCameraPermissions();
   const [mic, askMic] = useMicrophonePermissions();
   const [facing, setFacing] = useState<CameraType>('back');
@@ -95,24 +73,18 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   const [timer, setTimer] = useState(0);
   const [count, setCount] = useState(0);
   const levels = levelsOf(useBeauty());
-  const [gpuFailed, setGpuFailed] = useState(false);
   const gpu = useRef<GpuPixelCameraHandle>(null);
-  const useGpu = gpuPixelAvailable && !gpuFailed && !isWeb;
   const [panel, setPanel] = useState<'none' | 'filters' | 'themes'>('none');
   const [mode, setMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');
-  const [camMode, setCamMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');
   const [recording, setRecording] = useState(false);
   const [secs, setSecs] = useState(0);
   const phase = useRef<'idle' | 'starting' | 'rec'>('idle');
   const stopWanted = useRef(false);
   const startedAt = useRef(0);
-  const webRec = useRef<MediaRecorder | null>(null);
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
-  const ready = useRef<(() => void) | null>(null);
   const maxSecs = (): number => (duet && duetDur > 0.5 ? Math.min(MAX_VIDEO_SECONDS, duetDur) : sound && music.duration > 0.5 ? Math.min(MAX_VIDEO_SECONDS, music.duration) : MAX_VIDEO_SECONDS);
   const recLen = (): number => Math.min(maxSecs(), (Date.now() - startedAt.current) / 1000);
 
-  useEffect(() => { if (phase.current === 'idle') setCamMode(mode); }, [mode]);
   useEffect(() => () => { if (tick.current) clearInterval(tick.current); }, []);
 
   const edit = (extra?: MediaEdit): MediaEdit | undefined => {
@@ -129,18 +101,13 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     if (phase.current !== 'idle') return;
     await countdown();
     try {
-      const web = webPreview();
-      if (web) { onMedia({ kind: 'photos', sources: [captureWeb(web)], edit: edit() }); return; }
-      if (useGpu && gpu.current) { onMedia({ kind: 'photos', sources: [await gpu.current.takePicture()], edit: edit() }); return; }
-      if (!cam.current) throw new Error('Camera is not ready yet.');
-      const p = await cam.current.takePictureAsync({ quality: 1, exif: false });
-      if (!p?.uri) throw new Error('No photo was saved.');
-      onMedia({ kind: 'photos', sources: [p.uri], edit: edit() });
+      if (!gpu.current) throw new Error('Camera is not ready yet.');
+      onMedia({ kind: 'photos', sources: [await gpu.current.takePicture()], edit: edit() });
     } catch (e) { notify('Could not take photo', (e as Error).message); }
   };
 
   const finishStop = () => {
-    if (isWeb) { if (webRec.current?.state === 'recording') webRec.current.stop(); } else if (useGpu) gpu.current?.stop(); else cam.current?.stopRecording();
+    gpu.current?.stop();
   };
   const stopRec = () => {
     if (phase.current === 'starting') { stopWanted.current = true; return; }
@@ -160,55 +127,13 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     if (stopWanted.current) stopRec();
   };
 
-  const recordNative = async (hold: boolean) => {
+  const record = async () => {
     if (!silentMic && !mic?.granted && !(await askMic()).granted) throw new Error('Microphone access was denied. Allow it in Settings to record video.');
-    if (useGpu && gpu.current) {
-      const p = gpu.current.record(silentMic, Math.ceil(maxSecs()));
-      begin();
-      const uri = await p;
-      onMedia({ kind: 'video', sources: [uri], edit: edit(silentMic ? { soundDuration: recLen() } : undefined) });
-      return;
-    }
-    if (camMode !== 'video') {
-      const wait = new Promise<void>((res) => { ready.current = res; setTimeout(res, 1500); });
-      setCamMode('video');
-      await wait;
-    }
-    if (!cam.current) throw new Error('Camera is not ready yet.');
-    const p = cam.current.recordAsync({ maxDuration: Math.ceil(maxSecs()) });
+    if (!gpu.current) throw new Error('Camera is not ready yet.');
+    const p = gpu.current.record(silentMic, Math.ceil(maxSecs()));
     begin();
-    const v = await p;
-    const len = recLen();
-    if (hold) setCamMode('picture');
-    if (!v?.uri) throw new Error('No video was saved.');
-    onMedia({ kind: 'video', sources: [v.uri], edit: edit(silentMic ? { soundDuration: len } : undefined) });
-  };
-
-  const recordWeb = async () => {
-    const web = webPreview();
-    const stream = web?.video.srcObject as MediaStream | null | undefined;
-    if (!web || !stream) throw new Error('Camera is not ready yet.');
-    if (typeof MediaRecorder === 'undefined') throw new Error('This browser cannot record video.');
-    const tracks = [...stream.getVideoTracks()];
-    let audio: MediaStream | null = null;
-    try {
-      // With a picked sound the mic is not recorded (playback uses the sound), so there is no echo/overlap.
-      if (!silentMic) { audio = await navigator.mediaDevices.getUserMedia({ audio: true }); tracks.push(...audio.getAudioTracks()); }
-    } catch { notify('Microphone blocked', 'Recording without sound. Allow the microphone to include audio.'); }
-    const mimeType = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
-    const rec = new MediaRecorder(new MediaStream(tracks), { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 8_000_000 });
-    const chunks: Blob[] = [];
-    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-    const done = new Promise<void>((res, rej) => { rec.onstop = () => res(); rec.onerror = () => rej(new Error('Recording failed.')); });
-    webRec.current = rec;
-    rec.start(250);
-    begin();
-    let len = 0;
-    try { await done; len = recLen(); } finally { audio?.getTracks().forEach((t) => t.stop()); webRec.current = null; }
-    const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
-    if (!blob.size) throw new Error('No video was captured.');
-    // The recorder captures the raw stream; flipH reproduces the mirrored preview the user saw.
-    onMedia({ kind: 'video', sources: [URL.createObjectURL(blob)], edit: edit({ ...(web.mirrored ? { flipH: true } : {}), ...(silentMic ? { soundDuration: len } : {}) }) });
+    const uri = await p;
+    onMedia({ kind: 'video', sources: [uri], edit: edit(silentMic ? { soundDuration: recLen() } : undefined) });
   };
 
   const startRec = async (hold: boolean) => {
@@ -219,10 +144,9 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
       for (let i = 0; i < 50 && sound && !music.isLoaded; i++) await sleep(100);
       if (sound && !music.isLoaded) throw new Error("Audio isn't ready yet — tap Retry or pick it again.");
       if (!hold) await countdown();
-      if (isWeb) await recordWeb(); else await recordNative(hold);
+      await record();
     } catch (e) {
       notify('Could not record video', (e as Error).message || 'Please try again.');
-      if (hold) setCamMode('picture');
     } finally {
       if (tick.current) clearInterval(tick.current);
       tick.current = null;
@@ -259,12 +183,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     <View style={s.root}>
       {perm?.granted ? (
 <View nativeID="create-camera" style={StyleSheet.absoluteFill}>
-          {useGpu ? (
-            <GpuPixelCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={flash === 'on'} levels={levels}
-              onError={(m) => { setGpuFailed(true); notify('Beauty camera unavailable', m); }} />
-          ) : <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={camMode === 'video' && flash === 'on'}
-            flash={flash} videoStabilizationMode="off" zoom={0} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
-            onMountError={(e) => notify('Camera error', e.message)} />}
+          <GpuPixelCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={flash === 'on'} levels={levels} />
         </View>
       ) : (
         <View style={s.perm}>
@@ -309,7 +228,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
-        {panel === 'filters' && !recording && <BeautyPanel active={useGpu} onLive={(l) => gpu.current?.setLevels(l)} />}
+        {panel === 'filters' && !recording && <BeautyPanel onLive={(l) => gpu.current?.setLevels(l)} />}
         {panel === 'themes' && !recording && (
           <View>
             <Text style={s.themeH}>Pick a theme, then up to {MAX_THEME_PHOTOS} photos</Text>

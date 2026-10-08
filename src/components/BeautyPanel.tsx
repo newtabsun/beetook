@@ -17,9 +17,8 @@ const ROWS: { k: keyof BeautyLevels; label: string }[] = [
 ];
 
 /** onLive pushes values straight to the native camera while dragging (no re-render). */
-export function BeautyPanel({ active, onLive }: { active: boolean; onLive?: (l: BeautyLevels) => void }) {
+export function BeautyPanel({ onLive }: { onLive?: (l: BeautyLevels) => void }) {
   const st = useBeauty();
-  if (!active) return <Text style={s.note}>Beauty camera is not available on this device — normal camera in use.</Text>;
   const draft = { ...st.custom };
   return (
     <View>
@@ -49,5 +48,4 @@ const s = StyleSheet.create({
   img: { width: 56, height: 56, borderRadius: 12, borderWidth: 2, borderColor: 'transparent' },
   imgOn: { borderColor: colors.primary },
   t: { color: '#fff', fontSize: 11, fontWeight: '700', marginTop: 3 },
-  note: { color: '#fff', fontSize: 12, textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.5)', padding: 8, borderRadius: 10, marginHorizontal: 12 },
 });

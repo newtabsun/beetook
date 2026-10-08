@@ -1,6 +1,6 @@
 // Full-screen Go Live setup: camera preview, title overlay on top, live settings stacked on the right edge,
 // big Go Live button with a 3-2-1 countdown, then the existing createLiveRoom flow.
-import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
+import { useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
@@ -8,7 +8,7 @@ import { Icon, type IconName } from '../../components/Icons';
 import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { GpuPixelCamera, gpuPixelAvailable, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
+import { GpuPixelCamera, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { CameraBlocked } from '../../components/CameraBlocked';
@@ -44,8 +44,6 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [mode, setMode] = useState<'video' | 'audio'>('video');
   const [layout, setLayout] = useState<Layout>('fullscreen');
   const levels = levelsOf(useBeauty());
-  const [gpuFailed, setGpuFailed] = useState(false);
-  const useGpu = gpuPixelAvailable && !gpuFailed;
   const gpu = useRef<GpuPixelCameraHandle>(null);
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);
@@ -92,8 +90,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
     <View style={s.root}>
       {mode === 'video' && perm?.granted ? (
         <View style={StyleSheet.absoluteFill}>
-          {useGpu ? <GpuPixelCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={false} levels={levels} onError={(m) => { setGpuFailed(true); notify('Beauty camera unavailable', m); }} />
-            : <CameraView style={StyleSheet.absoluteFill} facing={facing} mirror={facing === 'front'} />}
+          <GpuPixelCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={false} levels={levels} />
         </View>
       ) : (
         <View style={s.center}>
@@ -127,7 +124,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
-        {panel === 'filters' && <BeautyPanel active={useGpu} onLive={(l) => gpu.current?.setLevels(l)} />}
+        {panel === 'filters' && <BeautyPanel onLive={(l) => gpu.current?.setLevels(l)} />}
         {panel === 'type' && <Chips items={[{ k: 'video' as const, label: 'Video live' }, { k: 'audio' as const, label: 'Audio live' }]} value={mode} onPick={setMode} />}
         {panel === 'layout' && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
