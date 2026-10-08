@@ -1,7 +1,7 @@
 // Shared beauty selection (Create, Go Live, recording, editor round-trips). Persisted in AsyncStorage.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
-import type { BeautyLevels } from '../../modules/beauty-gl';
+import type { BeautyLevels } from '../../modules/gpupixel-camera';
 
 export type BeautyPreset = { id: string; name: string; levels: BeautyLevels | null };
 

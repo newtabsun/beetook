@@ -1,0 +1,22 @@
+package expo.modules.gpupixelcamera
+
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+
+class GpuPixelCameraModule : Module() {
+  override fun definition() = ModuleDefinition {
+    Name("GpuPixelCamera")
+    OnCreate { appContext.reactContext?.let { CrashLog.install(it) } }
+    Function("takeCrashReport") { appContext.reactContext?.let { CrashLog.take(it) } }
+    View(GpuPixelCameraView::class) {
+      Events("onFirstFrame", "onCameraError")
+      Prop("facing") { v: GpuPixelCameraView, f: String -> v.setFacing(f) }
+      Prop("torch") { v: GpuPixelCameraView, t: Boolean -> v.setTorch(t) }
+      AsyncFunction("setLevels") { v: GpuPixelCameraView, s: Double, w: Double -> v.setLevels(s.toFloat(), w.toFloat()) }
+      AsyncFunction("takePicture") { v: GpuPixelCameraView, p: Promise -> v.takePicture(p) }
+      AsyncFunction("startRecording") { v: GpuPixelCameraView, mute: Boolean, max: Double, p: Promise -> v.startRecording(mute, max, p) }
+      AsyncFunction("stopRecording") { v: GpuPixelCameraView -> v.stopRecording() }
+    }
+  }
+}

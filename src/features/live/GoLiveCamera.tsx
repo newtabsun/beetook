@@ -8,7 +8,7 @@ import { Icon, type IconName } from '../../components/Icons';
 import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { BeautyCamera, type BeautyCameraHandle } from '../../../modules/beauty-gl';
+import { BeautyCamera, type BeautyCameraHandle } from '../../../modules/gpupixel-camera';
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { CameraBlocked } from '../../components/CameraBlocked';

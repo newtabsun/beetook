@@ -1,6 +1,6 @@
 // Beauty presets strip (10, horizontal, with thumbnails). Sliders only for "Adjust".
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { BeautyLevels } from '../../modules/beauty-gl';
+import type { BeautyLevels } from '../../modules/gpupixel-camera';
 import { commitCustom, PRESETS, selectPreset, useBeauty } from '../lib/beautyStore';
 import { FastSlider } from './FastSlider';
 import { colors } from '../theme';

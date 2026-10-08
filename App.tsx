@@ -1,3 +1,4 @@
+import { CrashNotice } from './modules/gpupixel-camera/CrashNotice';
 import { setStage } from './src/components/CrashGuard';
 import { DialogHost } from './src/components/DialogHost';
 import { Splash } from './src/components/Splash';
@@ -141,6 +142,7 @@ export default function App() {
         {session.session ? <Main key={session.session.user.id} userId={session.session.user.id} /> : <AuthScreen session={session} />}
         </KeyboardAvoidingView>
         <DialogHost />
+        <CrashNotice />
       </SafeAreaView>
     </SafeAreaProvider>
   );

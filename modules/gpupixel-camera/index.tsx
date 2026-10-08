@@ -1,4 +1,4 @@
-// Zero-copy GPU beauty camera (Android): Camera2 → OES texture → one-pass shader → screen / MediaCodec.
+// GPUPixel beauty camera (Android): Camera2 → GPUPixel BeautyFace (smoothing/whitening) → preview / JPEG / MP4.
 // The only camera. Errors → silent restart ×3, then a Retry button.
 import { forwardRef, useImperativeHandle, useRef, useState, type ComponentType } from 'react';
 import { Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
@@ -16,7 +16,7 @@ type NativeRef = {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let Native: ComponentType<any> | null = null;
-try { Native = requireNativeViewManager('BeautyGl'); } catch { Native = null; }
+try { Native = requireNativeViewManager('GpuPixelCamera'); } catch { Native = null; }
 
 export interface BeautyCameraProps extends ViewProps { facing: 'front' | 'back'; torch: boolean; levels: BeautyLevels }
 
