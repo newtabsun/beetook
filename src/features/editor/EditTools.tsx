@@ -37,8 +37,7 @@ export function BeautyLayer({ v }: { v?: number }) {
 }
 
 export function filterCss(e?: MediaEdit): string {
-  const base = FILTERS.find((f) => f.id === e?.filter)?.css ?? '';
-  return `${base} brightness(${e?.brightness ?? 1}) contrast(${e?.contrast ?? 1}) saturate(${e?.saturation ?? 1})`.trim();
+  return `brightness(${e?.brightness ?? 1}) contrast(${e?.contrast ?? 1}) saturate(${e?.saturation ?? 1})`.trim();
 }
 
 export const TEXT_COLORS = ['#FFFFFF', '#FFA500', '#FF3B30', '#34C759', '#0A84FF', '#000000'];
@@ -59,8 +58,6 @@ export function EditedFrame({ edit, width, height, children, time, editable, ui 
       <View style={[StyleSheet.absoluteFill, { transform: ct } as ViewStyle]}>
         <TransformBox edit={edit} style={{ ...(fr?.style ?? {}), filter: filterCss(edit) } as ViewStyle}>{children}</TransformBox>
       </View>
-      <FilterLayer id={edit?.filter} />
-      <BeautyLayer v={edit?.beauty} />
       {fr?.overlay && <View pointerEvents="none" style={[StyleSheet.absoluteFill, fr.overlay]} />}
       {ui}
       <ObjLayer edit={edit} width={width} height={height} time={time} selected={editable?.selected} onSelect={editable?.onSelect} onMove={editable?.onMove} />

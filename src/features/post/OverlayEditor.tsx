@@ -14,7 +14,7 @@ import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
 import { DEFAULT_THEME_ID, SLIDE_SECONDS, VIDEO_SPEEDS, type MediaEdit } from '../editor/edit';
-import { AdjustPanel, Chip, EditedFrame, FILTERS, FilterPanel, TextPanel } from '../editor/EditTools';
+import { AdjustPanel, Chip, EditedFrame, TextPanel } from '../editor/EditTools';
 import { CropPanel, OverlayPanel, StickersPanel, TransitionPanel, useOverlays } from '../editor/ObjTools';
 import { VideoTimeline } from '../editor/Timeline';
 import { EditedVideo } from '../editor/PostMedia';
@@ -27,12 +27,12 @@ type Tool = 'theme' | 'duration' | 'filters' | 'adjust' | 'trim' | 'crop' | 'fx'
 type ToolDef = { k: Tool; label: string; icon: IconName };
 const PHOTO_TOOLS: ToolDef[] = [
   { k: 'theme', label: 'Themes', icon: 'palette' }, { k: 'audio', label: 'Audio', icon: 'music' }, { k: 'duration', label: 'Timing', icon: 'wand' },
-  { k: 'filters', label: 'Filters', icon: 'sparkles' }, { k: 'adjust', label: 'Adjust', icon: 'sliders' },
+  { k: 'adjust', label: 'Adjust', icon: 'sliders' },
   { k: 'crop', label: 'Crop', icon: 'crop' }, { k: 'text', label: 'Text', icon: 'type' },
   { k: 'stickers', label: 'Stickers', icon: 'smile' }, { k: 'overlay', label: 'Overlay', icon: 'layers' },
 ];
 const VIDEO_TOOLS: ToolDef[] = [
-  { k: 'filters', label: 'Filters', icon: 'sparkles' }, { k: 'adjust', label: 'Adjust', icon: 'sliders' },
+  { k: 'adjust', label: 'Adjust', icon: 'sliders' },
   { k: 'trim', label: 'Edit', icon: 'scissors' }, { k: 'crop', label: 'Crop', icon: 'crop' },
   { k: 'fx', label: 'Transition', icon: 'wand' }, { k: 'speed', label: 'Speed', icon: 'gauge' },
   { k: 'text', label: 'Text', icon: 'type' }, { k: 'stickers', label: 'Stickers', icon: 'smile' },
@@ -205,11 +205,6 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
       flash(`Speed ${SPEED_STEPS[n]}x`);
       return;
     }
-    if (Math.abs(dx) < 70) return;
-    const i = Math.max(0, FILTERS.findIndex((f) => f.id === (edit.filter ?? 'none')));
-    const n = FILTERS[(i + (dx < 0 ? 1 : -1) + FILTERS.length) % FILTERS.length];
-    set({ filter: n.id });
-    flash(n.name);
   };
 
   const opts = post.options ?? DEFAULT_PUBLISH_OPTIONS;
@@ -287,7 +282,6 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
                 )} />
             </>)}
             {tool === 'duration' && <View style={st.row}>{SLIDE_SECONDS.map((sec) => <Chip key={sec} on={edit.seconds === sec} label={`${sec}s / photo`} onPress={() => set({ seconds: sec })} />)}</View>}
-            {tool === 'filters' && <FilterPanel edit={edit} set={set} />}
             {tool === 'adjust' && <AdjustPanel edit={edit} set={set} />}
             {tool === 'crop' && <CropPanel edit={edit} set={set} isVideo={isVideo} frame={{ w: W, h: H }} />}
             {tool === 'text' && <TextPanel edit={edit} set={set} />}

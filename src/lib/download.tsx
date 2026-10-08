@@ -9,7 +9,6 @@ const ml = (): typeof MediaLibraryT => require('expo-media-library');
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { openMediaUri, renderSlideshow, renderVideoStrict as renderVideo, saveToMediaStore } from '../../modules/media-compress';
-import { colorSpecOf } from '../features/editor/motion';
 import type { Post } from './api';
 import { notify } from './notify';
 import { supabase } from './supabase';
@@ -120,7 +119,7 @@ async function downloadPhotos(p: Post, isCancelled: () => boolean, files: string
   if (local.length === 1 && !sound) { set({ label: 'Saving', pct: 99 }); await saveToGallery(local[0]); return; }
   if (Platform.OS !== 'android') throw new Error('Slideshows can be downloaded in the Android app');
   set({ label: 'Making video', pct: 50 });
-  const c = colorSpecOf(e?.filter, { brightness: e?.brightness, contrast: e?.contrast, saturation: e?.saturation });
+  const c = undefined;
   const mp4 = await renderSlideshow(local, { seconds: Math.max(0.3, e?.seconds ?? 2), soundUrl: sound, soundVolume: e?.soundVolume, color: c })
     .catch(async (er) => { notify('Slideshow: retrying without filter', (er as Error).message.slice(0, 120)); return renderSlideshow(local, { seconds: Math.max(0.3, e?.seconds ?? 2), soundUrl: sound, soundVolume: e?.soundVolume }); })
     .catch((er) => { throw new Error(`Render: ${(er as Error).message}`); });

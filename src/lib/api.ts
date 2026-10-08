@@ -5,7 +5,6 @@ import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
 import { compressVideo, renderSlideshow, renderVideo } from '../../modules/media-compress';
-import { colorSpecOf, skinOf } from '../features/editor/motion';
 
 export const PAGE = 8;
 
@@ -223,9 +222,9 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
     if (p.kind === 'video' && mode === 'publish' && !/^https?:/.test(s)) {
       // Android: on-device Media3 mux of segments/speed/sound into one MP4 (falls back to compression only).
       const e = p.edit;
-      const color = e && !e.duet ? colorSpecOf(e.filter, e) : null;
-      const beauty = e && !e.duet && e.beauty ? e.beauty : 0;
-      const skin = e && !e.duet ? skinOf(e.filter) : null;
+      const color = null;
+      const beauty = 0;
+      const skin = null;
       const needsMux = !!e && !e.duet && (!!color || !!skin || beauty > 0 || !!e.segments?.length || e.trimStart || e.trimEnd || (e.speed && e.speed !== 1) || !!e.soundUrl || e.muted);
       const muxed = needsMux && e ? await renderVideo(s, {
         segments: e.segments?.length ? e.segments : (e.trimStart || e.trimEnd) ? [{ s: e.trimStart ?? 0, e: e.trimEnd ?? 1e6 }] : undefined,
@@ -253,7 +252,7 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   // T32: bake the download file at post time (one MP4 with picture + final audio). Never blocks posting.
   if (Platform.OS === 'android' && mode === 'publish' && p.kind === 'photos' && edit?.soundUrl && !edit.muted) {
     try {
-      const mp4 = await renderSlideshow(p.sources, { seconds: Math.max(0.3, edit.seconds ?? 2), soundUrl: edit.soundUrl, soundVolume: edit.soundVolume, color: colorSpecOf(edit.filter, edit) });
+      const mp4 = await renderSlideshow(p.sources, { seconds: Math.max(0.3, edit.seconds ?? 2), soundUrl: edit.soundUrl, soundVolume: edit.soundVolume });
       edit = { ...edit, dlUid: await uploadToStream(mp4) };
     } catch { /* download falls back to the on-device path */ }
   }

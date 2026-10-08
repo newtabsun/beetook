@@ -13,9 +13,8 @@ import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { BeautyLayer, FILTERS, FilterLayer } from '../editor/EditTools';
-import { DEFAULT_FILTER } from '../editor/motion';
-import { ThinSlider } from '../../components/ThinSlider';
+import { DEFAULT_BEAUTY, GpuPixelCamera, gpuPixelAvailable, type BeautyLevels, type GpuPixelCameraHandle } from '../../../modules/gpupixel-camera';
+import { BeautySliders } from '../../components/BeautySliders';
 import { DEFAULT_THEME_ID, type MediaEdit } from '../editor/edit';
 import { THEMES_105 } from '../editor/themes105';
 import type { PostDraft } from './usePosts';
@@ -93,8 +92,10 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   const [flash, setFlash] = useState<'off' | 'on' | 'auto'>('off');
   const [timer, setTimer] = useState(0);
   const [count, setCount] = useState(0);
-  const [filter, setFilter] = useState(DEFAULT_FILTER);
-  const [beauty, setBeauty] = useState(0.7);
+  const [levels, setLevels] = useState<BeautyLevels>(DEFAULT_BEAUTY);
+  const [gpuFailed, setGpuFailed] = useState(false);
+  const gpu = useRef<GpuPixelCameraHandle>(null);
+  const useGpu = gpuPixelAvailable && !gpuFailed && !isWeb;
   const [panel, setPanel] = useState<'none' | 'filters' | 'themes'>('none');
   const [mode, setMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');
   const [camMode, setCamMode] = useState<'picture' | 'video'>(duet ? 'video' : 'picture');
@@ -113,7 +114,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   useEffect(() => () => { if (tick.current) clearInterval(tick.current); }, []);
 
   const edit = (extra?: MediaEdit): MediaEdit | undefined => {
-    const e = { ...(filter !== 'none' ? { filter } : {}), ...(beauty > 0 ? { beauty } : {}), ...(sound && !duet ? { ...(sound.id ? { soundId: sound.id } : { mix: true, muted: true }), soundUrl: sound.url, soundTitle: sound.title } : {}),
+    const e = { ...(sound && !duet ? { ...(sound.id ? { soundId: sound.id } : { mix: true, muted: true }), soundUrl: sound.url, soundTitle: sound.title } : {}),
       ...(duet ? { duet: { ...duet, ...duetLayout }, ...(duet.soundId ? { soundId: duet.soundId } : {}) } : {}), ...extra };
     return Object.keys(e).length ? e : undefined;
   };
@@ -128,6 +129,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     try {
       const web = webPreview();
       if (web) { onMedia({ kind: 'photos', sources: [captureWeb(web)], edit: edit() }); return; }
+      if (useGpu && gpu.current) { onMedia({ kind: 'photos', sources: [await gpu.current.takePicture()], edit: edit() }); return; }
       if (!cam.current) throw new Error('Camera is not ready yet.');
       const p = await cam.current.takePictureAsync({ quality: 1, exif: false });
       if (!p?.uri) throw new Error('No photo was saved.');
@@ -136,7 +138,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   };
 
   const finishStop = () => {
-    if (isWeb) { if (webRec.current?.state === 'recording') webRec.current.stop(); } else cam.current?.stopRecording();
+    if (isWeb) { if (webRec.current?.state === 'recording') webRec.current.stop(); } else if (useGpu) gpu.current?.stop(); else cam.current?.stopRecording();
   };
   const stopRec = () => {
     if (phase.current === 'starting') { stopWanted.current = true; return; }
@@ -158,6 +160,13 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
 
   const recordNative = async (hold: boolean) => {
     if (!silentMic && !mic?.granted && !(await askMic()).granted) throw new Error('Microphone access was denied. Allow it in Settings to record video.');
+    if (useGpu && gpu.current) {
+      const p = gpu.current.record(silentMic, Math.ceil(maxSecs()));
+      begin();
+      const uri = await p;
+      onMedia({ kind: 'video', sources: [uri], edit: edit(silentMic ? { soundDuration: recLen() } : undefined) });
+      return;
+    }
     if (camMode !== 'video') {
       const wait = new Promise<void>((res) => { ready.current = res; setTimeout(res, 1500); });
       setCamMode('video');
@@ -237,7 +246,6 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     onMedia({ kind: 'photos', sources: r.assets.slice(0, MAX_THEME_PHOTOS).map((a) => a.uri), edit: edit({ themeId: themeFor(t.cats), seconds: 2 }) });
   };
 
-  const css = FILTERS.find((f) => f.id === filter)?.css;
   const Side = ({ icon, label, on, onPress, onLongPress }: { icon: IconName; label: string; on?: boolean; onPress: () => void; onLongPress?: () => void }) => (
     <Pressable accessibilityLabel={label} onPress={onPress} onLongPress={onLongPress} style={s.side} disabled={recording && label !== 'Flash'}>
       <View style={[s.sideIc, on && { backgroundColor: colors.primary }]}><Icon name={icon} size={20} color={on ? '#000' : '#fff'} /></View>
@@ -248,12 +256,13 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   return (
     <View style={s.root}>
       {perm?.granted ? (
-<View nativeID="create-camera" style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
-          <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={camMode === 'video' && flash === 'on'}
+<View nativeID="create-camera" style={StyleSheet.absoluteFill}>
+          {useGpu ? (
+            <GpuPixelCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={flash === 'on'} levels={levels}
+              onError={(m) => { setGpuFailed(true); notify('Beauty camera unavailable', m); }} />
+          ) : <CameraView ref={cam} mute={silentMic} style={StyleSheet.absoluteFill} facing={facing} mode={camMode} enableTorch={camMode === 'video' && flash === 'on'}
             flash={flash} videoStabilizationMode="off" zoom={0} mirror={facing === 'front'} onCameraReady={() => { ready.current?.(); ready.current = null; }}
-            onMountError={(e) => notify('Camera error', e.message)} />
-          <FilterLayer id={filter} />
-          <BeautyLayer v={beauty} />
+            onMountError={(e) => notify('Camera error', e.message)} />}
         </View>
       ) : (
         <View style={s.perm}>
@@ -291,25 +300,14 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
         <Side icon="rotateR" label="Flip" onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))} />
         <Side icon={flash === 'off' ? 'flashOff' : 'flash'} label={flash === 'auto' ? 'Auto' : flash === 'on' ? 'Flash on' : 'Flash off'} on={flash !== 'off'} onPress={() => setFlash((v) => (v === 'off' ? 'on' : v === 'on' ? 'auto' : 'off'))} />
         <Side icon="clock" label={timer ? `${timer}s` : 'Timer'} on={!!timer} onPress={() => setTimer((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))} />
-        <Side icon="sparkles" label="Filters" on={panel === 'filters'} onPress={() => setPanel((p) => (p === 'filters' ? 'none' : 'filters'))} />
+        <Side icon="sparkles" label="Beauty" on={panel === 'filters'} onPress={() => setPanel((p) => (p === 'filters' ? 'none' : 'filters'))} />
         {!duet && <Side icon="music" label={audioBusy ? 'Uploading' : sound ? (musicReady ? 'Audio ✓' : 'Loading') : 'Audio'} on={!!sound} onPress={() => (audioBusy ? undefined : void pickAudio())} />}
       </View>
 
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
-        {panel === 'filters' && !recording && (
-          <ThinSlider value={beauty} onChange={setBeauty} />
-        )}
-        {panel === 'filters' && !recording && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
-            {FILTERS.map((f) => (
-              <Pressable key={f.id} onPress={() => setFilter(f.id)} style={[s.chip, filter === f.id && s.chipOn]}>
-                <Text style={[s.chipT, filter === f.id && { color: '#000' }]}>{f.name}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        )}
+        {panel === 'filters' && !recording && <BeautySliders levels={levels} onChange={setLevels} active={useGpu} />}
         {panel === 'themes' && !recording && (
           <View>
             <Text style={s.themeH}>Pick a theme, then up to {MAX_THEME_PHOTOS} photos</Text>

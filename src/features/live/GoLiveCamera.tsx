@@ -8,9 +8,8 @@ import { Icon, type IconName } from '../../components/Icons';
 import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
-import { BeautyLayer, FILTERS, FilterLayer } from '../editor/EditTools';
-import { DEFAULT_FILTER } from '../editor/motion';
-import { ThinSlider } from '../../components/ThinSlider';
+import { DEFAULT_BEAUTY, GpuPixelCamera, gpuPixelAvailable, type BeautyLevels } from '../../../modules/gpupixel-camera';
+import { BeautySliders } from '../../components/BeautySliders';
 
 type Layout = 'fullscreen' | 'seats' | 'seats2';
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'category';
@@ -42,8 +41,9 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [cover, setCover] = useState<string>();
   const [mode, setMode] = useState<'video' | 'audio'>('video');
   const [layout, setLayout] = useState<Layout>('fullscreen');
-  const [filter, setFilter] = useState(DEFAULT_FILTER);
-  const [beauty, setBeauty] = useState(0.7);
+  const [levels, setLevels] = useState<BeautyLevels>(DEFAULT_BEAUTY);
+  const [gpuFailed, setGpuFailed] = useState(false);
+  const useGpu = gpuPixelAvailable && !gpuFailed;
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -69,7 +69,6 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
     setBusy(false);
   };
 
-  const css = FILTERS.find((f) => f.id === filter)?.css;
   const Side = ({ icon, label, on, onPress }: { icon: IconName; label: string; on?: boolean; onPress: () => void }) => (
     <Pressable accessibilityLabel={label} onPress={onPress} disabled={busy} style={s.side}>
       <View style={[s.sideIc, on && { backgroundColor: colors.primary }]}><Icon name={icon} size={20} color={on ? '#000' : '#fff'} /></View>
@@ -89,10 +88,9 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   return (
     <View style={s.root}>
       {mode === 'video' && perm?.granted ? (
-        <View style={[StyleSheet.absoluteFill, css ? ({ filter: css } as ViewStyle) : null]}>
-          <CameraView style={StyleSheet.absoluteFill} facing={facing} mirror={facing === 'front'} />
-          <FilterLayer id={filter} />
-          <BeautyLayer v={beauty} />
+        <View style={StyleSheet.absoluteFill}>
+          {useGpu ? <GpuPixelCamera style={StyleSheet.absoluteFill} facing={facing} torch={false} levels={levels} onError={(m) => { setGpuFailed(true); notify('Beauty camera unavailable', m); }} />
+            : <CameraView style={StyleSheet.absoluteFill} facing={facing} mirror={facing === 'front'} />}
         </View>
       ) : (
         <View style={s.center}>
@@ -117,7 +115,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
 
       <View style={s.rail}>
         <Side icon="rotateR" label="Flip" onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))} />
-        <Side icon="sparkles" label="Filters" on={panel === 'filters'} onPress={() => toggle('filters')} />
+        <Side icon="sparkles" label="Beauty" on={panel === 'filters'} onPress={() => toggle('filters')} />
         <Side icon={mode === 'video' ? 'video' : 'mic'} label={mode === 'video' ? 'Video' : 'Audio'} on={panel === 'type'} onPress={() => toggle('type')} />
         <Side icon="grid" label="Layout" on={panel === 'layout'} onPress={() => toggle('layout')} />
         <Side icon="music" label={cat} on={panel === 'category'} onPress={() => toggle('category')} />
@@ -126,8 +124,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
-        {panel === 'filters' && <ThinSlider value={beauty} onChange={setBeauty} />}
-        {panel === 'filters' && <Chips items={FILTERS.map((f) => ({ k: f.id, label: f.name }))} value={filter} onPick={setFilter} />}
+        {panel === 'filters' && <BeautySliders levels={levels} onChange={setLevels} active={useGpu} />}
         {panel === 'type' && <Chips items={[{ k: 'video' as const, label: 'Video live' }, { k: 'audio' as const, label: 'Audio live' }]} value={mode} onPick={setMode} />}
         {panel === 'layout' && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
