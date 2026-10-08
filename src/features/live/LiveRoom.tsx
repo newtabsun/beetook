@@ -16,15 +16,18 @@ import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
 import { CarRacingScreen } from '../games/CarRacingScreen';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { useCameraPermissions } from 'expo-camera';
+import { BeautyCamera } from '../../../modules/gpupixel-camera';
+import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { useSpeaking } from './useSpeaking';
 
 /** Host's live camera preview for fullscreen video lives. */
 function HostCamera() {
   const [perm, request] = useCameraPermissions();
   useEffect(() => { if (perm && !perm.granted && perm.canAskAgain) void request(); }, [perm, request]);
+  const levels = levelsOf(useBeauty());
   if (!perm?.granted) return null;
-  return <CameraView style={StyleSheet.absoluteFill} facing="front" mirror />;
+  return <BeautyCamera style={StyleSheet.absoluteFill} facing="front" torch={false} levels={levels} />;
 }
 
 const OR = colors.primary;

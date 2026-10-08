@@ -44,10 +44,6 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
   private val onCameraError by EventDispatcher()
 
   private val texture = TextureView(context).also { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); it.surfaceTextureListener = this }
-  private val camThread = HandlerThread("gpupixel-cam").apply { start() }
-  private val workThread = HandlerThread("gpupixel-work").apply { start() }
-  private val cam = Handler(camThread.looper)
-  private val work = Handler(workThread.looper)
 
   private var facing = "front"
   private var torch = false
@@ -63,12 +59,6 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
   private var sensor = 0
   private var front = true
 
-  // Worker-owned state.
-  private var source: GPUPixelSourceRawData? = null
-  private var beauty: GPUPixelFilter? = null
-  private var raw: GPUPixelSinkRawData? = null
-  private var appliedS = -1f
-  private var appliedW = -1f
   private var bitmap: Bitmap? = null
   private var firstSent = false
   private var photo: Promise? = null
@@ -96,32 +86,25 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     if (alive) return
     if (!granted(Manifest.permission.CAMERA)) { fail("Camera permission is required."); return }
     alive = true
-    CrashLog.stage(context, "init")
-    work.post {
-      try {
-        GPUPixel.Init(context.applicationContext)
-        source = GPUPixelSourceRawData.Create()
-        beauty = GPUPixelFilter.Create(GPUPixelFilter.BEAUTY_FACE_FILTER)
-        raw = GPUPixelSinkRawData.Create()
-        source!!.AddSink(beauty!!); beauty!!.AddSink(raw!!)
-        CrashLog.stage(context, "init ok")
-      } catch (t: Throwable) { fail("GPUPixel init failed: ${t.message}"); return@post }
-      cam.post { openCamera() }
-    }
+    owner = this
+    CrashLog.stage(context, "start (pipeline ${if (source != null) "warm" else "cold"})")
+    // Camera open and GPUPixel init run in parallel; frames are dropped until the pipeline exists.
+    work.post { ensurePipeline(context) }
+    cam.post { openCamera() }
   }
 
+  /** The GPUPixel pipeline is shared and never destroyed, so no Destroy can race an in-flight frame. */
   private fun stop() {
     if (!alive) return
     alive = false
+    if (owner === this) owner = null
+    CrashLog.stage(context, "stop/release")
     cam.post { closeCamera() }
     work.post {
       finishRecording()
       photo?.reject("E_CAMERA", "Camera closed", null); photo = null
-      try { source?.Destroy() } catch (_: Throwable) {}
-      try { beauty?.Destroy() } catch (_: Throwable) {}
-      try { raw?.Destroy() } catch (_: Throwable) {}
-      source = null; beauty = null; raw = null; CrashLog.clearStage(context); appliedS = -1f; appliedW = -1f
       bitmap?.recycle(); bitmap = null; firstSent = false
+      if (owner == null) CrashLog.clearStage(context)
     }
   }
 
@@ -140,7 +123,7 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
       val sizes = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(ImageFormat.YUV_420_888)
       val size = sizes.filter { it.width * 9 == it.height * 16 && it.width <= 1280 }.maxByOrNull { it.width }
         ?: sizes.minByOrNull { Math.abs(it.width * it.height - 1280 * 720) }!!
-      val r = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
+      val r = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
       r.setOnImageAvailableListener({ onImage(it) }, cam)
       reader = r
       mgr.openCamera(id, object : CameraDevice.StateCallback() {
@@ -155,6 +138,9 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
               request = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                 addTarget(r.surface)
                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(30, 30))
+                set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST)
+                set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
               }
               applyRequest()
             }
@@ -185,13 +171,15 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
   /** Latest frame only: if the worker is still busy, this frame is dropped (no queue). */
   private fun onImage(r: ImageReader) {
     val img = try { r.acquireLatestImage() } catch (_: Throwable) { null } ?: return
-    if (!alive || !busy.compareAndSet(false, true)) { img.close(); return }
+    if (!alive || owner !== this || source == null || !busy.compareAndSet(false, true)) { img.close(); return }
+    val t0 = System.nanoTime()
     val w = img.width; val h = img.height
     val rgba = try { GPUPixel.YUV_420_888toRGBA(img) } catch (_: Throwable) { null } finally { img.close() }
     if (rgba == null) { busy.set(false); return }
     val rot = rotation(sensor, displayRotation(), front)
     val mirror = front
-    work.post { try { process(rgba, w, h, rot, mirror) } catch (t: Throwable) { fail("Frame failed: ${t.message}") } finally { busy.set(false) } }
+    val tConv = System.nanoTime()
+    work.post { try { process(rgba, w, h, rot, mirror, t0, tConv) } catch (t: Throwable) { fail("Frame failed: ${t.message}") } finally { busy.set(false) } }
   }
 
   /** Chain is fixed (source → beauty → raw, as in vC33). None = both properties 0. Worker thread only. */
@@ -203,8 +191,9 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     appliedS = smoothing; appliedW = whitening
   }
 
-  private fun process(rgba: ByteArray, w: Int, h: Int, rot: Int, mirror: Boolean) {
-    if (!alive) return
+  private fun process(rgba: ByteArray, w: Int, h: Int, rot: Int, mirror: Boolean, t0: Long, tConv: Long) {
+    if (!alive || owner !== this) return
+    val tStart = System.nanoTime()
     val src = source ?: return; val sink = raw ?: return
     syncFilter()
     val data = if (rot == 0) rgba else GPUPixel.rotateRgbaImage(rgba, w, h, rot)
@@ -223,6 +212,7 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     drawPreview(bmp, mirror)
     recorder?.frame(buf, bw, bh)
     photo?.let { p -> photo = null; savePhoto(bmp, mirror, p) }
+    stats.add(tConv - t0, tStart - tConv, System.nanoTime() - tStart)
     if (!firstSent) { firstSent = true; CrashLog.stage(context, "first frame ${bw}x${bh} rot=$rot"); post { onFirstFrame(mapOf("width" to bw, "height" to bh)) } }
   }
 
@@ -286,6 +276,43 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   companion object {
+    // One worker + one camera thread for ALL view instances: GPUPixel calls and camera open/close are serialized.
+    private val work = Handler(HandlerThread("gpupixel-work").apply { start() }.looper)
+    private val cam = Handler(HandlerThread("gpupixel-cam").apply { start() }.looper)
+    @Volatile private var owner: GpuPixelCameraView? = null
+    // Worker-owned shared pipeline: source → BeautyFace → raw (created once, never destroyed).
+    @Volatile private var source: GPUPixelSourceRawData? = null
+    private var beauty: GPUPixelFilter? = null
+    private var raw: GPUPixelSinkRawData? = null
+    private var appliedS = -1f
+    private var appliedW = -1f
+    private val stats = Stats()
+
+    private fun ensurePipeline(ctx: Context) {
+      if (source != null) return
+      try {
+        val t = System.nanoTime()
+        GPUPixel.Init(ctx.applicationContext)
+        val b = GPUPixelFilter.Create(GPUPixelFilter.BEAUTY_FACE_FILTER); val o = GPUPixelSinkRawData.Create()
+        val s = GPUPixelSourceRawData.Create()
+        s.AddSink(b); b.AddSink(o)
+        beauty = b; raw = o; appliedS = -1f; appliedW = -1f; source = s
+        android.util.Log.i("GpuPixelCam", "pipeline init ${(System.nanoTime() - t) / 1_000_000} ms")
+      } catch (t: Throwable) { android.util.Log.e("GpuPixelCam", "init", t) }
+    }
+
+    /** Background pre-warm (app start) so the first camera open skips GPUPixel init. */
+    fun prewarm(ctx: Context) { work.post { ensurePipeline(ctx) } }
+
+    /** Per-stage timings, logged every 90 frames: adb logcat -s GpuPixelCam. */
+    private class Stats {
+      private var n = 0; private var a = 0L; private var q = 0L; private var p = 0L
+      fun add(conv: Long, queue: Long, proc: Long) {
+        n++; a += conv; q += queue; p += proc
+        if (n == 90) { android.util.Log.i("GpuPixelCam", "avg ms convert=${a / n / 1_000_000.0} queue=${q / n / 1_000_000.0} beauty+draw=${p / n / 1_000_000.0}"); n = 0; a = 0; q = 0; p = 0 }
+      }
+    }
+
     /** Stronger than vC33 (linear): ×1.25 with a slight ease-in, so 0.8 already hits the GPUPixel max of 1.0. */
     fun smoothCurve(s: Float): Float = if (s <= 0f) 0f else minOf(1f, 1.25f * Math.pow(s.toDouble(), 0.9).toFloat())
 

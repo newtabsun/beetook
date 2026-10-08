@@ -7,7 +7,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class GpuPixelCameraModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GpuPixelCamera")
-    OnCreate { appContext.reactContext?.let { CrashLog.install(it) } }
+    OnCreate { appContext.reactContext?.let { CrashLog.install(it); GpuPixelCameraView.prewarm(it) } }
     Function("takeCrashReport") { appContext.reactContext?.let { CrashLog.take(it) } }
     View(GpuPixelCameraView::class) {
       Events("onFirstFrame", "onCameraError")
