@@ -67,7 +67,7 @@ class Recorder(private val file: File, private val w: Int, private val h: Int, p
   /** Called on the camera thread; drops the frame if the previous one is still being drawn. */
   fun frame(rgba: ByteArray, fw: Int, fh: Int) {
     if (!running || fw < w || fh < h || !busy.compareAndSet(false, true)) return
-    drawer.execute {
+    try { drawer.execute {
       try {
         if (fw == w) bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgba, 0, w * h * 4))
         else copyCropped(rgba, fw)
@@ -76,7 +76,7 @@ class Recorder(private val file: File, private val w: Int, private val h: Int, p
         c.drawBitmap(bitmap, null, Rect(0, 0, w, h), PAINT)
         surface.unlockCanvasAndPost(c)
       } catch (_: Throwable) { } finally { busy.set(false) }
-    }
+    } } catch (_: Throwable) { busy.set(false) }
   }
 
   private fun copyCropped(rgba: ByteArray, fw: Int) {
@@ -148,13 +148,14 @@ class Recorder(private val file: File, private val w: Int, private val h: Int, p
   fun finish(): File {
     running = false
     drawer.shutdown()
-    try { drawer.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Throwable) { }
+    // Wait for the last draw so the encoder Surface/bitmap are never released under it.
+    val idle = try { drawer.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Throwable) { false }
     try { video.signalEndOfInputStream() } catch (_: Throwable) { }
     threads.forEach { it.join(4000) }
     try { audioRec?.stop() } catch (_: Throwable) { }
     audioRec?.release()
     listOfNotNull(video, audio).forEach { c -> try { c.stop() } catch (_: Throwable) { }; c.release() }
-    surface.release(); bitmap.recycle()
+    if (idle) { surface.release(); bitmap.recycle() }
     val ok = synchronized(this) { started && t0 >= 0 }
     try { if (started) muxer.stop() } finally { muxer.release() }
     if (!ok) throw IllegalStateException("No video frames were recorded")

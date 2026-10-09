@@ -50,6 +50,10 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
   @Volatile private var smoothing = 0f
   @Volatile private var whitening = 0f
   @Volatile private var alive = false
+  @Volatile private var surfaceOk = false
+  /** Bumped on every open/close; camera callbacks from an older generation are ignored and closed. */
+  private var gen = 0
+  private val id = ++ids
   private val busy = AtomicBoolean(false)
 
   private var device: CameraDevice? = null
@@ -69,13 +73,19 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
   private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
   private val m = Matrix()
 
-  fun setFacing(f: String) { if (f != facing) { facing = f; if (alive) cam.post { closeCamera(); openCamera() } } }
+  fun setFacing(f: String) { if (f != facing) { facing = f; if (alive) cam.post { if (alive) { closeCamera(); openCamera() } } } }
   fun setTorch(t: Boolean) { torch = t; cam.post { applyRequest() } }
   fun setLevels(s: Float, w: Float) { smoothing = s.coerceIn(0f, 1f); whitening = w.coerceIn(0f, 1f) }
 
-  override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { start() }
+  override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { surfaceOk = true; start() }
   override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-  override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { stop(); return true }
+  /** Returning false: the SurfaceTexture is released on the worker AFTER any in-flight lockCanvas/draw finishes. */
+  override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+    surfaceOk = false
+    stop()
+    work.post { try { st.release() } catch (_: Throwable) { } }
+    return false
+  }
   override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
 
   override fun onDetachedFromWindow() { super.onDetachedFromWindow(); stop() }
@@ -86,11 +96,13 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     if (alive) return
     if (!granted(Manifest.permission.CAMERA)) { fail("Camera permission is required."); return }
     alive = true
+    val prev = owner
     owner = this
     CrashLog.stage(context, "start (pipeline ${if (source != null) "warm" else "cold"})")
     // Camera open and GPUPixel init run in parallel; frames are dropped until the pipeline exists.
     work.post { ensurePipeline(context) }
-    cam.post { openCamera() }
+    // Single owner: the previous view's device is closed first; openCamera then waits for its onClosed.
+    cam.post { if (prev != null && prev !== this) prev.closeCamera(); if (alive && owner === this) openCamera() }
   }
 
   /** The GPUPixel pipeline is shared and never destroyed, so no Destroy can race an in-flight frame. */
@@ -98,8 +110,8 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     if (!alive) return
     alive = false
     if (owner === this) owner = null
-    CrashLog.stage(context, "stop/release")
-    cam.post { closeCamera() }
+    CrashLog.stage(context, "stop view=$id")
+    cam.post { if (pendingOpen === this) pendingOpen = null; closeCamera() }
     work.post {
       finishRecording()
       photo?.reject("E_CAMERA", "Camera closed", null); photo = null
@@ -112,43 +124,52 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
 
   private fun openCamera() {
     if (!alive) return
-    CrashLog.stage(context, "open camera ($facing)")
+    if (owner !== this) return
+    if (closing > 0) { pendingOpen = this; return } // previous device still closing → open in onClosed
+    val g = ++gen
+    CrashLog.stage(context, "open camera ($facing) view=$id gen=$g")
     try {
       val mgr = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
       val want = if (facing == "back") CameraCharacteristics.LENS_FACING_BACK else CameraCharacteristics.LENS_FACING_FRONT
-      val id = mgr.cameraIdList.firstOrNull { mgr.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == want } ?: mgr.cameraIdList.first()
-      val ch = mgr.getCameraCharacteristics(id)
+      val camId = mgr.cameraIdList.firstOrNull { mgr.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == want } ?: mgr.cameraIdList.first()
+      val ch = mgr.getCameraCharacteristics(camId)
       sensor = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
       front = ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
       val sizes = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(ImageFormat.YUV_420_888)
       val size = sizes.filter { it.width * 9 == it.height * 16 && it.width <= 1280 }.maxByOrNull { it.width }
         ?: sizes.minByOrNull { Math.abs(it.width * it.height - 1280 * 720) }!!
       val r = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
-      r.setOnImageAvailableListener({ onImage(it) }, cam)
+      r.setOnImageAvailableListener({ if (g == gen && reader === it) onImage(it) }, cam)
       reader = r
-      mgr.openCamera(id, object : CameraDevice.StateCallback() {
+      mgr.openCamera(camId, object : CameraDevice.StateCallback() {
         override fun onOpened(d: CameraDevice) {
-          if (!alive) { d.close(); return }
+          if (!alive || g != gen) { closeDevice(d); return }
           device = d
-          @Suppress("DEPRECATION")
-          d.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
-            override fun onConfigured(s: CameraCaptureSession) {
-              if (!alive) { s.close(); return }
-              session = s
-              request = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                addTarget(r.surface)
-                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(30, 30))
-                set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST)
-                set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
+          try {
+            @Suppress("DEPRECATION")
+            d.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
+              override fun onConfigured(s: CameraCaptureSession) {
+                if (!alive || g != gen) { try { s.close() } catch (_: Throwable) {}; return }
+                session = s
+                try {
+                  request = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                    addTarget(r.surface)
+                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(30, 30))
+                    set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST)
+                    set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
+                  }
+                  applyRequest()
+                  CrashLog.stage(context, "session ok view=$id gen=$g")
+                } catch (t: Throwable) { if (g == gen) fail("Camera request: ${t.message}") }
               }
-              applyRequest()
-            }
-            override fun onConfigureFailed(s: CameraCaptureSession) { fail("Camera session failed") }
-          }, cam)
+              override fun onConfigureFailed(s: CameraCaptureSession) { if (g == gen) fail("Camera session failed") }
+            }, cam)
+          } catch (t: Throwable) { if (g == gen) fail("Camera session: ${t.message}") }
         }
-        override fun onDisconnected(d: CameraDevice) { d.close(); if (device === d) device = null }
-        override fun onError(d: CameraDevice, e: Int) { d.close(); if (device === d) device = null; fail("Camera error $e") }
+        override fun onClosed(d: CameraDevice) { onDeviceClosed() }
+        override fun onDisconnected(d: CameraDevice) { if (device === d) { closeCamera() } else closeDevice(d); if (g == gen && alive) fail("Camera disconnected") }
+        override fun onError(d: CameraDevice, e: Int) { if (device === d) { closeCamera() } else closeDevice(d); if (g == gen && alive) fail("Camera error $e") }
       }, cam)
     } catch (t: Throwable) { fail("Camera open failed: ${t.message}") }
   }
@@ -161,15 +182,25 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     } catch (_: Throwable) {}
   }
 
+  /** Camera thread only. Invalidates callbacks first, stops frames, then closes session → device → reader. */
   private fun closeCamera() {
+    gen++
+    try { reader?.setOnImageAvailableListener(null, null) } catch (_: Throwable) {}
     try { session?.close() } catch (_: Throwable) {}
-    try { device?.close() } catch (_: Throwable) {}
+    device?.let { closeDevice(it) }
     try { reader?.close() } catch (_: Throwable) {}
     session = null; device = null; reader = null; request = null
   }
 
+  private fun closeDevice(d: CameraDevice) {
+    closing++
+    try { d.close() } catch (_: Throwable) { onDeviceClosed() }
+    cam.postDelayed({ if (closing > 0) onDeviceClosed() }, 1500) // safety if onClosed never arrives
+  }
+
   /** Latest frame only: if the worker is still busy, this frame is dropped (no queue). */
   private fun onImage(r: ImageReader) {
+    if (reader !== r) return
     val img = try { r.acquireLatestImage() } catch (_: Throwable) { null } ?: return
     if (!alive || owner !== this || source == null || !busy.compareAndSet(false, true)) { img.close(); return }
     val t0 = System.nanoTime()
@@ -213,10 +244,11 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     recorder?.frame(buf, bw, bh)
     photo?.let { p -> photo = null; savePhoto(bmp, mirror, p) }
     stats.add(tConv - t0, tStart - tConv, System.nanoTime() - tStart)
-    if (!firstSent) { firstSent = true; CrashLog.stage(context, "first frame ${bw}x${bh} rot=$rot"); post { onFirstFrame(mapOf("width" to bw, "height" to bh)) } }
+    if (!firstSent) { firstSent = true; CrashLog.stage(context, "first frame ${bw}x${bh} rot=$rot view=$id"); post { onFirstFrame(mapOf("width" to bw, "height" to bh)) } }
   }
 
   private fun drawPreview(bmp: Bitmap, mirror: Boolean) {
+    if (!surfaceOk || !alive) return
     val c = try { texture.lockCanvas() } catch (_: Throwable) { null } ?: return
     try {
       c.drawColor(android.graphics.Color.BLACK)
@@ -227,7 +259,7 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
       m.postTranslate((vw - bmp.width * sc) / 2f, (vh - bmp.height * sc) / 2f)
       if (mirror) m.postScale(-1f, 1f, vw / 2f, vh / 2f)
       c.drawBitmap(bmp, m, paint)
-    } finally { texture.unlockCanvasAndPost(c) }
+    } finally { try { texture.unlockCanvasAndPost(c) } catch (_: Throwable) { } }
   }
 
   private fun savePhoto(bmp: Bitmap, mirror: Boolean, p: Promise) {
@@ -280,6 +312,15 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     private val work = Handler(HandlerThread("gpupixel-work").apply { start() }.looper)
     private val cam = Handler(HandlerThread("gpupixel-cam").apply { start() }.looper)
     @Volatile private var owner: GpuPixelCameraView? = null
+    private var ids = 0
+    // Camera-thread state: devices still closing, and the view waiting to open after them.
+    private var closing = 0
+    private var pendingOpen: GpuPixelCameraView? = null
+
+    private fun onDeviceClosed() {
+      if (closing > 0) closing--
+      if (closing == 0) { val v = pendingOpen; pendingOpen = null; v?.openCamera() }
+    }
     // Worker-owned shared pipeline: source → BeautyFace → raw (created once, never destroyed).
     @Volatile private var source: GPUPixelSourceRawData? = null
     private var beauty: GPUPixelFilter? = null
