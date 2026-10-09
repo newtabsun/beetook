@@ -7,7 +7,7 @@ import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshContr
 import { fetchPostById, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, fetchForYou, formatNum, recordView, recordWatch, setFollow, subscribeTables, soundOf, toggleReaction, usernameHtmlOf, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, GiftSheet, ReportSheet } from '../social/Sheets';
-import { loadFollowing, useIsFollowing } from '../../lib/follows';
+import { loadFollowing, useFollowingIds, useIsFollowing } from '../../lib/follows';
 import { FeedCaption } from '../../components/FeedCaption';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
@@ -231,13 +231,8 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const [more, setMore] = useState(true);
   const [err, setErr] = useState('');
   const [tab, setTab] = useState<FeedTab>('For You');
-  const [following, setFollowing] = useState<Set<string> | null>(null);
-  useEffect(() => {
-    if (tab !== 'Following' || !me) return;
-    void supabase.from(T.follows).select('following_id').eq('follower_id', me)
-      .then(({ data }) => setFollowing(new Set((data ?? []).map((r: { following_id: string }) => r.following_id))));
-  }, [tab, me]);
-  const shown = tab === 'Following' ? items.filter((x) => following?.has(x.user_id)) : items;
+  const following = useFollowingIds();
+  const shown = tab === 'Following' ? items.filter((x) => following.has(x.user_id)) : items;
 
   const load = useCallback(async (reset: boolean) => {
     try {
