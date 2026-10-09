@@ -503,7 +503,6 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
               <View style={{ flex: 2, gap: 4 }}>{[[1, 2], [3, 4], [5, 6], [7, 8]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', gap: 4 }}>{r.map((i) => <View key={i} style={{ flex: 1 }}>{seatEl(i)}</View>)}</View>)}</View>
             </View>
           )}
-          <Text style={s.hint}>{isHost ? 'Tap a seat to manage · tap yours to mute · long-press a guest to move' : onSeat ? 'Tap your seat for mic options' : 'Tap + to join a seat'}</Text>
         </View>
       ) : mode === 'audio' ? (
         <View style={{ marginTop: 40, alignItems: 'center' }}>
