@@ -27,6 +27,8 @@ export function Stats({ p }: { p: Profile }) {
   );
 }
 
+import { useIsFollowing } from '../../lib/follows';
+
 export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userId: string; onBack: () => void; onMessage?: (peer: { id: string; username: string | null; display_name: string | null }) => void; onUser?: (id: string) => void }) {
   const [playAt, setPlayAt] = useState<number | null>(null);
   const [p, setP] = useState<Full | null>(null);
@@ -45,9 +47,10 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
       likes_count: Number(row.likes_count ?? x.likes_count), views_count: Number(row.views_count ?? x.views_count) });
   }), [userId]);
 
+  const followedShared = useIsFollowing(userId);
   const toggle = async () => {
     if (!p) return;
-    const on = !p.followed;
+    const on = !followedShared;
     const d = on ? 1 : -1;
     setP({ ...p, followed: on, followers_count: (p.followers_count ?? 0) + d });
     try { await setFollow(p.id, on); } catch (e) {
@@ -79,8 +82,8 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
           <ProfileBio st={readStyle(p)} />
           {!p.isMe && (
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Pressable style={[p.followed ? s.outline : s.btn, { flex: 1 }]} onPress={() => void toggle()}>
-                <Text style={p.followed ? s.text : s.btnT}>{p.followed ? 'Following' : 'Follow'}</Text>
+              <Pressable style={[followedShared ? s.outline : s.btn, { flex: 1 }]} onPress={() => void toggle()}>
+                <Text style={followedShared ? s.text : s.btnT}>{followedShared ? 'Following' : 'Follow'}</Text>
               </Pressable>
               <Pressable style={[s.outline, { flex: 1 }]} onPress={() => (p && onMessage ? onMessage({ id: p.id, username: p.username, display_name: p.display_name }) : setMsgOpen((v) => !v))}><Text style={s.text}>Message</Text></Pressable>
               <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setGift(true)}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="giftRound" size={16} color="#FF2D55" fill="rgba(255,45,85,0.18)" /><Text style={s.text}>Gift</Text></View></Pressable>

@@ -8,12 +8,13 @@ import { BgPicker, setLiveBg } from './BgPicker';
 import { bgSource } from './liveBackgrounds';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
 import {
-  GIFTS, endLiveRoom, fetchFriends, fetchFollowing, fetchLiveEvents, fetchMiniProfiles, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
+  GIFTS, endLiveRoom, fetchFriends, fetchLiveEvents, fetchMiniProfiles, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
   fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
   type LiveEvent, type LiveRoom, type LiveRoomState, type LiveSeat, type LiveViewer, type MiniProfile,
   nameHtmlOf,
 } from '../../lib/api';
 import { notify } from '../../lib/notify';
+import { loadFollowing, useFollowingIds } from '../../lib/follows';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
@@ -110,7 +111,9 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const [gifts, setGifts] = useState<{ sender_id: string; recipient_id: string; coins: number; qty: number }[]>([]);
   const [people, setPeople] = useState<Record<string, MiniProfile>>({});
   const [followers, setFollowers] = useState(0);
-  const [followed, setFollowed] = useState<string[]>([]);
+  const followSet = useFollowingIds();
+  const followed = [...followSet];
+  const [justFollowed, setJustFollowed] = useState<string[]>([]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [composer, setComposer] = useState(false);
@@ -145,7 +148,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       await heartbeatViewer(room.id).catch(() => undefined);
       const p = await fetchProfile(room.host_id).catch(() => null);
       if (p) setFollowers(p.followers_count ?? 0);
-      setFollowed(await fetchFollowing([room.host_id]).catch(() => []));
+      await loadFollowing(true).catch(() => undefined);
       await load().catch((e) => notify('Live', (e as Error).message));
     })();
     const t = setInterval(() => {
@@ -208,7 +211,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const accept = (u: string) => {
     const i = freeSeat();
     if (i < 0) return notify('No free seat — unlock or free a seat first');
-    void run(patchSeat(room.id, seats[i].idx, { user_id: u, muted: false, cam_off: false }), `${nameOf(people[u])} joined seat ${seats[i].idx + 1}`);
+    void run(patchSeat(room.id, seats[i].idx, { user_id: u, muted: false, cam_off: true }), `${nameOf(people[u])} joined seat ${seats[i].idx + 1}`);
   };
   // Host auto-accept.
   useEffect(() => { if (isHost && state?.auto_accept && requests.length) accept(requests[0]); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, state?.auto_accept, requests.join()]);
@@ -222,18 +225,22 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [events, me, onSeat]);
 
-  const takeSeat = (idx: number) => { setSheet(null); void run(patchSeat(room.id, idx, { user_id: me, muted: false, cam_off: false }), `You took seat ${idx + 1}`); };
+  const takeSeat = (idx: number) => { setSheet(null); void run(patchSeat(room.id, idx, { user_id: me, muted: false, cam_off: true }), `You took seat ${idx + 1}`); };
   const leaveSeat = () => { if (mySeat < 0) return; setSheet(null); void run(patchSeat(room.id, seats[mySeat].idx, { user_id: null, muted: false, cam_off: false }), 'You left the seat'); };
   const requestSeat = () => { if (isHost || onSeat || requested) return; void run(postLiveEvent(room.id, 'request', ''), 'Seat request sent to the host'); };
   const setMyMic = (on: boolean) => confirm(on ? 'Turn microphone on?' : 'Mute microphone?', on ? 'Others in the room will hear you.' : 'Others will not hear you until you unmute.', 'OK', () => { setSheet(null); applyMic(on); });
   const applyMic = (on: boolean) => { if (mySeat >= 0) void run(patchSeat(room.id, seats[mySeat].idx, { muted: !on }), on ? 'Microphone on' : 'Microphone muted'); };
   const setMyCam = (on: boolean) => { if (mySeat >= 0) void run(patchSeat(room.id, seats[mySeat].idx, { cam_off: !on }), on ? 'Camera on' : 'Camera off'); };
   const toggleFollow = (u = room.host_id) => {
-    if (u === me) return;
-    const on = !followed.includes(u);
-    setFollowed((l) => (on ? [...l, u] : l.filter((x) => x !== u)));
-    if (u === room.host_id) setFollowers((n) => n + (on ? 1 : -1));
-    setFollow(u, on).then(() => notify(on ? `Following ${handleOf(people[u])}` : `Unfollowed ${handleOf(people[u])}`)).catch((e) => notify('Error', (e as Error).message));
+    // Follow-only here: unfollowing happens on the user's profile.
+    if (!me || u === me || followSet.has(u)) return;
+    if (u === room.host_id) setFollowers((n) => n + 1);
+    setJustFollowed((l) => [...l, u]);
+    setTimeout(() => setJustFollowed((l) => l.filter((x) => x !== u)), 900);
+    setFollow(u, true).then(() => notify(`Following ${handleOf(people[u])}`)).catch((e) => {
+      if (u === room.host_id) setFollowers((n) => n - 1);
+      notify('Error', (e as Error).message);
+    });
   };
   const send = () => {
     if (!comments || !draft.replace(/<[^>]+>/g, '').trim()) return;
@@ -293,23 +300,21 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           <>
             {isMe && mode === 'video' && !x.cam_off ? <HostCamera /> : null}
             <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
-            <View style={[s.pill, { position: 'absolute', right: 4, top: 20 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
+            <View testID={`seat-gifts-${idx}`} style={[s.pill, { position: 'absolute', right: 4, top: idx === 0 ? 20 : 4, zIndex: 5 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
             <View style={isMe && mode === 'video' && !x.cam_off ? { position: 'absolute', right: 4, bottom: 26 } : undefined}>
               {!(isMe && mode === 'video' && !x.cam_off) && <Avatar p={u} size={o.big ? 56 : 36} speaking={!x.muted && speakingIds.has(x.user_id)} />}
               {x.muted && <View style={[s.dot, { right: -2, backgroundColor: RED }]}><Icon name="micOff" size={10} /></View>}
-              {mode === 'video' && x.cam_off && <View style={[s.dot, { left: -2, backgroundColor: 'rgba(255,255,255,0.8)' }]}><Icon name="videoOff" size={10} color="#000" /></View>}
             </View>
             <View style={s.seatFoot}>
               <View style={[s.pill, { flexShrink: 1 }]}><RichTextView html={nameHtmlOf(u)} numberOfLines={1} style={[s.pillT, { fontSize: o.big ? 11 : 9 }]} /></View>
-              {!isMe && (
+              {!isMe && !!me && (!followSet.has(x.user_id) || justFollowed.includes(x.user_id)) && (
                 <Pressable accessibilityLabel={`Follow ${nameOf(u)}`} onPress={() => toggleFollow(x.user_id!)} style={[s.fBtn, followed.includes(x.user_id) && { backgroundColor: 'rgba(255,255,255,0.25)' }]}>
                   <Icon name={followed.includes(x.user_id) ? 'check' : 'plus'} size={10} color={followed.includes(x.user_id) ? '#fff' : '#000'} strokeWidth={3} />
                 </Pressable>
               )}
             </View>
             {giftFx?.idx === idx && <Text style={s.fx}>🎁</Text>}
-            {(() => { const n = received[x.user_id!] ?? 0; return n > 0 ? <View testID={`seat-gifts-${idx}`} style={s.seatGift}><Text style={s.seatGiftT}>🎁 {formatNum(n)}</Text></View> : null; })()}
           </>
         ) : x.locked ? (
           <View style={[s.circle, { width: o.big ? 48 : 32, height: o.big ? 48 : 32, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Icon name="lock" size={o.big ? 20 : 14} color="rgba(255,255,255,0.5)" /></View>
@@ -372,7 +377,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
               <Avatar p={people[r.id]} size={36} />
               <View style={{ flex: 1 }}><Text style={s.rowT} numberOfLines={1}>{clip10(nameOf(people[r.id]))}</Text><Text style={s.rowS} numberOfLines={1}>{clip10(handleOf(people[r.id]))}</Text></View>
               <View style={{ alignItems: 'flex-end' }}><Text style={[s.rowS, { color: OR, fontWeight: '800' }]}>🪙 {formatNum(r.g)}</Text><Text style={s.rowS}>⏱ {Math.floor(r.s / 60)} min</Text></View>
-              {r.id !== me && <Pressable onPress={() => toggleFollow(r.id)} style={[s.smallBtn, followed.includes(r.id) && { backgroundColor: 'rgba(255,255,255,0.15)' }]}><Text style={[s.smallBtnT, followed.includes(r.id) && { color: '#fff' }]}>{followed.includes(r.id) ? 'Following' : 'Follow'}</Text></Pressable>}
+              {!!me && r.id !== me && !followSet.has(r.id) && <Pressable onPress={() => toggleFollow(r.id)} style={s.smallBtn}><Text style={s.smallBtnT}>Follow</Text></Pressable>}
             </View>
           ))}
         </BottomSheet>
@@ -497,7 +502,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
               <Icon name="heart" size={11} color={RED} fill={RED} /><Text style={s.rowS}>{formatNum(likes)} · {formatNum(followers)}</Text>
             </View>
           </View>
-          {!isHost && me ? (
+          {!isHost && me && (!following || justFollowed.includes(room.host_id)) ? (
             <Pressable onPress={() => toggleFollow()} style={[s.follow, following && { backgroundColor: 'transparent', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' }]}>
               <Text style={[s.followT, following && { color: '#fff' }]}>{following ? 'Following' : 'Follow'}</Text>
             </Pressable>
@@ -516,7 +521,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         <View style={{ marginTop: 12, paddingHorizontal: 4 }}>
           {room.layout === 'seats3' ? (
             <View style={{ gap: 4 }}>
-              {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', justifyContent: 'center', gap: 4 }}>{r.map((i) => <View key={i} style={{ width: '23.5%' }}>{seatEl(i)}</View>)}</View>)}
+              {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', justifyContent: 'center', gap: 4 }}>{r.map((i) => <View key={i} style={{ width: '32.6%' }}>{seatEl(i)}</View>)}</View>)}
             </View>
           ) : room.layout === 'seats' ? (
             <View style={{ gap: 4 }}>

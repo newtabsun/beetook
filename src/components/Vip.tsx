@@ -144,11 +144,7 @@ export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip, sta
           {uri ? <Image source={{ uri }} style={{ width: inner, height: inner }} /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: Math.max(10, inner * 0.4) }}>{letter}</Text>}
         </View>
       </View>
-      {room ? (
-        <View testID="live-label" pointerEvents="none" style={[b.live, { bottom: -Math.max(5, size * 0.12) }]}>
-          <Text style={[b.liveT, { fontSize: size < 36 ? 7 : 9 }]}>LIVE</Text>
-        </View>
-      ) : online ? (
+      {!room && online ? (
         <View testID="online-dot" pointerEvents="none" style={{ position: 'absolute', left: cx - dot / 2, top: cy - dot / 2, width: dot, height: dot, borderRadius: dot / 2, backgroundColor: '#22C55E', borderWidth: Math.max(1.5, dot / 6), borderColor: '#0A0A0B' }} />
       ) : null}
     </View>

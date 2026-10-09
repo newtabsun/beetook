@@ -25,6 +25,16 @@ export function markFollowing(id: string, on: boolean) {
   if (on) next.add(id); else next.delete(id);
   ids = next; emit();
 }
+/** Live snapshot of every id the current user follows (same shared cache). */
+export function useFollowingIds(): Set<string> {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const f = () => tick((n) => n + 1);
+    subs.add(f); void loadFollowing();
+    return () => { subs.delete(f); };
+  }, []);
+  return ids;
+}
 export function useIsFollowing(id: string | undefined): boolean {
   const [, tick] = useState(0);
   useEffect(() => {

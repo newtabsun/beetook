@@ -590,11 +590,14 @@ export async function fetchProfile(id: string): Promise<(Profile & { followed: b
 }
 export async function setFollow(id: string, on: boolean) {
   const me = await uid();
+  if (!me) throw new Error('Sign in to follow');
   markFollowing(id, on);
-  if (on) {
-    const r = await supabase.from(T.follows).insert({ follower_id: me, following_id: id });
-    if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
-  } else must(await supabase.from(T.follows).delete().eq('follower_id', me).eq('following_id', id));
+  try {
+    if (on) {
+      const r = await supabase.from(T.follows).insert({ follower_id: me, following_id: id });
+      if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
+    } else must(await supabase.from(T.follows).delete().eq('follower_id', me).eq('following_id', id));
+  } catch (e) { markFollowing(id, !on); throw e; }
 }
 /** Server-side, one view per user per post (011 record_view); returns the current view_count. */
 export async function recordView(postId: string): Promise<number | null> {
