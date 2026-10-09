@@ -14,7 +14,7 @@ import { colors } from '../../theme';
 const CATEGORIES = ['All', 'Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
 const hostName = (r: LiveRoom) => r.host?.display_name || r.host?.username || 'Host';
 
-type Layout = 'fullscreen' | 'seats' | 'seats2';
+type Layout = 'fullscreen' | 'seats' | 'seats2' | 'seats3';
 
 /** Seat layouts (web parity): seats = 2 big + 8 small; seats2 = host column + 8 small. */
 function SeatGrid({ layout, host }: { layout: Exclude<Layout, 'fullscreen'>; host: string }) {
@@ -22,6 +22,11 @@ function SeatGrid({ layout, host }: { layout: Exclude<Layout, 'fullscreen'>; hos
     <View style={[s.seat, big && { borderColor: colors.primary }]}>
       {i === 0 ? <Text style={s.avT}>{host[0]}</Text> : <Icon name="mic" size={big ? 20 : 14} color="rgba(255,255,255,0.45)" />}
       <Text style={s.seatN}>{i === 0 ? 'Host' : `${i + 1}`}</Text>
+    </View>
+  );
+  if (layout === 'seats3') return (
+    <View style={[s.seatWrap, { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }]}>
+      {Array.from({ length: 10 }, (_, i) => <View key={i} style={{ width: '23%', aspectRatio: 1 }}><Seat i={i} /></View>)}
     </View>
   );
   if (layout === 'seats') return (
@@ -43,6 +48,11 @@ function SeatGrid({ layout, host }: { layout: Exclude<Layout, 'fullscreen'>; hos
 
 function LayoutThumb({ k }: { k: Exclude<Layout, 'fullscreen'> }) {
   const b = (on?: boolean) => [s.tb, { backgroundColor: on ? 'rgba(255,165,0,0.7)' : 'rgba(255,255,255,0.2)' }];
+  if (k === 'seats3') return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 2 }}>
+      {Array.from({ length: 10 }, (_, i) => <View key={i} style={[b(i === 0), { width: '22%', aspectRatio: 1 }]} />)}
+    </View>
+  );
   if (k === 'seats') return (
     <View style={{ gap: 2 }}>
       <View style={{ flexDirection: 'row', gap: 2 }}><View style={[b(true), { flex: 1, aspectRatio: 1 }]} /><View style={[b(), { flex: 1, aspectRatio: 1 }]} /></View>
@@ -105,11 +115,11 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
           <Text style={s.lbl}>Room layout</Text>
           <View style={s.two}>
             <Opt on={layout === 'fullscreen'} label="Fullscreen" desc="Classic live view" onPress={() => setLayout('fullscreen')} />
-            <Opt on={layout !== 'fullscreen'} label="Seats" desc="Choose a seat layout" onPress={() => setLayout(layout === 'seats2' ? 'seats2' : 'seats')} />
+            <Opt on={layout !== 'fullscreen'} label="Seats" desc="Choose a seat layout" onPress={() => setLayout(layout === 'fullscreen' ? 'seats' : layout)} />
           </View>
           {layout !== 'fullscreen' && (
             <View style={[s.two, { marginTop: 8 }]}>
-              {(['seats', 'seats2'] as const).map((k, i) => (
+              {(['seats', 'seats2', 'seats3'] as const).map((k, i) => (
                 <Pressable key={k} accessibilityLabel={`Layout ${i + 1}`} onPress={() => setLayout(k)} style={[s.opt, { padding: 8 }, layout === k && s.optOn]}>
                   <LayoutThumb k={k} /><Text style={[s.optT, { fontSize: 12, marginTop: 6 }]}>Layout {i + 1}</Text>
                 </Pressable>

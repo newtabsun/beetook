@@ -20,7 +20,7 @@ export interface Post {
   liked?: boolean; saved?: boolean; pinned?: boolean;
 }
 export interface Comment { id: string; body: string; body_html?: string | null; parent_id?: string | null; reply_to_user?: string | null; created_at: string; user_id: string; author?: { username: string | null; avatar_url?: string | null } | null }
-export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2'; host?: { display_name: string | null; username: string | null } | null }
+export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2' | 'seats3'; host?: { display_name: string | null; username: string | null } | null }
 
 export function formatNum(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
@@ -326,7 +326,7 @@ export async function fetchLiveRooms(category: string): Promise<LiveRoom[]> {
   const withA = await attachAuthors(rows.map((r) => ({ ...r, user_id: r.host_id })));
   return withA.map((r) => ({ ...r, host: r.author }));
 }
-export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' = 'fullscreen'): Promise<LiveRoom> {
+export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen'): Promise<LiveRoom> {
   const me = await uid();
   const cover_url = cover ? (/^https?:\/\//.test(cover) ? cover : await uploadMedia(cover, 'photo')) : null;
   return must(await supabase.from(T.live).insert({ host_id: me, title: title.trim(), category, cover_url, mode, layout }).select().single()) as LiveRoom;

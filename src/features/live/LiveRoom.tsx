@@ -85,7 +85,7 @@ const Avatar = ({ p, size, name, speaking }: { p?: MiniProfile; size: number; na
 export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
   const [me, setMe] = useState('');
   const isHost = !!me && me === room.host_id;
-  const seated = room.layout === 'seats' || room.layout === 'seats2';
+  const seated = room.layout === 'seats' || room.layout === 'seats2' || room.layout === 'seats3';
   const mode = room.mode ?? 'video';
 
   const [state, setState] = useState<LiveRoomState | null>(null);
@@ -492,7 +492,11 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       {/* stage */}
       {seated ? (
         <View style={{ marginTop: 12, paddingHorizontal: 4 }}>
-          {room.layout === 'seats' ? (
+          {room.layout === 'seats3' ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 4 }}>
+              {Array.from({ length: 10 }, (_, i) => <View key={i} style={{ width: '23.5%' }}>{seatEl(i)}</View>)}
+            </View>
+          ) : room.layout === 'seats' ? (
             <View style={{ gap: 4 }}>
               <View style={{ flexDirection: 'row', gap: 4 }}>{[0, 1].map((i) => <View key={i} style={{ flex: 1 }}>{seatEl(i, { big: true })}</View>)}</View>
               {[[2, 3, 4, 5], [6, 7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', gap: 4 }}>{r.map((i) => <View key={i} style={{ flex: 1 }}>{seatEl(i)}</View>)}</View>)}

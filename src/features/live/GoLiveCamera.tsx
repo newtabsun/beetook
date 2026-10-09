@@ -13,12 +13,17 @@ import { BeautyPanel } from '../../components/BeautyPanel';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { CameraBlocked } from '../../components/CameraBlocked';
 
-type Layout = 'fullscreen' | 'seats' | 'seats2';
+type Layout = 'fullscreen' | 'seats' | 'seats2' | 'seats3';
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'category';
 const CATS = ['Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
 function LayoutThumb({ k }: { k: Layout }) {
   const b = (on?: boolean): ViewStyle => ({ borderRadius: 2, backgroundColor: on ? 'rgba(255,165,0,0.85)' : 'rgba(255,255,255,0.3)' });
   if (k === 'fullscreen') return <View style={[b(true), { width: '100%', aspectRatio: 0.75 }]} />;
+  if (k === 'seats3') return (
+    <View style={{ aspectRatio: 0.75, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignContent: 'center', gap: 2 }}>
+      {Array.from({ length: 10 }, (_, i) => <View key={i} style={[b(i === 0), { width: '22%', aspectRatio: 1 }]} />)}
+    </View>
+  );
   if (k === 'seats') return (
     <View style={{ gap: 2, aspectRatio: 0.75, justifyContent: 'center' }}>
       <View style={{ flexDirection: 'row', gap: 2 }}><View style={[b(true), { flex: 1, aspectRatio: 1 }]} /><View style={[b(), { flex: 1, aspectRatio: 1 }]} /></View>
@@ -33,7 +38,7 @@ function LayoutThumb({ k }: { k: Layout }) {
   );
 }
 
-const LAYOUTS: { k: Layout; label: string }[] = [{ k: 'fullscreen', label: 'Fullscreen' }, { k: 'seats', label: 'Seats 1' }, { k: 'seats2', label: 'Seats 2' }];
+const LAYOUTS: { k: Layout; label: string }[] = [{ k: 'fullscreen', label: 'Fullscreen' }, { k: 'seats', label: 'Seats 1' }, { k: 'seats2', label: 'Seats 2' }, { k: 'seats3', label: 'Seats 3' }];
 
 export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onClose: () => void }) {
   const [perm, askPerm] = useCameraPermissions();
