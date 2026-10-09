@@ -1,12 +1,13 @@
 // Modal constrained to the phone frame (max 430px, centered) so sheets never stretch on wide web screens.
 import type { ReactNode } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
+import { Modal, StyleSheet, View } from 'react-native';
+import { KeyboardInset } from './KeyboardInset';
 import { DialogHost } from './DialogHost';
 
 export function AppModal({ children, onRequestClose, animationType = 'slide' }: { children: ReactNode; onRequestClose: () => void; animationType?: 'slide' | 'fade' | 'none' }) {
   return (
     <Modal visible transparent animationType={animationType} onRequestClose={onRequestClose}>
-      <KeyboardAvoidingView style={s.back} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={s.frame}>{children}<DialogHost /></View></KeyboardAvoidingView>
+      <KeyboardInset style={s.back}><View style={s.frame}>{children}<DialogHost /></View></KeyboardInset>
     </Modal>
   );
 }
