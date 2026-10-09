@@ -20,7 +20,7 @@ export interface Post {
   liked?: boolean; saved?: boolean; pinned?: boolean;
 }
 export interface Comment { id: string; body: string; body_html?: string | null; parent_id?: string | null; reply_to_user?: string | null; created_at: string; user_id: string; author?: { username: string | null; avatar_url?: string | null } | null }
-export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2' | 'seats3'; host?: { display_name: string | null; username: string | null } | null }
+export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2' | 'seats3'; bg?: string | null; host?: { display_name: string | null; username: string | null } | null }
 
 export function formatNum(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
@@ -326,10 +326,10 @@ export async function fetchLiveRooms(category: string): Promise<LiveRoom[]> {
   const withA = await attachAuthors(rows.map((r) => ({ ...r, user_id: r.host_id })));
   return withA.map((r) => ({ ...r, host: r.author }));
 }
-export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen'): Promise<LiveRoom> {
+export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen', bg: string | null = null): Promise<LiveRoom> {
   const me = await uid();
   const cover_url = cover ? (/^https?:\/\//.test(cover) ? cover : await uploadMedia(cover, 'photo')) : null;
-  return must(await supabase.from(T.live).insert({ host_id: me, title: title.trim(), category, cover_url, mode, layout }).select().single()) as LiveRoom;
+  return must(await supabase.from(T.live).insert({ host_id: me, title: title.trim(), category, cover_url, mode, layout, ...(bg ? { bg } : {}) }).select().single()) as LiveRoom;
 }
 /** Host's most recent live title/cover, reused to prefill the next Go Live. */
 export async function lastLiveSetup(): Promise<{ title: string; cover_url: string | null } | null> {
@@ -680,11 +680,11 @@ export interface LiveSeat { room_id: string; idx: number; user_id: string | null
 export interface LiveViewer { room_id: string; user_id: string; joined_at: string; last_seen: string; kicked: boolean }
 export interface LiveRoomState {
   allow_comments: boolean; allow_gifts: boolean; auto_accept: boolean; fs_split: boolean; paused: boolean;
-  peak_viewers: number; is_live: boolean; stickers: { id: number; text: string; x: number; y: number }[];
+  peak_viewers: number; is_live: boolean; bg?: string | null; stickers: { id: number; text: string; x: number; y: number }[];
 }
 export type MiniProfile = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'> & { links?: Record<string, string> | null };
 export async function fetchRoomState(roomId: string): Promise<LiveRoomState> {
-  return must(await supabase.from(T.live).select('allow_comments,allow_gifts,auto_accept,fs_split,paused,peak_viewers,is_live,stickers').eq('id', roomId).single()) as LiveRoomState;
+  return must(await supabase.from(T.live).select('*').eq('id', roomId).single()) as LiveRoomState;
 }
 export async function updateRoom(roomId: string, patch: Partial<LiveRoomState>) {
   must(await supabase.from(T.live).update(patch).eq('id', roomId));

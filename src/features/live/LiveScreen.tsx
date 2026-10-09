@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { createLiveRoom, fetchLiveRooms, initSeats, type LiveRoom } from '../../lib/api';
 import { LiveRoomView } from './LiveRoom';
+import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 import { GoLiveCamera } from './GoLiveCamera';
 
 import { supabase } from '../../lib/supabase';
@@ -74,6 +75,8 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'video' | 'audio'>('video');
   const [layout, setLayout] = useState<Layout>('fullscreen');
+  const bg = useLiveBg();
+  const bgAllowed = mode === 'audio' || layout !== 'fullscreen';
   const pick = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85, allowsEditing: true, aspect: [1, 1] });
     if (!r.canceled) setCover(r.assets[0].uri);
@@ -81,7 +84,7 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
   const go = async () => {
     if (!cover) return notify('Add a cover photo', 'Viewers see it in the Live list.');
     setBusy(true);
-    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout)); } catch (e) { notify('Could not start live', (e as Error).message); }
+    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null)); } catch (e) { notify('Could not start live', (e as Error).message); }
     setBusy(false);
   };
   const Opt = ({ on, label, desc, onPress }: { on: boolean; label: string; desc: string; onPress: () => void }) => (
@@ -127,6 +130,12 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
             </View>
           )}
         </View>
+        {bgAllowed && (
+          <View>
+            <Text style={s.lbl}>Background (optional)</Text>
+            <BgPicker value={bg} onPick={setLiveBg} />
+          </View>
+        )}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {CATEGORIES.slice(1).map((c) => (
             <Pressable key={c} onPress={() => setCat(c)} style={[s.cat, cat === c && { backgroundColor: colors.primary }]}><Text style={[s.catT, cat === c && { color: '#000' }]}>{c}</Text></Pressable>

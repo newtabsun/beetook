@@ -4,6 +4,8 @@ import { GAME_SVG } from '../../assets/liveGames';
 import { AppModal } from '../../components/AppModal';
 // Live room (host + viewer) — mirrors app/frontend/src/components/LiveRoomView.tsx, backed by Supabase.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { BgPicker, setLiveBg } from './BgPicker';
+import { bgSource } from './liveBackgrounds';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
 import {
   GIFTS, endLiveRoom, fetchFriends, fetchFollowing, fetchLiveEvents, fetchMiniProfiles, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
@@ -447,6 +449,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     );
   }
 
+  const bgAllowed = seated || mode === 'audio';
+  const bgKey = state && state.bg !== undefined ? state.bg : room.bg;
   const fsGuests = !seated ? seats.filter((q) => q.idx >= 1 && q.idx <= 8 && q.user_id).map((q) => q.idx) : [];
   const col = (ids: number[], side: 'left' | 'right') => ids.length ? (
     <ScrollView style={[s.fsCol, side === 'right' ? { right: 4 } : { left: 4 }]} contentContainerStyle={{ gap: 4 }} showsVerticalScrollIndicator={false}>{ids.map((i) => seatEl(i))}</ScrollView>
@@ -454,6 +458,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
 
   return (
     <View style={s.root}>
+      {bgAllowed && bgSource(bgKey) != null && <Image source={bgSource(bgKey)} style={StyleSheet.absoluteFill} resizeMode="cover" fadeDuration={0} />}
       {mode === 'video' && !seated && isHost ? <HostCamera /> : room.cover_url && mode === 'video' && !seated ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike}>
@@ -591,6 +596,10 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
                 <Pressable onPress={() => void run(Promise.all(seats.filter((q) => q.idx > 0 && q.user_id).map((q) => patchSeat(room.id, q.idx, { muted: true }))), 'All guests muted')} style={s.tog}>
                   <Text style={s.togT}>Mute all guests</Text><Icon name="micOff" size={16} color="rgba(255,255,255,0.6)" />
                 </Pressable>
+                {bgAllowed && <>
+                  <Text style={[s.rowS, { fontWeight: '800', marginTop: 4 }]}>Background</Text>
+                  <BgPicker value={bgKey ?? null} onPick={(k) => { setLiveBg(k); setRoom({ bg: k }); }} />
+                </>}
                 <Text style={[s.rowS, { fontWeight: '800', marginTop: 4 }]}>Text stickers</Text>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <TextInput value={stickerText} onChangeText={setStickerText} placeholder="Sticker text" maxLength={30} placeholderTextColor="rgba(255,255,255,0.4)" style={s.stIn} />

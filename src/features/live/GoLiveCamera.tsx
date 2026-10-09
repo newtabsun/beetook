@@ -12,9 +12,10 @@ import { BeautyCamera, type BeautyCameraHandle } from '../../../modules/gpupixel
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { CameraBlocked } from '../../components/CameraBlocked';
+import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 
 type Layout = 'fullscreen' | 'seats' | 'seats2' | 'seats3';
-type Panel = 'none' | 'filters' | 'type' | 'layout' | 'category';
+type Panel = 'none' | 'filters' | 'type' | 'layout' | 'category' | 'bg';
 const CATS = ['Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
 function LayoutThumb({ k }: { k: Layout }) {
   const b = (on?: boolean): ViewStyle => ({ borderRadius: 2, backgroundColor: on ? 'rgba(255,165,0,0.85)' : 'rgba(255,255,255,0.3)' });
@@ -53,6 +54,9 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
+  const bg = useLiveBg();
+  const bgAllowed = mode === 'audio' || layout !== 'fullscreen';
+  useEffect(() => { if (!bgAllowed) setPanel((p) => (p === 'bg' ? 'none' : p)); }, [bgAllowed]);
   const toggle = (p: Panel) => setPanel((x) => (x === p ? 'none' : p));
   useEffect(() => {
     void lastLiveSetup().then((r) => {
@@ -71,7 +75,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
     setBusy(true);
     for (let i = 3; i > 0; i--) { setCount(i); await new Promise((r) => setTimeout(r, 1000)); }
     setCount(0);
-    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout)); } catch (e) { notify('Could not start live', (e as Error).message); }
+    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null)); } catch (e) { notify('Could not start live', (e as Error).message); }
     setBusy(false);
   };
 
@@ -123,6 +127,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
         <Side icon="sparkles" label="Beauty" on={panel === 'filters'} onPress={() => toggle('filters')} />
         <Side icon={mode === 'video' ? 'video' : 'mic'} label={mode === 'video' ? 'Video' : 'Audio'} on={panel === 'type'} onPress={() => toggle('type')} />
         <Side icon="grid" label="Layout" on={panel === 'layout'} onPress={() => toggle('layout')} />
+        {bgAllowed && <Side icon="image" label="Background" on={panel === 'bg'} onPress={() => toggle('bg')} />}
         <Side icon="music" label={cat} on={panel === 'category'} onPress={() => toggle('category')} />
       </View>
 
@@ -140,6 +145,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
             ))}
           </ScrollView>
         )}
+        {panel === 'bg' && bgAllowed && <BgPicker value={bg} onPick={setLiveBg} />}
         {panel === 'category' && <Chips items={CATS.map((c) => ({ k: c, label: c }))} value={cat} onPick={setCat} />}
         <Pressable accessibilityLabel="Go Live" disabled={busy} onPress={() => void go()} style={[s.go, busy && { opacity: 0.7 }]}>
           {busy && !count ? <ActivityIndicator color="#fff" /> : <><Icon name="radio" size={20} /><Text style={s.goT}>Go Live</Text></>}
