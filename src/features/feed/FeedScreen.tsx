@@ -113,8 +113,7 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
           </View>
         )}
         <View style={[s.cInputRow, { alignItems: 'flex-end' }]}>
-          <View style={{ flex: 1 }}><RichTextInput key={key} value={html} onChange={setHtml} placeholder={replyTo ? 'Add a reply…' : 'Add a comment…'} /></View>
-          <Pressable disabled={busy} onPress={() => void send()}><Text style={s.send}>{busy ? '…' : 'Send'}</Text></Pressable>
+          <View style={{ flex: 1 }}><RichTextInput key={key} value={html} onChange={setHtml} placeholder={replyTo ? 'Add a reply…' : 'Add a comment…'} onSend={() => void send()} sending={busy} /></View>
         </View>
         </>}
       </View>

@@ -28,6 +28,7 @@ import { SoundScreen, stopSoundPreview, type PickedSound } from './src/features/
 import type { Post } from './src/lib/api';
 import { DownloadOverlay } from './src/lib/download';
 import { BottomNav, type Tab } from './src/components/BottomNav';
+import { useKeyboardHeight } from './src/components/KeyboardInset';
 import { Icon, type IconName } from './src/components/Icons';
 import type { PostMode } from './src/features/post/PostFlowScreen';
 import { CreateCamera, type CapturedMedia } from './src/features/post/CreateCamera';
@@ -63,6 +64,7 @@ function Main({ userId }: { userId: string }) {
   const [liveFull, setLiveFull] = useState(false);
   const [chatDraft, setChatDraft] = useState<string | undefined>(undefined);
   const [chatReturn, setChatReturn] = useState<{ tab: Tab; sub: typeof sub } | null>(null);
+  const kbOpen = useKeyboardHeight() > 0;
   const posts = usePosts();
   const session = useSession();
   const [liveRoom, setLiveRoom] = useState<LiveRoom | null>(null);
@@ -105,7 +107,7 @@ function Main({ userId }: { userId: string }) {
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
         <DownloadOverlay />
       </View>
-      {!liveRoom && !notesOpen && !sub && !viewUser && !sound && !(tab === 'live' && liveFull) && (
+      {!kbOpen && !liveRoom && !notesOpen && !sub && !viewUser && !sound && !(tab === 'live' && liveFull) && (
         <BottomNav tab={tab} onTab={(t) => { if (t === 'post') { setDuetSrc(null); setCaptured(null); return setCreateOpen(true); } if (t === 'live') setLiveCreate(0); setCaptured(null); setChatReturn(null); setTab(t); }} />
       )}
       {createOpen && (

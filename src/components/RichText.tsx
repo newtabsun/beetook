@@ -1,6 +1,7 @@
 // Rich text (color / bold / underline) compatible with the web prototype's HTML format.
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 
 export const TEXT_COLORS = ['#FFFFFF', '#22FF88', '#FFD400', '#FF4D5E', '#3FA9FF', '#00F0FF', '#B6FF3B', '#FF4FD8', '#FFB020', '#B388FF'];
 
@@ -125,8 +126,9 @@ export function MarqueeRich({ html, style }: { html: string; style?: TextStyle }
 }
 
 /** Toolbar (bold, underline, 10 colors) + input. Formatting applies to the selection, or to what you type next. */
-export function RichTextInput({ value, onChange, placeholder, multiline, label }: { value: string; onChange: (html: string) => void; placeholder?: string; multiline?: boolean; label?: string }) {
+export function RichTextInput({ value, onChange, placeholder, multiline, label, onSend, sending }: { value: string; onChange: (html: string) => void; placeholder?: string; multiline?: boolean; label?: string; onSend?: () => void; sending?: boolean }) {
   const [segs, setSegs] = useState<Seg[]>(() => parseRich(value));
+  useEffect(() => { if (!value) setSegs((p) => (p.length ? [] : p)); }, [value]);
   const [sel, setSel] = useState({ start: 0, end: 0 });
   const [typing, setTyping] = useState<Fmt>({});
   const emit = (n: Seg[]) => { setSegs(n); onChange(plain(n).trim() ? toHtml(n) : ''); };
@@ -148,6 +150,7 @@ export function RichTextInput({ value, onChange, placeholder, multiline, label }
         ))}
       </ScrollView>
       <View style={r.field}>
+       <View style={{ flex: 1 }}>
         {/* Native: styled spans live inside the TextInput itself, so the cursor always matches the rendered text.
             Web (no rich children support): a styled overlay with identical metrics sits behind a transparent input. */}
         {isWeb ? (
@@ -177,6 +180,15 @@ export function RichTextInput({ value, onChange, placeholder, multiline, label }
             <Text key={i} style={[{ color: s.c ?? '#FFFFFF' }, s.b ? { fontWeight: '900' } : null, s.u ? { textDecorationLine: 'underline' } : null]}>{s.t}</Text>
           ))}
         </TextInput>
+       </View>
+        {onSend ? (
+          <Pressable accessibilityLabel="Send" disabled={sending || !text.trim()} onPress={onSend} hitSlop={8}
+            style={[r.sendBtn, (sending || !text.trim()) && { opacity: 0.4 }]}>
+            <Svg width={22} height={22} viewBox="0 0 24 24">
+              <Path d="M22 2 11 13M22 2l-7 20-4-9-9-4z" stroke="#FFA500" strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -191,7 +203,8 @@ const r = StyleSheet.create({
   div: { width: 1, height: 20, backgroundColor: 'rgba(255,255,255,0.15)', marginHorizontal: 2 },
   sw: { width: 24, height: 24, borderRadius: 12, padding: 3, backgroundColor: '#000', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
   swOn: { borderWidth: 2, borderColor: '#fff' },
-  field: { backgroundColor: '#000', borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
+  field: { flexDirection: 'row', alignItems: 'flex-end', backgroundColor: 'transparent', borderRadius: 5, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', overflow: 'hidden' },
+  sendBtn: { paddingHorizontal: 10, paddingVertical: 9, alignItems: 'center', justifyContent: 'center' },
   pad: { paddingHorizontal: 12, paddingVertical: 10 },
   txt: { fontSize: 14, lineHeight: 20 },
   input: { color: '#FFFFFF', backgroundColor: 'transparent' },

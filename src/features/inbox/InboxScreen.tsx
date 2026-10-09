@@ -10,7 +10,7 @@ import {
 import { T } from '../../lib/supabase';
 import { colors } from '../../theme';
 import { Icon } from '../../components/Icons';
-import { RichTextView } from '../../components/RichText';
+import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { GroupsScreen } from '../social/GroupsScreen';
 import { MarketScreen } from '../social/MarketScreen';
 import { FullscreenPlayer } from '../feed/FullscreenPlayer';
@@ -105,7 +105,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
     void load();
   }), [peer.id, load]);
   const send = async () => {
-    const body = text.trim(); if (!body) return;
+    const body = text.trim(); if (!richToPlain(body)) return;
     setText('');
     try { await sendMessage(peer.id, body); await load(); } catch (e) { setError((e as Error).message); setText(body); }
   };
@@ -130,8 +130,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
       <FlatList showsVerticalScrollIndicator={false} data={msgs ?? []} keyExtractor={(m) => String(m.id)} contentContainerStyle={{ padding: 12, gap: 8 }}
         renderItem={({ item }) => <Bubble m={item} mine={item.sender_id === me} onOpen={setShared} onLong={() => setMenu(item)} />} />
       <View style={s.composer}>
-        <TextInput value={text} onChangeText={setText} placeholder="Message…" placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} multiline scrollEnabled accessibilityLabel="Message" />
-        <Pressable onPress={send} style={s.send}><Icon name="send" size={18} color="#000" /></Pressable>
+        <View style={{ flex: 1 }}><RichTextInput label="Message" value={text} onChange={setText} placeholder="Message…" onSend={() => void send()} /></View>
       </View>
       {menu && (
         <Pressable style={s.sheetBg} onPress={() => setMenu(null)}>
@@ -146,7 +145,8 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
   );
 }
 
-const preview = (body: string) => {
+const preview = (raw: string) => {
+  const body = /<[a-z][^>]*>/i.test(raw) ? richToPlain(raw) : raw;
   const l = sharedOf(body);
   const txt = body.replace(LINK, '').trim();
   return l ? `${txt ? `${txt} · ` : ''}${l.kind === 'video' ? '🎬 Video' : l.kind === 'live' ? '🔴 Live' : '👥 Group'}` : body;

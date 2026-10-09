@@ -207,7 +207,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
                     {!mine && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><RichTextView html={nameHtmlOf(m.author, 'Member')} style={s.author} numberOfLines={1} /><VipTag id={m.user_id} /></View>}
                     {m.kind === 'photo' && !!m.media && <Image source={{ uri: m.media }} style={s.mImg} accessibilityLabel="Shared photo" />}
                     {m.kind === 'voice' && !!m.media && <VoiceNote uri={m.media} mine={mine} />}
-                    {!!m.body && <Text style={{ color: mine ? '#000' : '#fff', fontSize: 14 }}>{m.body}</Text>}
+                    {!!m.body && <RichTextView html={/<[a-z][^>]*>/i.test(m.body) ? m.body : m.body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')} style={{ color: mine ? '#000' : '#fff', fontSize: 14 }} />}
                     <Text style={[s.time, mine && { color: 'rgba(0,0,0,0.6)', textAlign: 'right' }]}>{hhmm(m.created_at)}{m.fee > 0 ? ` · ${m.fee} coins` : ''}</Text>
                   </View>
                 </View>
@@ -224,10 +224,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
                 <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 6 }}>
                   <Pressable accessibilityLabel="Send photo" style={s.iconBtn} disabled={sending} onPress={async () => { const u = await pickImage(); if (u) void send('photo', '', u); }}><Icon name="image" size={16} /></Pressable>
                   <VoiceRecorder onRecorded={(u, secs) => void send('voice', `Voice note · 0:${String(secs).padStart(2, '0')}`, u)} />
-                  <TextInput value={draft} onChangeText={setDraft} placeholder="Message group…" placeholderTextColor={PH} style={s.msgIn} multiline onSubmitEditing={() => void send('text', draft)} />
-                  <Pressable accessibilityLabel="Send message" disabled={!draft.trim() || sending} onPress={() => void send('text', draft)} style={[s.sendBtn, (!draft.trim() || sending) && { opacity: 0.4 }]}>
-                    {sending ? <ActivityIndicator color="#000" size="small" /> : <Icon name="send" size={16} color="#000" />}
-                  </Pressable>
+                  <View style={{ flex: 1 }}><RichTextInput label="Message group" value={draft} onChange={setDraft} placeholder="Message group…" sending={sending} onSend={() => void send('text', draft)} /></View>
                 </View>
               </>
             )}
