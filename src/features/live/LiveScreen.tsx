@@ -25,8 +25,8 @@ function SeatGrid({ layout, host }: { layout: Exclude<Layout, 'fullscreen'>; hos
     </View>
   );
   if (layout === 'seats3') return (
-    <View style={[s.seatWrap, { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }]}>
-      {Array.from({ length: 10 }, (_, i) => <View key={i} style={{ width: '23%', aspectRatio: 1 }}><Seat i={i} /></View>)}
+    <View style={s.seatWrap}>
+      {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={[s.seatRow, { justifyContent: 'center' }]}>{r.map((i) => <View key={i} style={{ width: '23%', aspectRatio: 1 }}><Seat i={i} /></View>)}</View>)}
     </View>
   );
   if (layout === 'seats') return (
@@ -49,8 +49,8 @@ function SeatGrid({ layout, host }: { layout: Exclude<Layout, 'fullscreen'>; hos
 function LayoutThumb({ k }: { k: Exclude<Layout, 'fullscreen'> }) {
   const b = (on?: boolean) => [s.tb, { backgroundColor: on ? 'rgba(255,165,0,0.7)' : 'rgba(255,255,255,0.2)' }];
   if (k === 'seats3') return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 2 }}>
-      {Array.from({ length: 10 }, (_, i) => <View key={i} style={[b(i === 0), { width: '22%', aspectRatio: 1 }]} />)}
+    <View style={{ gap: 2 }}>
+      {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', justifyContent: 'center', gap: 2 }}>{r.map((i) => <View key={i} style={[b(i === 0), { width: '22%', aspectRatio: 1 }]} />)}</View>)}
     </View>
   );
   if (k === 'seats') return (

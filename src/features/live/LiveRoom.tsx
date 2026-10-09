@@ -493,8 +493,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       {seated ? (
         <View style={{ marginTop: 12, paddingHorizontal: 4 }}>
           {room.layout === 'seats3' ? (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 4 }}>
-              {Array.from({ length: 10 }, (_, i) => <View key={i} style={{ width: '23.5%' }}>{seatEl(i)}</View>)}
+            <View style={{ gap: 4 }}>
+              {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', justifyContent: 'center', gap: 4 }}>{r.map((i) => <View key={i} style={{ width: '23.5%' }}>{seatEl(i)}</View>)}</View>)}
             </View>
           ) : room.layout === 'seats' ? (
             <View style={{ gap: 4 }}>

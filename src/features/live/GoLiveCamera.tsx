@@ -20,8 +20,8 @@ function LayoutThumb({ k }: { k: Layout }) {
   const b = (on?: boolean): ViewStyle => ({ borderRadius: 2, backgroundColor: on ? 'rgba(255,165,0,0.85)' : 'rgba(255,255,255,0.3)' });
   if (k === 'fullscreen') return <View style={[b(true), { width: '100%', aspectRatio: 0.75 }]} />;
   if (k === 'seats3') return (
-    <View style={{ aspectRatio: 0.75, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignContent: 'center', gap: 2 }}>
-      {Array.from({ length: 10 }, (_, i) => <View key={i} style={[b(i === 0), { width: '22%', aspectRatio: 1 }]} />)}
+    <View style={{ aspectRatio: 0.75, justifyContent: 'center', gap: 2 }}>
+      {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', justifyContent: 'center', gap: 2 }}>{r.map((i) => <View key={i} style={[b(i === 0), { width: '28%', aspectRatio: 1 }]} />)}</View>)}
     </View>
   );
   if (k === 'seats') return (
