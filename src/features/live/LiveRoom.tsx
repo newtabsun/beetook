@@ -521,7 +521,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         <View style={{ marginTop: 12, paddingHorizontal: 4 }}>
           {room.layout === 'seats3' ? (
             <View style={{ gap: 4 }}>
-              {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', justifyContent: 'center', gap: 4 }}>{r.map((i) => <View key={i} style={{ width: '32.6%' }}>{seatEl(i)}</View>)}</View>)}
+              {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', justifyContent: r.length > 1 ? 'space-evenly' : 'center' }}>{r.map((i) => <View key={i} style={{ width: '24.5%' }}>{seatEl(i)}</View>)}</View>)}
             </View>
           ) : room.layout === 'seats' ? (
             <View style={{ gap: 4 }}>
