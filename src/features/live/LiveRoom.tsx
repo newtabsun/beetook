@@ -6,7 +6,7 @@ import { AppModal } from '../../components/AppModal';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BgPicker, setLiveBg } from './BgPicker';
 import { bgSource } from './liveBackgrounds';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
 import {
   GIFTS, endLiveRoom, fetchFriends, fetchFollowing, fetchLiveEvents, fetchMiniProfiles, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
   fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
@@ -89,6 +89,19 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const isHost = !!me && me === room.host_id;
   const seated = room.layout === 'seats' || room.layout === 'seats2' || room.layout === 'seats3';
   const mode = room.mode ?? 'video';
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    let m = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
+    if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
+    const prev = m.content;
+    m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+    const body = document.body.style; const prevTa = body.touchAction; body.touchAction = 'pan-x pan-y';
+    const block = (e: Event) => e.preventDefault();
+    document.addEventListener('gesturestart', block);
+    const pinch = (e: TouchEvent) => { if (e.touches.length > 1) e.preventDefault(); };
+    document.addEventListener('touchmove', pinch, { passive: false });
+    return () => { m!.content = prev; body.touchAction = prevTa; document.removeEventListener('gesturestart', block); document.removeEventListener('touchmove', pinch); };
+  }, []);
 
   const [state, setState] = useState<LiveRoomState | null>(null);
   const [seats, setSeats] = useState<LiveSeat[]>([]);
@@ -458,7 +471,11 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
 
   return (
     <View style={s.root}>
-      {bgAllowed && bgSource(bgKey) != null && <Image source={bgSource(bgKey)} style={StyleSheet.absoluteFill} resizeMode="cover" fadeDuration={0} />}
+      {bgAllowed && bgSource(bgKey) != null && (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
+          <Image source={bgSource(bgKey)} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />
+        </View>
+      )}
       {mode === 'video' && !seated && isHost ? <HostCamera /> : room.cover_url && mode === 'video' && !seated ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike}>
@@ -681,7 +698,7 @@ function Qty({ v, set }: { v: number; set: (n: number) => void }) {
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+  root: { flex: 1, width: '100%', overflow: 'hidden', backgroundColor: '#000' },
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingTop: 16, zIndex: 10 },
   hostPill: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.45)', paddingVertical: 4, paddingLeft: 4, paddingRight: 8 },
   hostN: { color: '#fff', fontWeight: '800', fontSize: 13 },
