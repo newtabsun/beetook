@@ -329,7 +329,10 @@ export async function fetchLiveRooms(category: string): Promise<LiveRoom[]> {
 export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen', bg: string | null = null): Promise<LiveRoom> {
   const me = await uid();
   const cover_url = cover ? (/^https?:\/\//.test(cover) ? cover : await uploadMedia(cover, 'photo')) : null;
-  return must(await supabase.from(T.live).insert({ host_id: me, title: title.trim(), category, cover_url, mode, layout, ...(bg ? { bg } : {}) }).select().single()) as LiveRoom;
+  const row: Record<string, unknown> = { host_id: me, title: title.trim(), category, cover_url, mode, layout };
+  let res = await supabase.from(T.live).insert(bg ? { ...row, bg } : row).select().single();
+  if (bg && res.error && /\bbg\b/.test(res.error.message)) res = await supabase.from(T.live).insert(row).select().single();
+  return must(res) as LiveRoom;
 }
 /** Host's most recent live title/cover, reused to prefill the next Go Live. */
 export async function lastLiveSetup(): Promise<{ title: string; cover_url: string | null } | null> {
@@ -687,7 +690,13 @@ export async function fetchRoomState(roomId: string): Promise<LiveRoomState> {
   return must(await supabase.from(T.live).select('*').eq('id', roomId).single()) as LiveRoomState;
 }
 export async function updateRoom(roomId: string, patch: Partial<LiveRoomState>) {
-  must(await supabase.from(T.live).update(patch).eq('id', roomId));
+  const res = await supabase.from(T.live).update(patch).eq('id', roomId);
+  if (res.error && 'bg' in patch && /\bbg\b/.test(res.error.message)) {
+    const { bg: _bg, ...rest } = patch;
+    if (Object.keys(rest).length) must(await supabase.from(T.live).update(rest).eq('id', roomId));
+    return;
+  }
+  must(res);
 }
 export async function fetchSeats(roomId: string): Promise<LiveSeat[]> {
   return must(await supabase.from(T.liveSeats).select('*').eq('room_id', roomId).order('idx')) as LiveSeat[];
