@@ -154,6 +154,9 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(!!autoCreate);
   const [me, setMe] = useState<string>();
+  const [listW, setListW] = useState(0);
+  const featuredSize = listW;
+  const tileSize = listW > 0 ? Math.floor((listW - 12) / 2) : 0;
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
   const load = useCallback(async () => {
     try { setRooms(await fetchLiveRooms('All')); setErr(''); } catch (e) { setErr((e as Error).message); }
@@ -175,22 +178,24 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
       </View>
       <TextInput value={q} onChangeText={setQ} placeholder="Search live rooms…" placeholderTextColor="rgba(255,255,255,0.35)" style={s.search} />
       {rooms === null && !err ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} /> : featured ? (
-        <>
-          <Pressable testID="live-featured" onPress={() => setOpen(featured)} style={[s.tile, { borderRadius: 24, marginBottom: 16, aspectRatio: 1 }]}>
+        <View onLayout={(e) => setListW(Math.floor(e.nativeEvent.layout.width))} style={{ width: '100%' }}>
+          {listW > 0 && <>
+          <Pressable testID="live-featured" onPress={() => setOpen(featured)} style={[s.tile, { width: featuredSize, height: featuredSize, borderRadius: 24, marginBottom: 16 }]}>
             <Cover r={featured} /><View style={s.shade} />
             <Text style={s.live}>LIVE</Text>
             <View style={s.meta}><Text style={[s.host, { fontSize: 15 }]}>{hostName(featured)}</Text><Text style={s.catLbl}>{featured.category}</Text></View>
           </Pressable>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
             {rest.map((r) => (
-              <Pressable key={r.id} onPress={() => setOpen(r)} style={[s.tile, { width: '47.5%', aspectRatio: 1, borderRadius: 16 }]}>
+              <Pressable key={r.id} onPress={() => setOpen(r)} style={[s.tile, { width: tileSize, height: tileSize, borderRadius: 16 }]}>
                 <Cover r={r} /><View style={s.shade} />
                 <Text style={s.live}>LIVE</Text>
                 <View style={[s.meta, { left: 8, bottom: 8 }]}><Text style={[s.host, { fontSize: 12 }]} numberOfLines={2}>{hostName(r)}</Text><Text style={[s.catLbl, { fontSize: 10 }]}>{r.category}</Text></View>
               </Pressable>
             ))}
           </View>
-        </>
+          </>}
+        </View>
       ) : (
         <View style={s.empty}><Text style={[s.host, { fontSize: 14 }]}>{err || 'No live rooms found'}</Text><Text style={s.sub}>{q ? 'Try a different search.' : 'Tap Go Live to start one.'}</Text></View>
       )}
