@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // Inbox: Messages + Activity tabs backed by Supabase (messages, notifications).
 import { VipAvatar, VipTag } from '../../components/Vip';
 import { useCallback, useEffect, useState } from 'react';
@@ -57,7 +58,7 @@ function SharedView({ item, onClose, onUser }: { item: Shared; onClose: () => vo
         if (item.kind === 'video') { const p = await fetchPostById(item.id); if (p) setPost(p); else setMsg('This video is no longer available.'); }
         else if (item.kind === 'live') { const r = await fetchLiveRoomById(item.id); if (r && r.is_live !== false) setRoom(r); else setMsg(r ? 'This live has ended.' : 'This live room no longer exists.'); }
         else if (await groupExists(item.id)) setGroup(true); else setMsg('This group no longer exists.');
-      } catch (e) { setMsg((e as Error).message); }
+      } catch (e) { setMsg(friendlyError(e)); }
     })();
   }, [item]);
   if (post) return <FullscreenPlayer posts={[post]} index={0} onClose={onClose} onRemoved={onClose} onUser={onUser} />;
@@ -96,7 +97,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
   const [shared, setShared] = useState<Shared | null>(null);
   const load = useCallback(async () => {
     try { const [m, id] = await Promise.all([fetchThread(peer.id), myId()]); setMsgs(m); setMe(id); setError(''); }
-    catch (e) { setError((e as Error).message); setMsgs((x) => x ?? []); }
+    catch (e) { setError(friendlyError(e)); setMsgs((x) => x ?? []); }
   }, [peer.id]);
   useEffect(() => { void load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
   useEffect(() => subscribeTables(`dm-${peer.id}`, [{ table: T.messages }, { table: T.messageHides }], (row) => {
@@ -107,14 +108,14 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
   const send = async () => {
     const body = text.trim(); if (!richToPlain(body)) return;
     setText('');
-    try { await sendMessage(peer.id, body); await load(); } catch (e) { setError((e as Error).message); setText(body); }
+    try { await sendMessage(peer.id, body); await load(); } catch (e) { setError(friendlyError(e)); setText(body); }
   };
   const remove = async (everyone: boolean) => {
     const m = menu; setMenu(null); if (!m) return;
     const prev = msgs;
     setMsgs((xs) => xs?.filter((x) => x.id !== m.id) ?? xs);
     try { await (everyone ? deleteMessageForEveryone(m.id) : deleteMessageForMe(m.id)); }
-    catch (e) { setMsgs(prev); setError(/message_hides|relation|schema cache/i.test((e as Error).message) ? 'Deleting needs database update 013.' : (e as Error).message); }
+    catch (e) { setMsgs(prev); setError(/message_hides|relation|schema cache/i.test(friendlyError(e)) ? 'Deleting needs database update 013.' : friendlyError(e)); }
   };
   if (shared) return <SharedView item={shared} onClose={() => setShared(null)} onUser={onUser} />;
   return (
@@ -164,14 +165,14 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
       if (tab === 'messages') setConvos(await fetchConversations());
       else { setNotes(await fetchNotifications()); await markNotificationsRead(); }
       setError('');
-    } catch (e) { setError((e as Error).message); if (tab === 'messages') setConvos((c) => c ?? []); else setNotes((n) => n ?? []); }
+    } catch (e) { setError(friendlyError(e)); if (tab === 'messages') setConvos((c) => c ?? []); else setNotes((n) => n ?? []); }
   }, [tab]);
   useEffect(() => { if (!open) void load(); }, [load, open]);
   useEffect(() => (open || tab !== 'messages' ? undefined : subscribeTables('inbox', [{ table: T.messages }, { table: T.messageHides }, { table: T.profiles }], () => void load())), [open, tab, load]);
 
   if (open) return <Thread peer={open} onBack={() => { setOpen(null); onPeerClosed?.(); }} onUser={onUser} draft={open.id === initialPeer?.id ? initialDraft : undefined} />;
   const markAll = async () => {
-    try { await markNotificationsRead(); setNotes((n) => n?.map((x) => ({ ...x, read: true })) ?? n); } catch (e) { setError((e as Error).message); }
+    try { await markNotificationsRead(); setNotes((n) => n?.map((x) => ({ ...x, read: true })) ?? n); } catch (e) { setError(friendlyError(e)); }
   };
   return (
     <View style={{ flex: 1, paddingTop: 12 }}>

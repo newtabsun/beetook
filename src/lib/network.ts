@@ -76,7 +76,28 @@ let saver = false;
 const saverSubs = new Set<(on: boolean) => void>();
 void AsyncStorage.getItem(SAVER_KEY).then((v) => { if (v === '1') { saver = true; saverSubs.forEach((f) => f(true)); } }).catch(() => undefined);
 
+// One-time "Data Saver is on" notice. Persisted separately (never cleared on logout); reset only off→on.
+const NOTICE_KEY = 'beetook_data_saver_notice_seen_v1';
+let noticeSeen = false;
+const noticeSubs = new Set<(seen: boolean) => void>();
+void AsyncStorage.getItem(NOTICE_KEY).then((v) => { if (v === '1') { noticeSeen = true; noticeSubs.forEach((f) => f(true)); } }).catch(() => undefined);
+
+function setNoticeSeen(seen: boolean) {
+  noticeSeen = seen;
+  noticeSubs.forEach((f) => f(seen));
+  void AsyncStorage.setItem(NOTICE_KEY, seen ? '1' : '0').catch(() => undefined);
+}
+
+export function markDataSaverNoticeSeen() { if (!noticeSeen) setNoticeSeen(true); }
+
+export function useDataSaverNoticeSeen(): boolean {
+  const [s, setS] = useState(noticeSeen);
+  useEffect(() => { noticeSubs.add(setS); setS(noticeSeen); return () => { noticeSubs.delete(setS); }; }, []);
+  return s;
+}
+
 export function setDataSaver(on: boolean) {
+  if (on && !saver) setNoticeSeen(false);
   saver = on;
   saverSubs.forEach((f) => f(on));
   void AsyncStorage.setItem(SAVER_KEY, on ? '1' : '0').catch(() => undefined);

@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // Port of Shell.tsx PostSteps: Edit → Details → Review, draft save, schedule, simulated posting.
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
@@ -33,7 +34,7 @@ export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDra
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setFailed(null);
     try { await fn(); } catch (e) {
-      const msg = (e as Error).message || 'Upload failed. Check your connection and try again.';
+      const msg = friendlyError(e) || 'Upload failed. Check your connection and try again.';
       setFailed(msg);
       notify('Could not post', `${msg}\nYour post was saved to Drafts — tap "Try again" when you're back online.`);
     }

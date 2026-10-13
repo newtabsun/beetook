@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 import { VipAvatar, VipBadge, useIsVip } from '../../components/Vip';
 import { notify } from '../../lib/notify';
 import { useEffect, useState } from 'react';
@@ -40,7 +41,7 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
 
   useEffect(() => {
     Promise.all([fetchProfile(userId), fetchUserPosts(userId)])
-      .then(([a, b]) => { setP(a); setPosts(b); }).catch((e: Error) => setErr(e.message));
+      .then(([a, b]) => { setP(a); setPosts(b); }).catch((e: Error) => setErr(friendlyError(e)));
   }, [userId]);
   useEffect(() => subscribeTables(`prof-${userId}`, [{ table: T.profiles, filter: `id=eq.${userId}` }], (row) => {
     setP((x) => x && { ...x, followers_count: Number(row.followers_count ?? x.followers_count), following_count: Number(row.following_count ?? x.following_count),
@@ -55,13 +56,13 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
     setP({ ...p, followed: on, followers_count: (p.followers_count ?? 0) + d });
     try { await setFollow(p.id, on); } catch (e) {
       setP((x) => x && { ...x, followed: !on, followers_count: (x.followers_count ?? 0) - d });
-      notify('Error', (e as Error).message);
+      notify('Error', friendlyError(e));
     }
   };
   const send = async () => {
     if (!msg.trim() || !p) return;
     try { await sendMessage(p.id, msg); setMsg(''); setMsgOpen(false); notify('Message sent'); }
-    catch (e) { notify('Error', (e as Error).message); }
+    catch (e) { notify('Error', friendlyError(e)); }
   };
 
   return (

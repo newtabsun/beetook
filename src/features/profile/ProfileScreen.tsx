@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 import { VipAvatar, VipBadge, refreshVip, useIsVip } from '../../components/Vip';
 import { notify } from '../../lib/notify';
 // Profile — mirrors app/frontend/src/pages/Profile.tsx, backed by Supabase profile/posts data.
@@ -80,12 +81,12 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [tabErr, setTabErr] = useState('');
   const [reload, setReload] = useState(0);
 
-  useEffect(() => { fetchMyProfile().then(setP).catch((e: Error) => setErr(e.message)); }, []);
+  useEffect(() => { fetchMyProfile().then(setP).catch((e: Error) => setErr(friendlyError(e))); }, []);
   useEffect(() => {
     setPosts(null); setTabErr('');
     let alive = true;
     const q = tab === 'videos' || tab === 'private' ? fetchMyTab(tab) : fetchReactedPosts(tab === 'liked' ? 'like' : 'save');
-    q.then((r) => { if (alive) setPosts(r); }).catch((e: Error) => { if (alive) { setTabErr(e.message); setPosts([]); } });
+    q.then((r) => { if (alive) setPosts(r); }).catch((e: Error) => { if (alive) { setTabErr(friendlyError(e)); setPosts([]); } });
     return () => { alive = false; };
   }, [tab, reload]);
   useEffect(() => { refreshVip(p?.id); }, [p?.id]);
@@ -95,7 +96,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
     if (r.canceled) return;
     setBusy(true);
     try { const url = await uploadMedia(r.assets[0].uri, 'photo'); setDraft((d) => d && { ...d, avatar_url: url }); }
-    catch (e) { notify('Error', (e as Error).message); }
+    catch (e) { notify('Error', friendlyError(e)); }
     setBusy(false);
   };
   const save = async () => {
@@ -112,7 +113,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
     try {
       const patch = { username, display_name: displayName || null, bio: richToPlain(ds.bioHtml).slice(0, 300), links: writeStyle(draft.links ?? {}, st), avatar_url: draft.avatar_url };
       await updateProfile(patch); setP({ ...draft, ...patch }); setEditing(false);
-    } catch (e) { notify('Error', (e as Error).message.includes('duplicate') ? 'This username is taken' : (e as Error).message); }
+    } catch (e) { notify('Error', friendlyError(e).includes('duplicate') ? 'This username is taken' : friendlyError(e)); }
     setBusy(false);
   };
   const openEdit = () => { if (p) { setDraft({ ...p, links: { ...(p.links ?? {}) } }); setDs(readStyle(p)); setEditing(true); } };

@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // Full-screen Go Live setup: camera preview, title overlay on top, live settings stacked on the right edge,
 // big Go Live button with a 3-2-1 countdown, then the existing createLiveRoom flow.
 import { useCameraPermissions, type CameraType } from 'expo-camera';
@@ -75,7 +76,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
     setBusy(true);
     for (let i = 3; i > 0; i--) { setCount(i); await new Promise((r) => setTimeout(r, 1000)); }
     setCount(0);
-    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null)); } catch (e) { notify('Could not start live', (e as Error).message); }
+    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null)); } catch (e) { notify('Could not start live', friendlyError(e)); }
     setBusy(false);
   };
 

@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 import { formatCoins, formatGiftCount } from '../../lib/gifts';
 import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
@@ -43,7 +44,7 @@ export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, o
       setCoins(Number(r.coins)); const label = `${g.emoji} ${g.name} ×${qty}`;
       onSent?.(label, qty); notify('Gift sent', `${label} — 🪙 ${formatCoins(Number(r.spent))}`);
       setSent(label); setGiftId(null); setQty(1);
-    } catch (e) { notify('Error', (e as Error).message); }
+    } catch (e) { notify('Error', friendlyError(e)); }
     setBusy(false);
   };
   const W = { alignSelf: 'stretch' as const, minHeight: 48, marginHorizontal: 4, marginTop: 4, paddingHorizontal: 16, borderRadius: 24, backgroundColor: '#FFA500', alignItems: 'center' as const, justifyContent: 'center' as const };
@@ -110,7 +111,7 @@ export function BoostSheet({ post, onClose }: { post: Post; onClose: () => void 
       const r = await boostVideo(post.id, kind, qty); setCoins(r.coins);
       notify(kind === 'liveViewers' ? `+${formatNum(qty)} live viewers will be added when you start your next live` : `Boost applied — +${formatNum(qty)} ${type.unit}`);
       onClose();
-    } catch (e) { notify('Error', (e as Error).message); }
+    } catch (e) { notify('Error', friendlyError(e)); }
     setBusy(false);
   };
   return (
@@ -196,7 +197,7 @@ export function ReportSheet({ post, onClose }: { post: Post; onClose: () => void
   const [other, setOther] = useState('');
   const report = async (reason: string) => {
     if (!reason.trim()) return;
-    try { await reportPost(post.id, reason.trim().slice(0, 200)); notify('Report sent'); onClose(); } catch (e) { notify('Error', (e as Error).message); }
+    try { await reportPost(post.id, reason.trim().slice(0, 200)); notify('Report sent'); onClose(); } catch (e) { notify('Error', friendlyError(e)); }
   };
   return (
     <Sheet title="Report video" onClose={onClose}>

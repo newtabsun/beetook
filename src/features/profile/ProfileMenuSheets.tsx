@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 import { refreshVip } from '../../components/Vip';
 // Profile ☰ menu pages (full screen) — mirror web Profile menu: Analytics, VIP, Settings, Help, About, Share, Rank, Follow us.
 import { useEffect, useRef, useState } from 'react';
@@ -32,7 +33,7 @@ const FAQS = [
 
 export type MenuSheet = 'analytics' | 'vip' | 'settings' | 'help' | 'about' | 'share' | 'rank' | 'follow';
 const open = (url: string) => void Linking.openURL(url).catch(() => notify('Could not open link'));
-const err = (e: unknown) => notify('Error', (e as Error).message);
+const err = (e: unknown) => notify('Error', friendlyError(e));
 
 function useMe() {
   const [me, setMe] = useState<Profile | null>(null);

@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // Groups parity with legacy web GroupsView: tabs, VIP create with photo/description/fees, paid join,
 // realtime chat with photo + voice media, owner earnings and settings. Fees are charged server-side.
 import { VipAvatar, VipTag } from '../../components/Vip';
@@ -83,7 +84,7 @@ function GroupForm({ initial, color, cta, onSubmit }: {
     if (!title.trim()) return setErr('Group title is required');
     setBusy(true); setErr('');
     try { await onSubmit({ title, description: desc, photo, fees }); }
-    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    catch (e) { setErr(friendlyError(e)); } finally { setBusy(false); }
   };
   return (
     <View style={{ gap: 16 }}>
@@ -155,7 +156,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
   const [sending, setSending] = useState(false);
   const scroll = useRef<ScrollView>(null);
 
-  const loadMsgs = useCallback(() => fetchGroupMessages(group.id).then(setMsgs).catch((e: Error) => { setErr(e.message); setMsgs([]); }), [group.id]);
+  const loadMsgs = useCallback(() => fetchGroupMessages(group.id).then(setMsgs).catch((e: Error) => { setErr(friendlyError(e)); setMsgs([]); }), [group.id]);
   const loadEarn = useCallback(() => { if (owner) void fetchGroupEarnings(group.id).then(setEarn).catch(() => undefined); }, [group.id, owner]);
   useEffect(() => { void loadMsgs(); loadEarn(); }, [loadMsgs, loadEarn]);
   useEffect(() => subscribeTables(`grp-${group.id}`, [{ table: T.groupMessages, filter: `group_id=eq.${group.id}` }], () => { void loadMsgs(); loadEarn(); }), [group.id, loadMsgs, loadEarn]);
@@ -170,7 +171,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
       await loadMsgs(); loadEarn();
     } catch (e) {
       const m = (e as Error).message;
-      setErr(/insufficient/i.test(m) ? `Not enough coins — ${FEE_LABEL[kind]} is ${feesOf(group)[kind]} coins` : m);
+      setErr(/insufficient/i.test(m) ? `Not enough coins — ${FEE_LABEL[kind]} is ${feesOf(group)[kind]} coins` : friendlyError(e));
     } finally { setSending(false); }
   };
 
@@ -236,7 +237,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
         <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }} keyboardShouldPersistTaps="handled">
           {owner && (
             <Pressable accessibilityRole="switch" accessibilityState={{ checked: group.comments_enabled !== false }} testID="group-comments-toggle"
-              onPress={() => setGroupComments(group.id, group.comments_enabled === false).then(onChanged).catch((e: Error) => setErr(e.message))}
+              onPress={() => setGroupComments(group.id, group.comments_enabled === false).then(onChanged).catch((e: Error) => setErr(friendlyError(e)))}
               style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 }}>
               <View style={{ flex: 1 }}><Text style={s.name}>Allow messages</Text><Text style={s.muted}>When off, members can read old messages but can't send new ones.</Text></View>
               <View style={{ width: 46, height: 26, borderRadius: 13, padding: 3, backgroundColor: group.comments_enabled !== false ? A : '#444', alignItems: group.comments_enabled !== false ? 'flex-end' : 'flex-start' }}>
@@ -288,7 +289,7 @@ export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; i
 
   const load = useCallback(async () => {
     try { const [g, id] = await Promise.all([fetchGroups(), myId()]); setList(g); setMe(id); setError(''); }
-    catch (e) { setError((e as Error).message); setList((l) => l ?? []); }
+    catch (e) { setError(friendlyError(e)); setList((l) => l ?? []); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => subscribeTables('groups', [{ table: T.groups }, { table: T.groupMembers }], () => void load()), [load]);
@@ -301,7 +302,7 @@ export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; i
       await load();
     } catch (e) {
       const m = (e as Error).message;
-      setError(/insufficient/i.test(m) ? `Not enough coins — joining ${richToPlain(g.name)} costs ${g.fee_join} coins` : m);
+      setError(/insufficient/i.test(m) ? `Not enough coins — joining ${richToPlain(g.name)} costs ${g.fee_join} coins` : friendlyError(e));
     } finally { setBusy(null); }
   };
 

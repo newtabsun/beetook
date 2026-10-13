@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 import { VipAvatar, VipBadge, VipTag, useIsVip } from '../../components/Vip';
 import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
@@ -54,7 +55,7 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
     try {
       const rows = await fetchComments(post.id); setList(rows);
       const n = await fetchCommentCount(post.id).catch(() => rows.length); setCount(n); onCount(n);
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) { setErr(friendlyError(e)); }
   }, [post.id, onCount]);
   useEffect(() => { void load(); }, [load]);
   const [off, setOff] = useState(post.allow_comments === false);
@@ -75,11 +76,11 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
     try {
       await addComment(post.id, plainText, { html, parentId: replyTo ? (replyTo.parent_id ?? replyTo.id) : undefined, replyTo: replyTo?.user_id });
       setHtml(''); setKey((k) => k + 1); setReplyTo(null); await load();
-    } catch (e) { notify('Error', (e as Error).message); }
+    } catch (e) { notify('Error', friendlyError(e)); }
     setBusy(false);
   };
   const remove = async (c: Comment) => {
-    try { await deleteComment(c.id); await load(); } catch (e) { notify('Error', (e as Error).message); }
+    try { await deleteComment(c.id); await load(); } catch (e) { notify('Error', friendlyError(e)); }
   };
   return (
     <AppModal onRequestClose={onClose}>
@@ -157,7 +158,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
     const setN = kind === 'like' ? setLikes : setSaves;
     setOn(on); setN((n) => n + (on ? 1 : -1));
     try { await toggleReaction(kind, p.id, on); } catch (e) {
-      setOn(!on); setN((n) => n + (on ? -1 : 1)); notify('Error', (e as Error).message);
+      setOn(!on); setN((n) => n + (on ? -1 : 1)); notify('Error', friendlyError(e));
     }
   };
   const [gifts, setGifts] = useState(Number(p.gift_count ?? 0) || 0);
@@ -165,7 +166,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   const followed = useIsFollowing(p.user_id) || followedLocal;
   const follow = async () => {
     setFollowed(true);
-    try { await setFollow(p.user_id, true); } catch (e) { setFollowed(false); notify('Error', (e as Error).message); }
+    try { await setFollow(p.user_id, true); } catch (e) { setFollowed(false); notify('Error', friendlyError(e)); }
   };
   const name = p.author?.display_name || p.author?.username || 'user';
   if (gone) return <View style={{ height, alignItems: 'center', justifyContent: 'center' }}><Text style={s.endT}>Video deleted</Text></View>;
@@ -192,7 +193,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       <View style={s.meta}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.user} onPress={() => onUser(p.user_id)}>@<RichTextView html={usernameHtmlOf(p.author)} style={s.user} numberOfLines={1} /></Text><VipTag id={p.user_id} /></View>
         {p.edit?.duet && (
-          <Text testID="duet-link" style={s.duetT} onPress={() => void fetchPostById(p.edit!.duet!.postId).then((o) => (o ? setOrig(o) : notify('The original video is no longer available'))).catch((e: Error) => notify('Error', e.message))}>
+          <Text testID="duet-link" style={s.duetT} onPress={() => void fetchPostById(p.edit!.duet!.postId).then((o) => (o ? setOrig(o) : notify('The original video is no longer available'))).catch((e: Error) => notify('Error', friendlyError(e)))}>
             Duet with @{p.edit.duet.username}
           </Text>
         )}
@@ -258,7 +259,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
       const page = tab === 'For You' ? await fetchForYou(reset ? 0 : items.length, before) : await fetchFeed(before);
       setItems((prev) => (reset ? page : [...prev, ...page.filter((x) => !prev.some((y) => y.id === x.id))]));
       setMore(page.length > 0); setErr('');
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) { setErr(friendlyError(e)); }
   }, [items, tab]);
 
   useEffect(() => { void load(true).finally(() => setLoading(false)); }, []); // eslint-disable-line react-hooks/exhaustive-deps

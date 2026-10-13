@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 import { SvgXml } from 'react-native-svg';
 import { VipAvatar, VipTag } from '../../components/Vip';
 import { GAME_SVG } from '../../assets/liveGames';
@@ -149,7 +150,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       const p = await fetchProfile(room.host_id).catch(() => null);
       if (p) setFollowers(p.followers_count ?? 0);
       await loadFollowing(true).catch(() => undefined);
-      await load().catch((e) => notify('Live', (e as Error).message));
+      await load().catch((e) => notify('Live', friendlyError(e)));
     })();
     const t = setInterval(() => {
       void heartbeatViewer(room.id).then((ok) => {
@@ -204,7 +205,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const host = people[room.host_id];
   const hostName = nameOf(host);
 
-  const run = (p: Promise<unknown>, ok?: string) => p.then(() => { if (ok) notify(ok); return load(); }).catch((e) => notify('Error', (e as Error).message));
+  const run = (p: Promise<unknown>, ok?: string) => p.then(() => { if (ok) notify(ok); return load(); }).catch((e) => notify('Error', friendlyError(e)));
   const freeSeat = () => seats.findIndex((x) => x.idx > 0 && (seated || x.idx <= 8) && !x.user_id && !x.locked);
   const confirm = (title: string, body: string, action: string, fn: () => void) => setSheet({ kind: 'confirm', title, body, action, run: fn });
 
@@ -239,7 +240,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     setTimeout(() => setJustFollowed((l) => l.filter((x) => x !== u)), 900);
     setFollow(u, true).then(() => notify(`Following ${handleOf(people[u])}`)).catch((e) => {
       if (u === room.host_id) setFollowers((n) => n - 1);
-      notify('Error', (e as Error).message);
+      notify('Error', friendlyError(e));
     });
   };
   const send = () => {
@@ -261,7 +262,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       notify(`${g.name} ×${giftQty} sent to ${handleOf(people[target])} · ${r.spent} coins`);
       if (idx >= 0) { const key = Date.now(); setGiftFx({ idx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
       setGiftQty(1); return load();
-    }).catch((e) => notify('Gift failed', (e as Error).message));
+    }).catch((e) => notify('Gift failed', friendlyError(e)));
   };
   const endLive = async () => {
     setSheet(null); setPanel(null);
@@ -269,7 +270,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       await updateRoom(room.id, { peak_viewers: Math.max(state?.peak_viewers ?? 0, count) });
       await endLiveRoom(room.id);
       setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) });
-    } catch (e) { notify('Error', (e as Error).message); }
+    } catch (e) { notify('Error', friendlyError(e)); }
   };
   const leave = () => { if (onSeat) void patchSeat(room.id, seats[mySeat].idx, { user_id: null }).catch(() => undefined); onClose(); };
   const setRoom = (patch: Partial<LiveRoomState>, msg?: string) => void run(updateRoom(room.id, patch), msg);

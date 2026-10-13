@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // Wallet — mirrors web WalletView: balance, Recharge / Withdraw / Payment method, filtered transactions. Server-owned via RPC.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -36,7 +37,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    try { setTxns(await walletHistory()); } catch (e) { setTxns([]); notify('Could not load transactions', (e as Error).message); }
+    try { setTxns(await walletHistory()); } catch (e) { setTxns([]); notify('Could not load transactions', friendlyError(e)); }
   }, []);
   useEffect(() => { void load(); loadSettings().then(setSettings).catch(() => undefined); }, [load]);
 
@@ -52,11 +53,11 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     if (!settings) return;
     const next = { ...settings, method: id };
     setSettings(next);
-    try { await saveSettings(next); if (toast) notify(`${METHODS.find((m) => m.id === id)?.label} set as the default method`); } catch (e) { notify('Could not save', (e as Error).message); }
+    try { await saveSettings(next); if (toast) notify(`${METHODS.find((m) => m.id === id)?.label} set as the default method`); } catch (e) { notify('Could not save', friendlyError(e)); }
   };
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true);
-    try { await fn(); await Promise.all([refresh(), load()]); close(); notify(ok); } catch (e) { notify('Error', (e as Error).message); } finally { setBusy(false); }
+    try { await fn(); await Promise.all([refresh(), load()]); close(); notify(ok); } catch (e) { notify('Error', friendlyError(e)); } finally { setBusy(false); }
   };
   const doRecharge = () => {
     if (amount < packs[0]) return notify(`Minimum recharge is ${money(cur, packs[0])}`);

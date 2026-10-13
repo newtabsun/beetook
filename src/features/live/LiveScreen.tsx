@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -84,7 +85,7 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
   const go = async () => {
     if (!cover) return notify('Add a cover photo', 'Viewers see it in the Live list.');
     setBusy(true);
-    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null)); } catch (e) { notify('Could not start live', (e as Error).message); }
+    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null)); } catch (e) { notify('Could not start live', friendlyError(e)); }
     setBusy(false);
   };
   const Opt = ({ on, label, desc, onPress }: { on: boolean; label: string; desc: string; onPress: () => void }) => (
@@ -159,7 +160,7 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
   const tileSize = listW > 0 ? Math.floor((listW - 12) / 2) : 0;
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
   const load = useCallback(async () => {
-    try { setRooms(await fetchLiveRooms('All')); setErr(''); } catch (e) { setErr((e as Error).message); }
+    try { setRooms(await fetchLiveRooms('All')); setErr(''); } catch (e) { setErr(friendlyError(e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { onFull?.(!!open || creating); return () => onFull?.(false); }, [open, creating, onFull]);

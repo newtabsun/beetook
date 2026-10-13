@@ -1,5 +1,6 @@
 import { Component, type ComponentType, type ReactNode } from 'react';
 import { ScrollView, Text, View } from 'react-native';
+import { friendlyError } from '../lib/errors';
 
 /** Startup step marker (kept for callers; no global side effects). */
 export function setStage(_next: string) {}
@@ -37,7 +38,8 @@ function ErrorView({ msg }: { msg: string }) {
 class Boundary extends Component<{ children: ReactNode }, { msg: string | null }> {
   state = { msg: null as string | null };
   static getDerivedStateFromError(e: unknown) {
-    return { msg: format(e) };
+    console.error(format(e));
+    return { msg: friendlyError(e) };
   }
   render() {
     return this.state.msg ? <ErrorView msg={this.state.msg} /> : this.props.children;

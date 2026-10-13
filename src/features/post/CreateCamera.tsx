@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // Full-screen camera-first create entry: tap = photo, hold = video, upload, Go Live, filters, theme slideshows.
 // WYSIWYG: what the preview shows (incl. front-camera mirroring) is exactly what gets saved.
 import { useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
@@ -61,7 +62,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
       const url = await uploadAudio(a.uri, a.name, (a as unknown as { file?: Blob }).file ?? null);
       setFileSound({ id: '', url, title: a.name });
       notify(`Audio added: ${a.name}`);
-    } catch (e) { notify('Audio upload failed', (e as Error).message); } finally { setAudioBusy(false); }
+    } catch (e) { notify('Audio upload failed', friendlyError(e)); } finally { setAudioBusy(false); }
   };
   const clearSound = () => { if (routeSound) onClearSound?.(); else setFileSound(null); };
   useEffect(() => { try { music.pause(); music.loop = false; } catch { /* noop */ } }, [music]);
@@ -103,7 +104,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     try {
       if (!gpu.current) throw new Error('Camera is not ready yet.');
       onMedia({ kind: 'photos', sources: [await gpu.current.takePicture()], edit: edit() });
-    } catch (e) { notify('Could not take photo', (e as Error).message); }
+    } catch (e) { notify('Could not take photo', friendlyError(e)); }
   };
 
   const finishStop = () => {
@@ -146,7 +147,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
       if (!hold) await countdown();
       await record();
     } catch (e) {
-      notify('Could not record video', (e as Error).message || 'Please try again.');
+      notify('Could not record video', friendlyError(e) || 'Please try again.');
     } finally {
       if (tick.current) clearInterval(tick.current);
       tick.current = null;

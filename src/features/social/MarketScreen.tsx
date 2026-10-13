@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // Marketplace mirroring the web reference; listings, market balance and escrow orders are all backed by Supabase RPCs.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
@@ -111,7 +112,7 @@ function NewListing({ onDone }: { onDone: () => void }) {
     try {
       await createMarketItem({ title, description: desc, photos, priceEtb: Number(etb), phone: normPhone(phone), address: address.trim(), delivery, autoReplyOn: autoOn, autoReply: autoText.trim() });
       onDone();
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    } catch (e) { setErr(friendlyError(e)); } finally { setBusy(false); }
   };
 
   return (
@@ -179,7 +180,7 @@ function BalanceCard({ bal, onChange }: { bal: { balance: number; locked: number
   const submit = async () => {
     setBusy(true); setErr('');
     try { await marketTransfer(dir as 'in' | 'out', Number(amount)); setDir(null); setAmount(''); onChange(); }
-    catch (e) { const m = (e as Error).message; setErr(/insufficient/i.test(m) ? 'Insufficient balance' : m); }
+    catch (e) { const m = (e as Error).message; setErr(/insufficient/i.test(m) ? 'Insufficient balance' : friendlyError(e)); }
     finally { setBusy(false); }
   };
   return (
@@ -216,7 +217,7 @@ function OrderCard({ o, role, admin, onDone }: { o: Order; role: 'buyer' | 'sell
   const mineChoice = role === 'buyer' ? o.dispute?.buyer : o.dispute?.seller;
   const act = async (a: OrderAction, arg?: string, ph?: string) => {
     setBusy(true); setErr('');
-    try { await orderAction(o.id, a, arg, ph); setDisputing(false); onDone(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    try { await orderAction(o.id, a, arg, ph); setDisputing(false); onDone(); } catch (e) { setErr(friendlyError(e)); } finally { setBusy(false); }
   };
   const B = ({ label, onPress, tone = 'main' }: { label: string; onPress: () => void; tone?: 'main' | 'ghost' | 'ok' | 'bad' | 'on' }) => (
     <Pressable disabled={busy} onPress={onPress} style={[s.smallBtn, tone === 'main' || tone === 'on' ? { backgroundColor: A } : tone === 'ok' ? { backgroundColor: '#10B981' } : tone === 'bad' ? { backgroundColor: '#EF4444' } : { borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }, busy && { opacity: 0.5 }]}>
@@ -294,7 +295,7 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
     try { await requestPurchase(l.id, note); setConfirm(false); setNote(''); onBought(); }
     catch (e) {
       const m = (e as Error).message;
-      if (m.includes('INSUFFICIENT')) { setTopUp(true); setConfirm(false); setErr('Market balance too low — top up with +'); } else setErr(m);
+      if (m.includes('INSUFFICIENT')) { setTopUp(true); setConfirm(false); setErr('Market balance too low — top up with +'); } else setErr(friendlyError(e));
     } finally { setBusy(false); }
   };
   return (
@@ -370,7 +371,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
       await runMarketTimers().catch(() => undefined);
       const [i, id, b, o, a] = await Promise.all([fetchMarket('All'), myId(), getMarketBalance().catch(() => null), fetchOrders().catch(() => []), amIAdmin().catch(() => false)]);
       setItems(i); setMe(id); setBal(b); setOrders(o); setAdmin(a); setError('');
-    } catch (e) { setError((e as Error).message); setItems([]); }
+    } catch (e) { setError(friendlyError(e)); setItems([]); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -387,7 +388,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
   const sales = useMemo(() => orders.filter((o) => o.seller_id === me), [orders, me]);
 
   const remove = async (id: string) => {
-    try { await deleteMarketItem(id); await load(); } catch (e) { setError((e as Error).message); }
+    try { await deleteMarketItem(id); await load(); } catch (e) { setError(friendlyError(e)); }
   };
 
   return (

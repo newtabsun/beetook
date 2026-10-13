@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // Port of web VideoCard share sheet + owner-only "Video options" sheet, wired to Supabase.
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
@@ -44,7 +45,7 @@ export function ShareSheet({ post, onClose, onShared, onBoost, onDuet, onReport 
       await count(picked.length);
       notify(`Video sent to ${picked.length} friend${picked.length > 1 ? 's' : ''}`);
       setPicked([]); onClose();
-    } catch (e) { notify('Error', (e as Error).message); }
+    } catch (e) { notify('Error', friendlyError(e)); }
     setSending(false);
   };
   const actions: { label: string; icon: IconName; bg: string; fg: string; on: () => void }[] = [
@@ -121,7 +122,7 @@ export function OwnerSheet({ post, onClose, onChange, onDeleted }: {
   const apply = async (patch: Partial<Post>, msg: string, run: () => Promise<void>) => {
     setBusy(true);
     try { await run(); const next = { ...cur, ...patch }; setCur(next); onChange(next); notify(msg); }
-    catch (e) { notify('Error', (e as Error).message); }
+    catch (e) { notify('Error', friendlyError(e)); }
     setBusy(false);
   };
   const toggle = (k: 'allow_comments' | 'allow_download' | 'allow_duet', label: string) => {
@@ -176,7 +177,7 @@ export function OwnerSheet({ post, onClose, onChange, onDeleted }: {
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Pressable style={s.cancel} onPress={() => setConfirm(false)}><Text style={s.rowT}>Cancel</Text></Pressable>
               <Pressable style={s.del} disabled={busy} accessibilityLabel="Confirm delete"
-                onPress={async () => { setBusy(true); try { await deletePost(cur.id); notify('Video deleted'); onClose(); onDeleted(); } catch (e) { notify('Error', (e as Error).message); } setBusy(false); }}>
+                onPress={async () => { setBusy(true); try { await deletePost(cur.id); notify('Video deleted'); onClose(); onDeleted(); } catch (e) { notify('Error', friendlyError(e)); } setBusy(false); }}>
                 <Text style={[s.rowT, { fontWeight: '900' }]}>Delete</Text>
               </Pressable>
             </View>

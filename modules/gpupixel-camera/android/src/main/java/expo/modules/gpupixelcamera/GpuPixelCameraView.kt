@@ -55,6 +55,7 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
   private var gen = 0
   private val id = ++ids
   private val busy = AtomicBoolean(false)
+  private val drawLock = Any()
 
   private var device: CameraDevice? = null
   private var session: CameraCaptureSession? = null
@@ -81,14 +82,15 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
   override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
   /** Returning false: the SurfaceTexture is released on the worker AFTER any in-flight lockCanvas/draw finishes. */
   override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-    surfaceOk = false
+    // Wait for any in-flight lockCanvas/draw on the worker to finish before the surface goes away.
+    synchronized(drawLock) { surfaceOk = false }
     stop()
     work.post { try { st.release() } catch (_: Throwable) { } }
     return false
   }
   override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
 
-  override fun onDetachedFromWindow() { super.onDetachedFromWindow(); stop() }
+  override fun onDetachedFromWindow() { synchronized(drawLock) { surfaceOk = false }; stop(); super.onDetachedFromWindow() }
 
   private fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
@@ -247,7 +249,9 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     if (!firstSent) { firstSent = true; CrashLog.stage(context, "first frame ${bw}x${bh} rot=$rot view=$id"); post { onFirstFrame(mapOf("width" to bw, "height" to bh)) } }
   }
 
-  private fun drawPreview(bmp: Bitmap, mirror: Boolean) {
+  private fun drawPreview(bmp: Bitmap, mirror: Boolean) = synchronized(drawLock) { drawPreviewLocked(bmp, mirror) }
+
+  private fun drawPreviewLocked(bmp: Bitmap, mirror: Boolean) {
     if (!surfaceOk || !alive) return
     val c = try { texture.lockCanvas() } catch (_: Throwable) { null } ?: return
     try {

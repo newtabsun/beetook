@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // Full-screen overlay editor: media fills the screen, tools stack on the right edge, each opens a translucent
 // bottom panel with live preview (✓ keep / ✕ revert). Swipe = next filter. Next → Details sheet → Post.
 import * as DocumentPicker from 'expo-document-picker';
@@ -145,8 +146,8 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
       setPick({ ...info, upload: 'ok', https: /^https:/.test(url) });
       notify(`Audio added: ${a.name}`);
     } catch (e) {
-      setPick({ ...info, upload: `error: ${(e as Error).message}` });
-      notify('Audio upload failed', (e as Error).message);
+      setPick({ ...info, upload: `error: ${friendlyError(e)}` });
+      notify('Audio upload failed', friendlyError(e));
     }
   };
   const [pick, setPick] = useState<{ name: string; size: number; mime: string; upload: string; https?: boolean } | null>(null);

@@ -5,7 +5,7 @@ import { createElement, useEffect, useRef, useState, type ComponentProps } from 
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
-import { lowQuality, useDataSaver, useNetwork, whenGood } from '../../lib/network';
+import { lowQuality, markDataSaverNoticeSeen, useDataSaver, useDataSaverNoticeSeen, useNetwork, whenGood } from '../../lib/network';
 import { hasPlayed, isCacheable, markPlayed, setDownloadedOnly } from '../../lib/offline';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
@@ -238,7 +238,8 @@ export function EditedVideo(props: VideoProps) {
   const userPaused = useRef(false);
   const last = useRef({ t: -1, at: Date.now() });
   const uri = low && (saver || forceLow) ? low : props.uri;
-  const gated = feed && saver && !tapped;
+  const noticeSeen = useDataSaverNoticeSeen();
+  const gated = feed && saver && !noticeSeen && !tapped;
   const watching = feed && audible && !posterOnly && !gated;
 
   useEffect(() => {
@@ -269,7 +270,7 @@ export function EditedVideo(props: VideoProps) {
     return (
       <View style={{ width, height, backgroundColor: '#000' }}>
         {poster ? <Image source={{ uri: poster }} style={{ width, height }} resizeMode="cover" fadeDuration={0} /> : null}
-        <Pressable testID="poster-play" accessibilityLabel="Play video" onPress={() => { setTapped(true); retry(); }} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+        <Pressable testID="poster-play" accessibilityLabel="Play video" onPress={() => { if (gated) markDataSaverNoticeSeen(); setTapped(true); retry(); }} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
           <View style={s.play}><Icon name="play" size={34} /></View>
           <Text style={s.hint}>{gated ? 'Data Saver is on — tap to play' : 'Tap to play the video'}</Text>
         </Pressable>

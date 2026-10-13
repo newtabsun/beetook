@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { useNetwork } from '../lib/network';
+import { MSG_OFFLINE, MSG_WEAK } from '../lib/errors';
 
 /** Offline / slow-connection banner. Absolute when `top` is given, inline otherwise. */
 export function NetworkBanner({ top }: { top?: number }) {
@@ -7,7 +8,7 @@ export function NetworkBanner({ top }: { top?: number }) {
   if (n.online && !n.slow) return null;
   return (
     <View testID="network-banner" pointerEvents="none" style={[s.b, top !== undefined && { position: 'absolute', top, left: 12, right: 12 }, n.online ? s.slow : s.off]}>
-      <Text style={s.t}>{n.online ? 'Slow connection — videos may play in lower quality' : "You're offline — loaded videos still play. We'll reconnect automatically."}</Text>
+      <Text style={s.t}>{n.online ? MSG_WEAK : MSG_OFFLINE}</Text>
     </View>
   );
 }

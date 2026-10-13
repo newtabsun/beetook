@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 import { reportFatal, setStage, withTimeout } from '../../components/CrashGuard';
 // Supabase auth UI mirroring app/frontend/src/pages/Auth.tsx (login / register / forgot).
 import type { Session } from '@supabase/supabase-js';
@@ -126,7 +127,7 @@ export function AuthScreen({ onBack, session }: { onBack?: () => void; session: 
         onBack?.();
       }
     } catch (e) {
-      setErrors({ form: e instanceof Error ? e.message : 'Something went wrong' });
+      setErrors({ form: friendlyError(e) });
     } finally { setBusy(false); }
   };
 
@@ -134,7 +135,7 @@ export function AuthScreen({ onBack, session }: { onBack?: () => void; session: 
     setBusy(true);
     const { error } = await supabase.auth.signInAnonymously();
     setBusy(false);
-    if (error) setErrors({ form: `Guest mode unavailable: ${error.message}` });
+    if (error) setErrors({ form: friendlyError(error) });
   };
 
   if (session.session && onBack) {

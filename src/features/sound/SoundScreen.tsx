@@ -1,3 +1,4 @@
+import { friendlyError } from '../../lib/errors';
 // TikTok-style Sound page: header with preview, grid of every video using the sound, sticky "Use this sound".
 import { useAudible } from '../../lib/media';
 import { useAudioPlayer, useAudioPlayerStatus, type AudioPlayer } from 'expo-audio';
@@ -77,14 +78,14 @@ export function SoundScreen({ post, onBack, onUser, onUse, onDuet }: { post: Pos
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<number | null>(null);
 
-  useEffect(() => { soundForPost(post).then(setSound).catch((e: Error) => setErr(e.message)); }, [post]);
+  useEffect(() => { soundForPost(post).then(setSound).catch((e: Error) => setErr(friendlyError(e))); }, [post]);
   const load = useCallback(async (sd: Sound, pg: number) => {
     setBusy(true);
     try {
       const r = await fetchSoundPosts(sd, pg);
       setItems((prev) => (pg === 0 ? r.posts : [...prev, ...r.posts.filter((x) => !prev.some((y) => y.id === x.id))]));
       setTotal(r.total); setPage(pg); setMore(r.posts.length >= SOUND_PAGE);
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) { setErr(friendlyError(e)); }
     setBusy(false);
   }, []);
   useEffect(() => { if (sound) void load(sound, 0); }, [sound, load]);
