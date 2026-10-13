@@ -28,6 +28,10 @@ import { AuthScreen, useSession } from './src/features/auth/AuthScreen';
 import { SoundScreen, stopSoundPreview, type PickedSound } from './src/features/sound/SoundScreen';
 import type { Post } from './src/lib/api';
 import { DownloadOverlay } from './src/lib/download';
+import { initMediaCache } from './src/lib/offline';
+
+// Cache limit must be applied before the first video player exists.
+initMediaCache();
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { useKeyboardHeight } from './src/components/KeyboardInset';
 import { Icon, type IconName } from './src/components/Icons';

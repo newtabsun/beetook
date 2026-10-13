@@ -5,7 +5,8 @@ import { createElement, useEffect, useRef, useState, type ComponentProps } from 
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
-import { lowQuality, markDataSaverNoticeSeen, useDataSaver, useDataSaverNoticeSeen, whenGood } from '../../lib/network';
+import { lowQuality, markDataSaverNoticeSeen, useDataSaverNoticeSeen, useEffectiveDataSaver, whenGood } from '../../lib/network';
+import { Image as ExpoImage } from 'expo-image';
 import { isCacheable, markPlayed } from '../../lib/offline';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
 import { colors } from '../../theme';
@@ -20,6 +21,10 @@ type VideoProps = { poster?: string | null; uri: string; edit?: MediaEdit; width
   /** External seek request (source seconds); a new value triggers a seek. */ seekTo?: number | null;
   /** Plays muted without taking audio ownership (thumbnail-size previews). */ silent?: boolean;
   /** Feed playback: network failures show no text and recover automatically. */ feed?: boolean };
+
+/** Edits that must follow the video clock closely (timed FX/overlays, cuts, speed, synced sound, duet). */
+const isTimed = (e?: MediaEdit | null) => !!(e?.fx?.length || e?.overlays?.some((o) => o.start != null || o.end != null)
+  || e?.segments?.length || e?.trimStart || e?.trimEnd || (e?.speed && e.speed !== 1) || e?.soundUrl || e?.duet);
 
 const rateAt = (edit: MediaEdit | undefined, t: number) => {
   const f = activeFx(edit?.fx, t);
@@ -97,13 +102,15 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
     let raf = 0;
     let last = -1;
     const loop = () => {
+      // Off-screen <video> elements are paused: skip the per-frame work entirely.
+      if (!activeRef.current) { raf = requestAnimationFrame(loop); return; }
       const { edit: e, onProgress: cb } = cfg.current;
       const d = Number.isFinite(v.duration) ? v.duration : 0;
       if (d > 0) { const j = segJump(e, v.currentTime, d); if (j !== null) v.currentTime = j; }
       const r = rateAt(e, v.currentTime);
       if (Math.abs(v.playbackRate - r) > 0.01) v.playbackRate = r;
       setDur((o) => (o === d ? o : d));
-      if (Math.abs(v.currentTime - last) > 0.03) {
+      if (Math.abs(v.currentTime - last) > (isTimed(e) ? 0.03 : 0.25)) {
         last = v.currentTime;
         setNow(last);
         cb?.(last, d);
@@ -234,7 +241,7 @@ export function EditedVideo(props: VideoProps) {
   const want = (props.active ?? true) && !props.silent;
   const audible = useAudible(want);
   const feed = props.width > 120 && !props.editable && !props.silent;
-  const saver = useDataSaver();
+  const saver = useEffectiveDataSaver();
   const low = lowQuality(props.uri) ?? props.edit?.lowUrl ?? null;
   const [forceLow, setForceLow] = useState(false);
   const [tapped, setTapped] = useState(false);
@@ -287,7 +294,7 @@ export function EditedVideo(props: VideoProps) {
   if (gated) {
     return (
       <View style={{ width, height, backgroundColor: '#000' }}>
-        {poster ? <Image source={{ uri: poster }} style={{ width, height }} resizeMode="cover" fadeDuration={0} /> : null}
+        {poster ? <ExpoImage source={{ uri: poster }} style={{ width, height }} contentFit="cover" cachePolicy="memory-disk" transition={0} /> : null}
         <Pressable testID="poster-play" accessibilityLabel="Play video" onPress={() => { markDataSaverNoticeSeen(); setTapped(true); setNonce((n) => n + 1); }} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
           <View style={s.play}><Icon name="play" size={34} /></View>
           <Text style={s.hint}>Data Saver is on — tap to play</Text>
@@ -326,7 +333,10 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
   const cfg = useRef({ edit, onProgress });
   cfg.current = { edit, onProgress };
   useEffect(() => { player.muted = !active || !!edit?.muted || !soundOn; player.volume = Math.max(0, Math.min(1, edit?.volume ?? 1)); if (!active) player.pause(); }, [player, edit?.muted, edit?.volume, soundOn, active]);
+  // Off-screen players do no work; plain videos tick at 4/s, videos with timed edits keep 10/s for sync.
+  const timed = isTimed(edit);
   useEffect(() => {
+    if (!active) return undefined;
     const t = setInterval(() => {
       try {
         const { edit: e, onProgress: cb } = cfg.current;
@@ -339,13 +349,13 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
           if (Number.isFinite(r) && r > 0 && Math.abs(player.playbackRate - r) > 0.01) player.playbackRate = r;
         }
         if (!player.playing && !pausedRef.current && activeRef.current && player.status === 'readyToPlay') player.play();
-        setNow((o) => (Math.abs(o - cur) < 0.08 ? o : cur));
+        setNow((o) => (Math.abs(o - cur) < (timed ? 0.08 : 0.2) ? o : cur));
         setDur((o) => (o === d ? o : d));
         cb?.(cur, d);
       } catch { /* player released or not ready */ }
-    }, 100);
+    }, timed ? 100 : 250);
     return () => clearInterval(t);
-  }, [player]);
+  }, [player, active, timed]);
   const toggle = () => { if (pausedRef.current) { player.play(); setPaused(false); onPaused?.(false); } else { player.pause(); setPaused(true); onPaused?.(true); } };
   const seek = (t: number) => { try { player.currentTime = t; } catch { /* released */ } setNow(t); };
   useEffect(() => { if (seekTo != null) seek(seekTo); }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -359,7 +369,7 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
       )}
     </>}>
       <VideoView player={player} style={{ width, height }} contentFit="cover" nativeControls={false} surfaceType="textureView" onFirstFrameRender={() => setShown(true)} />
-      {!shown && poster ? <Image source={{ uri: poster }} style={[StyleSheet.absoluteFill, { width, height }]} resizeMode="cover" fadeDuration={0} /> : null}
+      {!shown && poster ? <ExpoImage source={{ uri: poster }} style={[StyleSheet.absoluteFill, { width, height }]} contentFit="cover" cachePolicy="memory-disk" transition={0} /> : null}
     </EditedFrame>
   );
 }

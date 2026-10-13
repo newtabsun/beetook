@@ -4,6 +4,8 @@ import { Animated, Easing, Image, Platform, Pressable, StyleSheet, Text, View } 
 import Svg, { Defs, LinearGradient, Stop, Circle } from 'react-native-svg';
 import { supabase } from '../lib/supabase';
 import { openLive, useUserStatus } from '../lib/presence';
+import { isAppActive } from '../lib/appActive';
+import { Image as ExpoImage } from 'expo-image';
 import { Icon } from './Icons';
 
 const RGB = ['#ff0040', '#ff8a00', '#ffe600', '#00ff6a', '#00c8ff', '#7a00ff', '#ff00c8', '#ff0040'];
@@ -37,7 +39,7 @@ export function refreshVip(id?: string | null) {
 let sweep: ReturnType<typeof setInterval> | null = null;
 function ensureSweep() {
   if (sweep) return;
-  sweep = setInterval(() => { [...cache.entries()].forEach(([id, v]) => { if (v) queue.add(id); }); if (queue.size && !timer) timer = setTimeout(() => void flush(), 30); }, 60000);
+  sweep = setInterval(() => { if (!isAppActive()) return; [...cache.entries()].forEach(([id, v]) => { if (v) queue.add(id); }); if (queue.size && !timer) timer = setTimeout(() => void flush(), 30); }, 60000);
 }
 
 export function useIsVip(id?: string | null): boolean {
@@ -141,7 +143,7 @@ export function VipAvatar({ userId, uri, name, size, color = '#FFA500', vip, sta
       <View testID={on ? 'vip-ring' : undefined} style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
         {on && <Ring size={size} />}
         <View style={{ width: inner, height: inner, borderRadius: inner / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: uri ? '#0A0A0B' : color }}>
-          {uri ? <Image source={{ uri }} style={{ width: inner, height: inner }} /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: Math.max(10, inner * 0.4) }}>{letter}</Text>}
+          {uri ? <ExpoImage source={{ uri }} style={{ width: inner, height: inner }} contentFit="cover" cachePolicy="memory-disk" transition={0} recyclingKey={uri} /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: Math.max(10, inner * 0.4) }}>{letter}</Text>}
         </View>
       </View>
       {!room && online ? (

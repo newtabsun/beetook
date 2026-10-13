@@ -4,12 +4,14 @@ import { VipAvatar, VipTag } from '../../components/Vip';
 import { GAME_SVG } from '../../assets/liveGames';
 import { AppModal } from '../../components/AppModal';
 // Live room (host + viewer) — mirrors app/frontend/src/components/LiveRoomView.tsx, backed by Supabase.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BgPicker, setLiveBg } from './BgPicker';
 import { bgSource } from './liveBackgrounds';
-import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
+import { FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
+import { T } from '../../lib/supabase';
+import { useActiveInterval } from '../../lib/appActive';
 import {
-  GIFTS, endLiveRoom, fetchFriends, fetchLiveEvents, fetchMiniProfiles, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
+  GIFTS, endLiveRoom, fetchFriends, fetchLiveEvents, fetchLiveEventsSince, fetchMiniProfiles, subscribeTables, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
   fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
   type LiveEvent, type LiveRoom, type LiveRoomState, type LiveSeat, type LiveViewer, type MiniProfile,
   nameHtmlOf,
@@ -86,6 +88,27 @@ function Toggle({ label, on, onPress }: { label: string; on: boolean; onPress: (
 const Avatar = ({ p, size, name, speaking }: { p?: MiniProfile; size: number; name?: string; speaking?: boolean }) =>
   <VipAvatar userId={p?.id} uri={p?.avatar_url} name={name ?? nameOf(p)} size={size} liveBadge={false} speaking={speaking} />;
 
+type LivePart = 'state' | 'seats' | 'events' | 'viewers' | 'gifts';
+const LIVE_PARTS: readonly LivePart[] = ['state', 'seats', 'events', 'viewers', 'gifts'];
+const LIVE_HEARTBEAT_MS = 15_000;
+const LIVE_FALLBACK_MS = 30_000;
+
+/** New events first, de-duplicated, capped like the original 200-row query. */
+function mergeEvents(fresh: LiveEvent[], prev: LiveEvent[]): LiveEvent[] {
+  const seen = new Set(fresh.map((e) => e.id));
+  return [...fresh, ...prev.filter((e) => !seen.has(e.id))].slice(0, 200);
+}
+
+const ChatRow = memo(function ChatRow({ m, p, mine }: { m: LiveEvent; p?: MiniProfile; mine: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginVertical: 4 }}>
+      <Avatar p={p} size={24} />
+      <View style={[s.chatName, mine && { backgroundColor: OR }]}><Text style={[s.chatNameT, mine && { color: '#000' }]}>{mine ? 'you' : p?.username ?? 'user'}</Text></View><VipTag id={m.user_id} />
+      <View style={{ flex: 1 }}><RichTextView html={m.payload} style={s.chatT} /></View>
+    </View>
+  );
+});
+
 export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
   const [me, setMe] = useState('');
   const isHost = !!me && me === room.host_id;
@@ -133,18 +156,51 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const seenInvite = useRef<number>(0);
   const startedAt = useRef(new Date(room.created_at).getTime());
 
-  const load = useCallback(async () => {
-    const [st, se, ev, vw, gf] = await Promise.all([fetchRoomState(room.id), fetchSeats(room.id), fetchLiveEvents(room.id), fetchViewers(room.id), fetchRoomGifts(room.id)]);
-    setState(st); setSeats(se); setEvents(ev); setViewers(vw); setGifts(gf);
-    const ids = [room.host_id, ...se.map((x) => x.user_id ?? ''), ...ev.map((e) => e.user_id), ...vw.map((v) => v.user_id), ...gf.map((g) => g.sender_id)];
-    setPeople(await fetchMiniProfiles(ids));
-    return { st, se, vw };
+  // Data flow: one full load on entry, then Realtime pushes only the changed part (events are fetched
+  // incrementally, profiles only for new people). Heartbeat every 15 s; a 30 s poll repairs a dropped socket.
+  const lastEventId = useRef(0);
+  const peopleRef = useRef<Record<string, MiniProfile>>({});
+  const refresh = useCallback(async (parts: readonly LivePart[] = LIVE_PARTS) => {
+    const want = new Set(parts);
+    const [st, se, ev, vw, gf] = await Promise.all([
+      want.has('state') ? fetchRoomState(room.id) : null,
+      want.has('seats') ? fetchSeats(room.id) : null,
+      want.has('events') ? (lastEventId.current ? fetchLiveEventsSince(room.id, lastEventId.current) : fetchLiveEvents(room.id)) : null,
+      want.has('viewers') ? fetchViewers(room.id) : null,
+      want.has('gifts') ? fetchRoomGifts(room.id) : null,
+    ]);
+    if (st) setState(st);
+    if (se) setSeats(se);
+    if (vw) setViewers(vw);
+    if (gf) setGifts(gf);
+    if (ev?.length) {
+      lastEventId.current = Math.max(lastEventId.current, ...ev.map((e) => e.id));
+      setEvents((prev) => mergeEvents(ev, prev));
+    }
+    const ids = [room.host_id, ...(se ?? []).map((x) => x.user_id ?? ''), ...(ev ?? []).map((e) => e.user_id), ...(vw ?? []).map((v) => v.user_id), ...(gf ?? []).map((g) => g.sender_id)];
+    const missing = [...new Set(ids.filter((id) => id && !peopleRef.current[id]))];
+    if (missing.length) {
+      peopleRef.current = { ...peopleRef.current, ...(await fetchMiniProfiles(missing)) };
+      setPeople(peopleRef.current);
+    }
   }, [room.id, room.host_id]);
+  const load = useCallback(() => refresh(), [refresh]);
+
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const meRef = useRef('');
+  const removed = useRef(false);
+  const kicked = useCallback(() => {
+    if (removed.current) return;
+    removed.current = true;
+    notify('Removed', 'The host removed you from this live.');
+    closeRef.current();
+  }, []);
 
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const id = await myId(); if (!alive) return; setMe(id);
+      const id = await myId(); if (!alive) return; setMe(id); meRef.current = id;
       if (id === room.host_id) await initSeats(room.id).catch(() => undefined);
       await heartbeatViewer(room.id).catch(() => undefined);
       const p = await fetchProfile(room.host_id).catch(() => null);
@@ -152,14 +208,41 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       await loadFollowing(true).catch(() => undefined);
       await load().catch((e) => notify('Live', friendlyError(e)));
     })();
-    const t = setInterval(() => {
-      void heartbeatViewer(room.id).then((ok) => {
-        if (!ok) { notify('Removed', 'The host removed you from this live.'); onClose(); }
-      }).catch(() => undefined);
-      void load().catch(() => undefined);
-    }, 3000);
-    return () => { alive = false; clearInterval(t); void leaveViewer(room.id).catch(() => undefined); };
-  }, [room.id, room.host_id, load, onClose]);
+    return () => { alive = false; void leaveViewer(room.id).catch(() => undefined); };
+  }, [room.id, room.host_id, load]);
+
+  // Realtime: batch bursts (likes, gifts) into one small refresh; viewer heartbeats are coalesced longer.
+  useEffect(() => {
+    const pending = new Set<LivePart>();
+    const timers: Record<'fast' | 'slow', ReturnType<typeof setTimeout> | null> = { fast: null, slow: null };
+    const flush = (k: 'fast' | 'slow') => {
+      timers[k] = null;
+      const parts = [...pending].filter((p) => (k === 'slow') === (p === 'viewers'));
+      parts.forEach((p) => pending.delete(p));
+      if (parts.length) void refresh(parts).catch(() => undefined);
+    };
+    const schedule = (p: LivePart) => {
+      pending.add(p);
+      const k = p === 'viewers' ? 'slow' : 'fast';
+      if (!timers[k]) timers[k] = setTimeout(() => flush(k), k === 'slow' ? 5000 : 300);
+    };
+    const off = subscribeTables(`live-room-${room.id}`, [
+      { table: T.liveEvents, filter: `room_id=eq.${room.id}` },
+      { table: T.liveSeats, filter: `room_id=eq.${room.id}` },
+      { table: T.live, filter: `id=eq.${room.id}` },
+      { table: T.gifts, filter: `room_id=eq.${room.id}` },
+      { table: T.liveViewers, filter: `room_id=eq.${room.id}` },
+    ], (row, table) => {
+      if (table === T.liveViewers && row.user_id === meRef.current && row.kicked === true) return kicked();
+      schedule(table === T.liveEvents ? 'events' : table === T.liveSeats ? 'seats' : table === T.live ? 'state' : table === T.gifts ? 'gifts' : 'viewers');
+    });
+    return () => { off(); if (timers.fast) clearTimeout(timers.fast); if (timers.slow) clearTimeout(timers.slow); };
+  }, [room.id, refresh, kicked]);
+
+  useActiveInterval(() => {
+    void heartbeatViewer(room.id).then((ok) => { if (!ok) kicked(); }).catch(() => undefined);
+  }, LIVE_HEARTBEAT_MS);
+  useActiveInterval(() => void refresh().catch(() => undefined), LIVE_FALLBACK_MS);
 
   const count = Math.max(viewers.length, 1);
   useEffect(() => {
@@ -179,7 +262,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const giftsOn = state?.allow_gifts ?? true;
   const paused = state?.paused ?? false;
   const likes = events.filter((e) => e.kind === 'like').length;
-  const messages = useMemo(() => events.filter((e) => e.kind === 'comment').slice(0, 40).reverse(), [events]);
+  // Newest first: the chat list is inverted, so the latest message always sits at the bottom.
+  const messages = useMemo(() => events.filter((e) => e.kind === 'comment').slice(0, 40), [events]);
   const received = useMemo(() => gifts.reduce<Record<string, number>>((m, g) => ({ ...m, [g.recipient_id]: (m[g.recipient_id] ?? 0) + Number(g.coins) }), {}), [gifts]);
   const giftsBy = useMemo(() => gifts.reduce<Record<string, number>>((m, g) => ({ ...m, [g.sender_id]: (m[g.sender_id] ?? 0) + Number(g.coins) }), {}), [gifts]);
   const [giftBanner, setGiftBanner] = useState<string | null>(null);
@@ -558,15 +642,11 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
 
       <View style={{ flex: 1 }} pointerEvents="box-none" />
       {/* chat feed */}
-      <ScrollView style={s.chat} contentContainerStyle={{ gap: 8, paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
-        {comments ? messages.map((m) => (
-          <View key={m.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-            <Avatar p={people[m.user_id]} size={24} />
-            <View style={[s.chatName, m.user_id === me && { backgroundColor: OR }]}><Text style={[s.chatNameT, m.user_id === me && { color: '#000' }]}>{m.user_id === me ? 'you' : people[m.user_id]?.username ?? 'user'}</Text></View><VipTag id={m.user_id} />
-            <View style={{ flex: 1 }}><RichTextView html={m.payload} style={s.chatT} /></View>
-          </View>
-        )) : <Text style={s.rowS}>Comments are turned off.</Text>}
-      </ScrollView>
+      {comments ? (
+        <FlatList testID="live-chat" style={s.chat} data={messages} inverted keyExtractor={(m) => String(m.id)} showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingTop: 8 }} initialNumToRender={12} windowSize={5}
+          renderItem={({ item }) => <ChatRow m={item} p={people[item.user_id]} mine={item.user_id === me} />} />
+      ) : <View style={s.chat}><Text style={s.rowS}>Comments are turned off.</Text></View>}
 
       {giftBanner && <View testID="gift-banner" style={{ position: 'absolute', top: 90, alignSelf: 'center', backgroundColor: 'rgba(255,165,0,0.9)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6, zIndex: 50 }}><Text style={{ color: '#000', fontWeight: '800', fontSize: 12 }}>{giftBanner}</Text></View>}
       {/* panels */}

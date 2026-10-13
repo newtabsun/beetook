@@ -7,14 +7,14 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SocialIcon } from '../../components/SocialIcon';
 import { Icon, type IconName } from '../../components/Icons';
-import { fetchMyTab, fetchMyProfile, fetchReactedPosts, formatNum, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
+import { PHOTO_MAX, fetchMyTab, fetchMyProfile, fetchReactedPosts, formatNum, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
 import { colors } from '../../theme';
 import { getWallet } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
 import { APP_VERSION, type MenuSheet } from './ProfileMenuSheets';
 import { MarqueeRich, RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { PublicId } from '../../components/PublicId';
-import { VideoGrid } from '../../components/VideoGrid';
+import { VideoGrid, useGridPaging } from '../../components/VideoGrid';
 import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 import { linkHref, readStyle, telHref, writeStyle, type ActionButton, type ProfileStyle } from '../../lib/profileStyle';
 
@@ -80,6 +80,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [playAt, setPlayAt] = useState<number | null>(null);
   const [tabErr, setTabErr] = useState('');
   const [reload, setReload] = useState(0);
+  const paging = useGridPaging(posts?.length ?? 0);
 
   useEffect(() => { fetchMyProfile().then(setP).catch((e: Error) => setErr(friendlyError(e))); }, []);
   useEffect(() => {
@@ -95,7 +96,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 });
     if (r.canceled) return;
     setBusy(true);
-    try { const url = await uploadMedia(r.assets[0].uri, 'photo'); setDraft((d) => d && { ...d, avatar_url: url }); }
+    try { const url = await uploadMedia(r.assets[0].uri, 'photo', PHOTO_MAX.avatar); setDraft((d) => d && { ...d, avatar_url: url }); }
     catch (e) { notify('Error', friendlyError(e)); }
     setBusy(false);
   };
@@ -126,7 +127,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.content}>
+      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.content} onScroll={paging.onScroll} scrollEventThrottle={200}>
         <View style={s.bar}>
           <Pressable accessibilityLabel="Edit profile" style={s.hBtn} onPress={openEdit}><Icon name="pencil" size={16} color={O} /></Pressable>
           {st ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}><RichTextView html={st.nameHtml || name} style={s.barT} numberOfLines={1} />{vip && <VipBadge />}</View> : <Text style={s.barT}>Profile</Text>}
@@ -168,7 +169,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
                 {!!tabErr && <Pressable onPress={() => setReload((n) => n + 1)}><Text style={{ color: O, fontWeight: '700' }}>Retry</Text></Pressable>}
               </View>
             ) : (
-              <VideoGrid posts={posts} onOpen={setPlayAt} showPinned />
+              <VideoGrid posts={posts} onOpen={setPlayAt} showPinned limit={paging.limit} />
             )}
           </>
         )}

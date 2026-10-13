@@ -1,9 +1,15 @@
 // Full-screen vertical player for a profile's video list (swipe + full action rail).
 import { useEffect, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { colors } from '../../theme';
 import { AppModal } from '../../components/AppModal';
 import { Icon } from '../../components/Icons';
-import { attachPostAuthors, type Post } from '../../lib/api';
+import { attachPostAuthors, fetchPostsByIds, isPartialPost, type Post } from '../../lib/api';
+
+/** Grid rows carry no caption/edit: fill safe defaults if the full rows cannot be loaded (offline). */
+const withDefaults = (p: Post): Post => ({
+  ...p, caption: p.caption ?? '', edit: p.edit ?? null, like_count: p.like_count ?? 0, comment_count: p.comment_count ?? 0, save_count: p.save_count ?? 0,
+});
 import { supabase } from '../../lib/supabase';
 import { Card } from './FeedScreen';
 
@@ -16,11 +22,20 @@ export function FullscreenPlayer({ posts, index, onClose, onRemoved, onUser, onS
   const [activeId, setActiveId] = useState<string | null>(posts[index]?.id ?? null);
   const onViewable = useRef(({ viewableItems }: { viewableItems: { item: Post }[] }) => { if (viewableItems[0]) setActiveId(viewableItems[0].item.id); }).current;
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
-  useEffect(() => { attachPostAuthors(posts).then(setList).catch(() => undefined); }, [posts]);
+  const partial = posts.some(isPartialPost);
+  const [ready, setReady] = useState(!partial);
+  useEffect(() => {
+    let alive = true;
+    const load = partial ? fetchPostsByIds(posts.map((p) => p.id)) : attachPostAuthors(posts);
+    load.then((l) => { if (alive) { setList(l.length ? l : posts.map(withDefaults)); setReady(true); } })
+      .catch(() => { if (alive) { setList(posts.map(withDefaults)); setReady(true); } });
+    return () => { alive = false; };
+  }, [posts, partial]);
   return (
     <AppModal onRequestClose={onClose}>
       <View style={s.root} onLayout={(e) => setH(e.nativeEvent.layout.height)} testID="fullscreen-player">
-        {h > 0 && (
+        {!ready && <ActivityIndicator color={colors.primary} style={StyleSheet.absoluteFill} />}
+        {h > 0 && ready && (
           <FlatList data={list} keyExtractor={(p) => p.id} pagingEnabled showsVerticalScrollIndicator={false}
             initialScrollIndex={Math.min(index, list.length - 1)} getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
             windowSize={3} initialNumToRender={1}

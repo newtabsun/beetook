@@ -1,4 +1,4 @@
-// Native (Android/iOS) slideshow stage WITHOUT Skia (Skia force-closed Android in vC12/vC14).
+// Slideshow stage for Android, iOS and web, WITHOUT Skia (Skia force-closed Android in vC12/vC14).
 // Renders the selected native theme: per-photo in/out transition + beat-synced hold motion, on the shared clock.
 import { useEffect, useRef, useState } from 'react';
 import { Image, View } from 'react-native';

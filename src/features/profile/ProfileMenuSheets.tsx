@@ -8,7 +8,8 @@ import QRCode from 'qrcode';
 import { SvgXml } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
-import { setDataSaver, useDataSaver } from '../../lib/network';
+import { setAutoSaverOnCellular, setDataSaver, useAutoSaverOnCellular, useDataSaver } from '../../lib/network';
+import { VIDEO_CACHE_BYTES, clearMediaCache, videoCacheBytes } from '../../lib/offline';
 import { fetchMyPosts, fetchMyProfile, formatNum, updateProfile, type Post, type Profile } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
 import { formatCoins } from '../../lib/wallet';
@@ -153,6 +154,43 @@ function DataSaverRow() {
   );
 }
 
+function Switch({ on }: { on: boolean }) {
+  return <View style={{ width: 46, height: 26, borderRadius: 13, padding: 3, backgroundColor: on ? O : 'rgba(255,255,255,0.2)', alignItems: on ? 'flex-end' : 'flex-start' }}><View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' }} /></View>;
+}
+
+/** Off by default: when on, Data Saver turns on by itself while the phone uses mobile data. */
+function AutoSaverRow() {
+  const on = useAutoSaverOnCellular();
+  return (
+    <Pressable testID="auto-saver" accessibilityRole="switch" accessibilityState={{ checked: on }} onPress={() => { setAutoSaverOnCellular(!on); notify(on ? 'Auto Data Saver off' : 'Data Saver will turn on with mobile data'); }}
+      style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
+      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver on mobile data</Text><Text style={u.hint}>Turns Data Saver on automatically when you are not on Wi-Fi. Wi-Fi keeps full quality.</Text></View>
+      <Switch on={on} />
+    </Pressable>
+  );
+}
+
+const mb = (b: number) => `${Math.round(b / (1024 * 1024))} MB`;
+/** Video cache is capped at VIDEO_CACHE_BYTES; this clears videos and images saved on the phone. */
+function CacheRow() {
+  const [used, setUsed] = useState(videoCacheBytes());
+  const [busy, setBusy] = useState(false);
+  const clear = async () => {
+    setBusy(true);
+    await clearMediaCache();
+    setUsed(videoCacheBytes()); setBusy(false);
+    notify('Cache cleared');
+  };
+  return (
+    <View style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
+      <View style={{ flex: 1 }}><Text style={u.rowT}>Storage</Text><Text style={u.hint}>{used > 0 ? `Saved videos: ${mb(used)} of ${mb(VIDEO_CACHE_BYTES)} max` : `Saved videos use at most ${mb(VIDEO_CACHE_BYTES)}`}. Clearing frees space; watched videos then need internet again.</Text></View>
+      <Pressable testID="clear-cache" accessibilityLabel="Clear cache" disabled={busy} onPress={() => void clear()} style={{ backgroundColor: O, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 8, opacity: busy ? 0.5 : 1 }}>
+        {busy ? <ActivityIndicator color="#000" /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: 12 }}>Clear cache</Text>}
+      </Pressable>
+    </View>
+  );
+}
+
 function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => void }) {
   const me = useMe();
   const [st, setSt] = useState<Settings | null>(null);
@@ -252,6 +290,8 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
   return (
     <Page title="Settings & privacy" onBack={onBack} overlay={sheet}>
       <DataSaverRow />
+      <AutoSaverRow />
+      <CacheRow />
       <View style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
         <View style={s.av}><Icon name="user" size={20} color={O} /></View>
         <View style={{ flex: 1 }}><Text numberOfLines={1} style={u.rowT}>@{me?.username ?? '…'}</Text><Text style={u.hint}>joined {me ? new Date((me as { created_at?: string }).created_at ?? Date.now()).toLocaleDateString() : ''}</Text></View>

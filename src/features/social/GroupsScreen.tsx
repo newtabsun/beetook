@@ -3,7 +3,7 @@ import { friendlyError } from '../../lib/errors';
 // realtime chat with photo + voice media, owner earnings and settings. Fees are charged server-side.
 import { VipAvatar, VipTag } from '../../components/Vip';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, useAudioPlayer, useAudioRecorder } from 'expo-audio';
 import {
@@ -154,7 +154,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
   const [err, setErr] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<FlatList<GroupMessage>>(null);
 
   const loadMsgs = useCallback(() => fetchGroupMessages(group.id).then(setMsgs).catch((e: Error) => { setErr(friendlyError(e)); setMsgs([]); }), [group.id]);
   const loadEarn = useCallback(() => { if (owner) void fetchGroupEarnings(group.id).then(setEarn).catch(() => undefined); }, [group.id, owner]);
@@ -194,11 +194,12 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
 
       {screen === 'chat' && (
         <>
-          <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }} showsVerticalScrollIndicator={false}
-            onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}>
-            {msgs === null && <ActivityIndicator color={colors.primary} />}
-            {msgs?.length === 0 && <Text style={[s.muted, { textAlign: 'center', paddingVertical: 40, fontSize: 14 }]}>No messages yet — say hello 🐝</Text>}
-            {msgs?.map((m) => {
+          <FlatList ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }} showsVerticalScrollIndicator={false}
+            onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}
+            data={msgs ?? []} keyExtractor={(m) => String(m.id)} initialNumToRender={15} windowSize={7}
+            ListHeaderComponent={msgs === null ? <ActivityIndicator color={colors.primary} /> : null}
+            ListEmptyComponent={msgs?.length === 0 ? <Text style={[s.muted, { textAlign: 'center', paddingVertical: 40, fontSize: 14 }]}>No messages yet — say hello 🐝</Text> : null}
+            renderItem={({ item: m }) => {
               const mine = m.user_id === me;
               const who = m.author?.display_name || m.author?.username || 'Member';
               return (
@@ -213,8 +214,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
                   </View>
                 </View>
               );
-            })}
-          </ScrollView>
+            }} />
           <View style={s.composer}>
             {group.comments_enabled === false ? <Text testID="group-comments-off" style={[s.hint, { textAlign: 'center' }]}>Messages are turned off for this group</Text>
               : !group.joined && !owner ? <Text style={s.err}>Join the group to send messages.</Text> : (

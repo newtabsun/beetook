@@ -15,6 +15,10 @@ import { RichTextInput, RichTextView, richToPlain } from '../../components/RichT
 import { GroupsScreen } from '../social/GroupsScreen';
 import { MarketScreen } from '../social/MarketScreen';
 import { FullscreenPlayer } from '../feed/FullscreenPlayer';
+import { useActiveInterval } from '../../lib/appActive';
+
+/** New messages arrive through Realtime; this slow poll only repairs a silently dropped subscription. */
+const THREAD_FALLBACK_MS = 120_000;
 import { LiveRoomView } from '../live/LiveRoom';
 
 type Peer = Conversation['peer'];
@@ -99,7 +103,8 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
     try { const [m, id] = await Promise.all([fetchThread(peer.id), myId()]); setMsgs(m); setMe(id); setError(''); }
     catch (e) { setError(friendlyError(e)); setMsgs((x) => x ?? []); }
   }, [peer.id]);
-  useEffect(() => { void load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useActiveInterval(() => void load(), THREAD_FALLBACK_MS);
   useEffect(() => subscribeTables(`dm-${peer.id}`, [{ table: T.messages }, { table: T.messageHides }], (row) => {
     const id = row?.id ?? row?.message_id;
     if (id) setMsgs((xs) => xs?.filter((x) => String(x.id) !== String(id)) ?? xs);

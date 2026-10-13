@@ -8,6 +8,9 @@ class GpuPixelCameraModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GpuPixelCamera")
     OnCreate { appContext.reactContext?.let { CrashLog.install(it); GpuPixelCameraView.prewarm(it) } }
+    // Camera must not keep running (or be closed by the OS mid-frame) while the app is in the background.
+    OnActivityEntersBackground { GpuPixelCameraView.enterBackground() }
+    OnActivityEntersForeground { GpuPixelCameraView.enterForeground() }
     Function("takeCrashReport") { appContext.reactContext?.let { CrashLog.take(it) } }
     View(GpuPixelCameraView::class) {
       Events("onFirstFrame", "onCameraError")

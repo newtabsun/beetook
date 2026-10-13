@@ -13,7 +13,9 @@ import { FeedCaption } from '../../components/FeedCaption';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
 import { PostMedia, VideoPreloader } from '../editor/PostMedia';
-import { useDataSaver, useNetwork } from '../../lib/network';
+import { useEffectiveDataSaver, useNetwork } from '../../lib/network';
+import { isLowMemoryDevice } from '../../lib/device';
+import { Image as ExpoImage } from 'expo-image';
 import { isPlayed, setDownloadedOnly, useDownloadedOnly } from '../../lib/offline';
 import { Icon } from '../../components/Icons';
 import { MarketScreen } from '../social/MarketScreen';
@@ -236,7 +238,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const [tab, setTab] = useState<FeedTab>('For You');
   const following = useFollowingIds();
   const net = useNetwork();
-  const saver = useDataSaver();
+  const saver = useEffectiveDataSaver();
   const downloadedOnly = useDownloadedOnly();
   const base = tab === 'Following' ? items.filter((x) => following.has(x.user_id)) : items;
   const shown = downloadedOnly ? base.filter((x) => x.kind === 'video' && isPlayed(x.media_urls[0])) : base;
@@ -245,11 +247,13 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const cur = Math.max(0, shown.findIndex((x) => x.id === activeId));
   // Prefetch covers of the next 2 posts so a poster is shown instantly (no black screen).
   useEffect(() => {
-    shown.slice(cur + 1, cur + 3).forEach((x) => { if (x.thumbnail_url) void Image.prefetch(x.thumbnail_url).catch(() => undefined); });
+    shown.slice(cur + 1, cur + 3).forEach((x) => { if (x.thumbnail_url) void ExpoImage.prefetch(x.thumbnail_url, 'memory-disk').catch(() => undefined); });
   }, [cur, shown]);
   // Warm up the first seconds of the next 2 videos (skipped offline, on slow networks and with Data Saver).
+  // Low-RAM phones and mobile data warm up only the next video (fewer decoders, less data).
+  const ahead = isLowMemoryDevice || net.cellular ? 1 : 2;
   const preload = net.online && !net.slow && !saver && visible && tab !== 'Market'
-    ? shown.slice(cur + 1, cur + 3).filter((x) => x.kind === 'video' && x.media_urls[0]).map((x) => (x.edit?.lowUrl && net.slow ? x.edit.lowUrl : x.media_urls[0]))
+    ? shown.slice(cur + 1, cur + 1 + ahead).filter((x) => x.kind === 'video' && x.media_urls[0]).map((x) => (x.edit?.lowUrl && net.slow ? x.edit.lowUrl : x.media_urls[0]))
     : [];
 
   const load = useCallback(async (reset: boolean) => {

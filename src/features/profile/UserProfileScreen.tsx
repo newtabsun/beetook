@@ -7,7 +7,7 @@ import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, subscr
 import { T } from '../../lib/supabase';
 import { colors, radius } from '../../theme';
 import { GiftSheet } from '../social/Sheets';
-import { VideoGrid } from '../../components/VideoGrid';
+import { VideoGrid, useGridPaging } from '../../components/VideoGrid';
 import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 import { Icon } from '../../components/Icons';
 import { RichTextView } from '../../components/RichText';
@@ -38,6 +38,7 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
   const [msg, setMsg] = useState('');
   const [msgOpen, setMsgOpen] = useState(false);
   const [gift, setGift] = useState(false);
+  const paging = useGridPaging(posts.length);
 
   useEffect(() => {
     Promise.all([fetchProfile(userId), fetchUserPosts(userId)])
@@ -66,7 +67,7 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }}>
+    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }} onScroll={paging.onScroll} scrollEventThrottle={200}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Pressable onPress={onBack}><Text style={s.back}>Back</Text></Pressable>
         {p ? <View style={{ flex: 1, alignItems: 'center', marginRight: 40 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><RichTextView html={readStyle(p).nameHtml || p.display_name || p.username} style={s.name} numberOfLines={1} /><VipTag id={p.id} /></View></View> : null}
@@ -100,7 +101,7 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
         </View>
       )}
       <View>
-        <VideoGrid posts={posts} onOpen={setPlayAt} showPinned />
+        <VideoGrid posts={posts} onOpen={setPlayAt} showPinned limit={paging.limit} />
         {p && !posts.length && <Text style={s.muted}>No posts</Text>}
       </View>
       {playAt !== null && <FullscreenPlayer posts={posts} index={playAt} onClose={() => setPlayAt(null)} onUser={onUser} onRemoved={(id) => setPosts((a) => a.filter((x) => x.id !== id))} />}

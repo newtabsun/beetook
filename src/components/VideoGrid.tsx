@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Image as ExpoImage } from 'expo-image';
 import { cropOf, cropTransform } from '../features/editor/CropTool';
-import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { formatNum, type Post } from '../lib/api';
 import { Icon } from './Icons';
@@ -20,17 +21,31 @@ function Poster({ p }: { p: Post }) {
 }
 function PosterMedia({ p }: { p: Post }) {
   const url = p.thumbnail_url || (p.kind === 'photos' ? p.media_urls[0] : null);
-  if (url) return <Image source={{ uri: url }} style={StyleSheet.absoluteFill} resizeMode="cover" />;
+  if (url) return <ExpoImage source={{ uri: url }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" transition={0} recyclingKey={url} />;
   return p.media_urls[0] ? <FirstFrame uri={p.media_urls[0]} /> : null;
 }
 
+const GRID_STEP = 24;
+
+/** Grids live inside a ScrollView: render the first cells and add more while the user nears the bottom. */
+export function useGridPaging(count: number, step = GRID_STEP) {
+  const [limit, setLimit] = useState(step);
+  useEffect(() => { if (count === 0) setLimit(step); }, [count, step]);
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+    if (layoutMeasurement.height + contentOffset.y > contentSize.height - 600) setLimit((l) => (l < count ? l + step : l));
+  };
+  return { limit, onScroll };
+}
+
 /** TikTok-style profile grid: 3 columns, 9:16, ▷ view count bottom-left. */
-export function VideoGrid({ posts, onOpen, showPinned }: { posts: Post[]; onOpen: (i: number) => void; showPinned?: boolean }) {
+export function VideoGrid({ posts, onOpen, showPinned, limit }: { posts: Post[]; onOpen: (i: number) => void; showPinned?: boolean; limit?: number }) {
   const [w, setW] = useState(0);
   const cw = w ? Math.floor((w - 4) / 3) : 0;
+  const visible = limit ? posts.slice(0, limit) : posts;
   return (
     <View style={g.grid} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-      {cw > 0 && posts.map((x, i) => (
+      {cw > 0 && visible.map((x, i) => (
         <Pressable key={x.id} style={[g.cell, { width: cw, height: Math.round((cw * 16) / 9) }]} accessibilityLabel="Open video" testID={`grid-${i}`} onPress={() => onOpen(i)}>
           <Poster p={x} />
           {x.privacy === 'only_me' && <View style={[g.pin, { left: undefined, right: 4, backgroundColor: '#333' }]}><Text style={[g.pinT, { color: '#fff' }]}>Private</Text></View>}

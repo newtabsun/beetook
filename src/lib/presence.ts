@@ -7,11 +7,18 @@ import { AppState } from 'react-native';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase, T } from './supabase';
 import type { LiveRoom } from './api';
+import { isAppActive } from './appActive';
 
 const RPC_TOUCH = 'app_9e1318caf6_touch_presence';
 const RPC_ONLINE = 'app_9e1318caf6_online_ids';
 const HEARTBEAT_MS = 45_000;
 const RECHECK_MS = 60_000;
+/** Live list is pushed by Realtime; this slow poll only repairs a missed event. */
+const LIVE_RECHECK_MS = 300_000;
+/** Several live-table changes in a row (viewer peaks, settings) → one refresh. */
+const LIVE_DEBOUNCE_MS = 3_000;
+/** Only what avatars and openLive() need (no stickers/settings payload). */
+const LIVE_COLS = 'id,host_id,title,category,cover_url,created_at,mode,layout,bg';
 
 const present = new Set<string>();
 const recent = new Set<string>();
@@ -39,10 +46,19 @@ async function refreshRecent() {
 }
 
 async function refreshLive() {
-  const { data } = await supabase.from(T.live).select('*').eq('is_live', true).limit(500);
+  const query = (cols: string) => supabase.from(T.live).select(cols).eq('is_live', true).limit(500);
+  let res = await query(LIVE_COLS);
+  if (res.error) res = await query('*'); // older schema without one of the columns
+  if (res.error) return;
   live.clear();
-  ((data as LiveRoom[] | null) ?? []).forEach((r) => { if (!live.has(r.host_id)) live.set(r.host_id, r); });
+  ((res.data as unknown as LiveRoom[] | null) ?? []).forEach((r) => { if (!live.has(r.host_id)) live.set(r.host_id, r); });
   emit();
+}
+
+let liveTimer: ReturnType<typeof setTimeout> | null = null;
+function refreshLiveSoon() {
+  if (liveTimer || !isAppActive()) return;
+  liveTimer = setTimeout(() => { liveTimer = null; void refreshLive(); }, LIVE_DEBOUNCE_MS);
 }
 
 let watchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -68,15 +84,19 @@ export function startPresence(userId: string): () => void {
   ch.subscribe((status) => { if (status === 'SUBSCRIBED' && AppState.currentState !== 'background') goOnline(); });
 
   const liveCh = supabase.channel(`live-status-${Math.random().toString(36).slice(2, 8)}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: T.live }, () => void refreshLive())
+    .on('postgres_changes', { event: '*', schema: 'public', table: T.live }, () => refreshLiveSoon())
     .subscribe();
   void refreshLive();
 
-  const beat = setInterval(() => { if (tracked) touch(true); }, HEARTBEAT_MS);
-  const recheck = setInterval(() => { void refreshRecent(); void refreshLive(); }, RECHECK_MS);
-  const app = AppState.addEventListener('change', (s) => (s === 'active' ? goOnline() : s === 'background' ? goOffline() : undefined));
+  const beat = setInterval(() => { if (tracked && isAppActive()) touch(true); }, HEARTBEAT_MS);
+  const recheck = setInterval(() => { if (isAppActive()) void refreshRecent(); }, RECHECK_MS);
+  const liveCheck = setInterval(() => { if (isAppActive()) void refreshLive(); }, LIVE_RECHECK_MS);
+  const app = AppState.addEventListener('change', (s) => {
+    if (s === 'active') { goOnline(); void refreshRecent(); void refreshLive(); } else if (s === 'background') goOffline();
+  });
   return () => {
-    clearInterval(beat); clearInterval(recheck); app.remove();
+    clearInterval(beat); clearInterval(recheck); clearInterval(liveCheck); app.remove();
+    if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
     goOffline();
     void supabase.removeChannel(ch); void supabase.removeChannel(liveCh);
     if (self === userId) self = null;

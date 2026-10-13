@@ -196,15 +196,18 @@ export async function fetchForYou(offset: number, before?: string): Promise<Post
   return withAuthors.map((p) => ({ ...p, liked: L.has(p.id), saved: S.has(p.id) }));
 }
 
-export async function uploadMedia(uri: string, kind: 'photo' | 'video'): Promise<string> {
+/** Longest photo side per use: avatars are shown ≤112 px, covers/thumbnails as posters. */
+export const PHOTO_MAX = { post: 1080, cover: 720, avatar: 320 } as const;
+
+export async function uploadMedia(uri: string, kind: 'photo' | 'video', maxSide: number = PHOTO_MAX.post): Promise<string> {
   if (/^https?:/.test(uri)) return uri;
   const me = await uid();
   let local = uri; let ext = 'jpg'; let type = 'image/jpeg';
   if (kind === 'photo') {
-    // Longest side ≤ 1080 px (portrait photos were previously only limited by width), JPEG 72%.
+    // Longest side ≤ maxSide (1080 px for posts), JPEG 72%.
     const orig = await ImageManipulator.ImageManipulator.manipulate(uri).renderAsync();
     const ctx = ImageManipulator.ImageManipulator.manipulate(uri);
-    if (Math.max(orig.width, orig.height) > 1080) ctx.resize(orig.width >= orig.height ? { width: 1080 } : { height: 1080 });
+    if (Math.max(orig.width, orig.height) > maxSide) ctx.resize(orig.width >= orig.height ? { width: maxSide } : { height: maxSide });
     const img = await ctx.renderAsync();
     local = (await img.saveAsync({ compress: 0.72, format: ImageManipulator.SaveFormat.JPEG })).uri;
   }
@@ -267,10 +270,10 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
     } else media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video'));
     tick();
   }
-  let thumbnail_url = p.settings.thumbnail ? await uploadMedia(p.settings.thumbnail, 'photo') : null;
+  let thumbnail_url = p.settings.thumbnail ? await uploadMedia(p.settings.thumbnail, 'photo', PHOTO_MAX.cover) : null;
   if (!thumbnail_url && p.kind === 'video') {
     const frame = await videoThumb(p.sources[0]).catch(() => null);
-    if (frame) thumbnail_url = await uploadMedia(frame, 'photo').catch(() => null);
+    if (frame) thumbnail_url = await uploadMedia(frame, 'photo', PHOTO_MAX.cover).catch(() => null);
   }
   if (p.settings.thumbnail) tick();
   // Local audio (blob:/file:/content:) must live in Storage, otherwise the feed can never play it.
@@ -325,6 +328,31 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   return mode === 'draft' ? 'draft' : scheduled ? 'scheduled' : 'posted';
 }
 
+// Profile grids only need the cover, counters and crop; the full row is loaded when a video is opened.
+const GRID_COLS = 'id,user_id,kind,media_urls,thumbnail_url,status,privacy,pinned,view_count,publish_at,created_at,cropRect:edit->cropRect,crop:edit->crop';
+type GridRow = Post & { cropRect?: MediaEdit['cropRect'] | null; crop?: MediaEdit['crop'] | null };
+type Rows = PromiseLike<{ data: unknown; error: { message: string } | null }>;
+
+/** Runs a grid query with the light columns; falls back to `*` on older schemas (e.g. no view_count). */
+async function gridQuery(run: (cols: string) => Rows): Promise<Post[]> {
+  const r = await run(GRID_COLS);
+  if (r.error) return must(await run('*')) as Post[];
+  return ((r.data as GridRow[] | null) ?? []).map(({ cropRect, crop, ...p }) => ({
+    ...p, edit: cropRect || crop ? { cropRect: cropRect ?? undefined, crop: crop ?? undefined } : null,
+  }) as Post);
+}
+
+/** A grid row has no caption/edit payload yet. */
+export const isPartialPost = (p: Post) => p.caption === undefined;
+
+/** Full rows (with authors) for the given ids, in the same order. */
+export async function fetchPostsByIds(ids: string[]): Promise<Post[]> {
+  if (!ids.length) return [];
+  const rows = must(await supabase.from(T.posts).select('*').in('id', ids)) as Post[];
+  const at = new Map(ids.map((id, i) => [id, i]));
+  return attachAuthors(rows.sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0)));
+}
+
 export async function fetchMyPosts(status: Post['status']): Promise<Post[]> {
   const me = await uid();
   return must(await supabase.from(T.posts).select('*').eq('user_id', me).eq('status', status).order('created_at', { ascending: false }).limit(60)) as Post[];
@@ -332,7 +360,7 @@ export async function fetchMyPosts(status: Post['status']): Promise<Post[]> {
 /** Own profile tabs: Videos = published/scheduled not only_me; Private = only_me + drafts. */
 export async function fetchMyTab(tab: 'videos' | 'private'): Promise<Post[]> {
   const me = await uid();
-  const rows = must(await supabase.from(T.posts).select('*').eq('user_id', me).order('created_at', { ascending: false }).limit(120)) as Post[];
+  const rows = await gridQuery((cols) => supabase.from(T.posts).select(cols).eq('user_id', me).order('created_at', { ascending: false }).limit(120));
   const priv = (r: Post) => r.status === 'draft' || r.privacy === 'only_me';
   return tab === 'private' ? rows.filter(priv) : rows.filter((r) => !priv(r)).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
 }
@@ -376,7 +404,7 @@ export async function fetchLiveRooms(category: string): Promise<LiveRoom[]> {
 }
 export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen', bg: string | null = null): Promise<LiveRoom> {
   const me = await uid();
-  const cover_url = cover ? (/^https?:\/\//.test(cover) ? cover : await uploadMedia(cover, 'photo')) : null;
+  const cover_url = cover ? (/^https?:\/\//.test(cover) ? cover : await uploadMedia(cover, 'photo', PHOTO_MAX.cover)) : null;
   const row: Record<string, unknown> = { host_id: me, title: title.trim(), category, cover_url, mode, layout };
   let res = await supabase.from(T.live).insert(bg ? { ...row, bg } : row).select().single();
   if (bg && res.error && /\bbg\b/.test(res.error.message)) res = await supabase.from(T.live).insert(row).select().single();
@@ -592,11 +620,11 @@ export async function amIAdmin(): Promise<boolean> {
 }
 
 /** Live-updates any tables' rows via Supabase Realtime; returns an unsubscribe. */
-export function subscribeTables(name: string, specs: { table: string; filter?: string }[], onChange: (row: Record<string, unknown>) => void): () => void {
+export function subscribeTables(name: string, specs: { table: string; filter?: string }[], onChange: (row: Record<string, unknown>, table: string) => void): () => void {
   let ch = supabase.channel(`${name}-${Math.random().toString(36).slice(2, 8)}`);
   for (const sp of specs) {
     ch = ch.on('postgres_changes' as never, { event: '*', schema: 'public', table: sp.table, ...(sp.filter ? { filter: sp.filter } : {}) } as never,
-      (p: { new: Record<string, unknown> }) => onChange(p.new ?? {}));
+      (p: { new: Record<string, unknown> }) => onChange(p.new ?? {}, sp.table));
   }
   ch.subscribe();
   return () => { void supabase.removeChannel(ch); };
@@ -726,6 +754,10 @@ export interface LiveEvent { id: number; user_id: string; kind: LiveEventKind; p
 export async function fetchLiveEvents(roomId: string): Promise<LiveEvent[]> {
   return must(await supabase.from(T.liveEvents).select('*').eq('room_id', roomId).order('created_at', { ascending: false }).limit(200)) as LiveEvent[];
 }
+/** Only events newer than `afterId` (newest first) — an empty answer is a few bytes. */
+export async function fetchLiveEventsSince(roomId: string, afterId: number): Promise<LiveEvent[]> {
+  return must(await supabase.from(T.liveEvents).select('*').eq('room_id', roomId).gt('id', afterId).order('created_at', { ascending: false }).limit(200)) as LiveEvent[];
+}
 export async function postLiveEvent(roomId: string, kind: LiveEventKind, payload: string) {
   const me = await uid();
   must(await supabase.from(T.liveEvents).insert({ room_id: roomId, user_id: me, kind, payload: payload.slice(0, 2000) }));
@@ -814,12 +846,12 @@ export async function fetchReactedPosts(kind: 'like' | 'save'): Promise<Post[]> 
   const me = await uid();
   const ids = (must(await supabase.from(kind === 'like' ? T.likes : T.saves).select('post_id').eq('user_id', me).limit(200)) as { post_id: string }[]).map((x) => x.post_id);
   if (!ids.length) return [];
-  const rows = must(await supabase.from(T.posts).select('*').in('id', ids).neq('status', 'draft')
-    .or(`privacy.is.null,privacy.neq.only_me,user_id.eq.${me}`)) as Post[];
+  const rows = await gridQuery((cols) => supabase.from(T.posts).select(cols).in('id', ids).neq('status', 'draft')
+    .or(`privacy.is.null,privacy.neq.only_me,user_id.eq.${me}`));
   const at = new Map(ids.map((id, i) => [id, i]));
   return rows.sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0));
 }
 export async function fetchUserPosts(id: string): Promise<Post[]> {
-  return must(await supabase.from(T.posts).select('*').eq('user_id', id).eq('status', 'published').or('privacy.is.null,privacy.neq.only_me')
-    .order('pinned', { ascending: false, nullsFirst: false }).order('publish_at', { ascending: false }).limit(30)) as Post[];
+  return gridQuery((cols) => supabase.from(T.posts).select(cols).eq('user_id', id).eq('status', 'published').or('privacy.is.null,privacy.neq.only_me')
+    .order('pinned', { ascending: false, nullsFirst: false }).order('publish_at', { ascending: false }).limit(30));
 }

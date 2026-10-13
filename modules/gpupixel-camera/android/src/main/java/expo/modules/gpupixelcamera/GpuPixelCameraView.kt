@@ -92,6 +92,12 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
 
   override fun onDetachedFromWindow() { synchronized(drawLock) { surfaceOk = false }; stop(); super.onDetachedFromWindow() }
 
+  /** App went to the background: release the camera device (no frames, no GPU work, no heat). */
+  private fun pauseForBackground() { CrashLog.stage(context, "background view=$id"); stop() }
+
+  /** Back in the foreground: reopen only if this view is still on screen with a live surface. */
+  private fun resumeFromBackground() { if (surfaceOk && isAttachedToWindow) start() }
+
   private fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
   private fun start() {
@@ -348,6 +354,23 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
 
     /** Background pre-warm (app start) so the first camera open skips GPUPixel init. */
     fun prewarm(ctx: Context) { work.post { ensurePipeline(ctx) } }
+
+    // View paused by the activity lifecycle (weak: a destroyed view must not be kept or reopened).
+    private var paused: java.lang.ref.WeakReference<GpuPixelCameraView>? = null
+
+    /** Activity entered the background: close the active camera on its own view thread. */
+    fun enterBackground() {
+      val v = owner ?: return
+      paused = java.lang.ref.WeakReference(v)
+      v.post { v.pauseForBackground() }
+    }
+
+    /** Activity is visible again: reopen the camera that was paused, if its view still exists. */
+    fun enterForeground() {
+      val v = paused?.get() ?: return
+      paused = null
+      v.post { v.resumeFromBackground() }
+    }
 
     /** Per-stage timings, logged every 90 frames: adb logcat -s GpuPixelCam. */
     private class Stats {

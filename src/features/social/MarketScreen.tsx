@@ -3,6 +3,10 @@ import { friendlyError } from '../../lib/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { useActiveInterval } from '../../lib/appActive';
+
+/** Listings/orders arrive through Realtime; this slow poll only repairs a dropped subscription. */
+const MARKET_FALLBACK_MS = 120_000;
 import { Icon } from '../../components/Icons';
 import {
   amIAdmin, createMarketItem, deleteMarketItem, fetchMarket, fetchOrders, getMarketBalance, marketTransfer, myId, orderAction,
@@ -374,11 +378,8 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
     } catch (e) { setError(friendlyError(e)); setItems([]); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => {
-    const t = setInterval(() => void load(), 60000);
-    const off = subscribeTables('market', [{ table: T.marketOrders }, { table: T.market }, { table: T.marketBalances }], () => void load());
-    return () => { clearInterval(t); off(); };
-  }, [load]);
+  useEffect(() => subscribeTables('market', [{ table: T.marketOrders }, { table: T.market }, { table: T.marketBalances }], () => void load()), [load]);
+  useActiveInterval(() => void load(), MARKET_FALLBACK_MS);
 
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => (items ?? []).filter((l) => l.status !== 'sold' && (!q || l.title.toLowerCase().includes(q) || (l.seller ?? '').toLowerCase().includes(q))), [items, q]);

@@ -1,18 +1,35 @@
-// Connectivity + Data Saver state shared by players, uploads and banners (no native dependency).
+// Connectivity + Data Saver state shared by players, uploads and banners (expo-network is optional: Wi-Fi/cellular only).
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
-export interface NetState { online: boolean; slow: boolean }
+/** `cellular` = connected through mobile data (false on Wi-Fi, web or when unknown). */
+export interface NetState { online: boolean; slow: boolean; cellular: boolean }
 
 const PROBE = 'https://www.gstatic.com/generate_204';
 const SLOW_MS = 2500;
-let state: NetState = { online: true, slow: false };
+let state: NetState = { online: true, slow: false, cellular: false };
 const subs = new Set<(n: NetState) => void>();
+
+type NetModule = {
+  getNetworkStateAsync(): Promise<{ type?: string }>;
+  addNetworkStateListener(l: (e: { type?: string }) => void): { remove(): void };
+};
+let netModule: NetModule | null = null;
+try {
+  // Optional native module: without it the connection type stays "unknown" (treated as not cellular).
+  netModule = require('expo-network') as NetModule;
+} catch {
+  netModule = null;
+}
+
+const inBackground = () => (Platform.OS === 'web'
+  ? typeof document !== 'undefined' && document.visibilityState === 'hidden'
+  : AppState.currentState === 'background');
 
 function update(next: Partial<NetState>) {
   const n = { ...state, ...next };
-  if (n.online === state.online && n.slow === state.slow) return;
+  if (n.online === state.online && n.slow === state.slow && n.cellular === state.cellular) return;
   state = n;
   subs.forEach((f) => f(state));
 }
@@ -41,8 +58,18 @@ function start() {
     window.addEventListener('offline', () => update({ online: false }));
     if (typeof navigator !== 'undefined' && navigator.onLine === false) update({ online: false });
   }
+  if (netModule) {
+    const apply = (type?: string) => update({ cellular: type === 'CELLULAR' });
+    void netModule.getNetworkStateAsync().then((s) => apply(s.type)).catch(() => undefined);
+    try { netModule.addNetworkStateListener((e) => apply(e.type)); } catch { /* listener unsupported */ }
+  }
   // Probe often while the connection is bad so recovery/10 s thresholds are measured accurately.
-  const loop = async () => { await probe(); setTimeout(() => void loop(), state.online && !state.slow ? 15000 : 2000); };
+  // In the background no probe is sent (battery/data); it resumes on the next tick after returning.
+  const loop = async () => {
+    const bg = inBackground();
+    if (!bg) await probe();
+    setTimeout(() => void loop(), bg || (state.online && !state.slow) ? 15000 : 2000);
+  };
   void loop();
 }
 
@@ -134,4 +161,30 @@ export function useDataSaver(): boolean {
   const [on, setOn] = useState(saver);
   useEffect(() => { saverSubs.add(setOn); setOn(saver); return () => { saverSubs.delete(setOn); }; }, []);
   return on;
+}
+
+// "Data Saver on mobile data": off by default; when on, Data Saver applies automatically on cellular only.
+const AUTO_KEY = 'beetook_auto_saver_cellular_v1';
+let autoCellular = false;
+const autoSubs = new Set<(on: boolean) => void>();
+void AsyncStorage.getItem(AUTO_KEY).then((v) => { if (v === '1') { autoCellular = true; autoSubs.forEach((f) => f(true)); } }).catch(() => undefined);
+
+export function setAutoSaverOnCellular(on: boolean) {
+  autoCellular = on;
+  autoSubs.forEach((f) => f(on));
+  void AsyncStorage.setItem(AUTO_KEY, on ? '1' : '0').catch(() => undefined);
+}
+
+export function useAutoSaverOnCellular(): boolean {
+  const [on, setOn] = useState(autoCellular);
+  useEffect(() => { autoSubs.add(setOn); setOn(autoCellular); return () => { autoSubs.delete(setOn); }; }, []);
+  return on;
+}
+
+/** Data Saver as the players see it: the manual switch, or the automatic mobile-data option while on cellular. */
+export function useEffectiveDataSaver(): boolean {
+  const manual = useDataSaver();
+  const auto = useAutoSaverOnCellular();
+  const net = useNetwork();
+  return manual || (auto && net.cellular);
 }
