@@ -17,8 +17,13 @@ import { MarketScreen } from '../social/MarketScreen';
 import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 import { useActiveInterval } from '../../lib/appActive';
 
+import { invalidate, needsRefresh, peek, put } from '../../lib/swr';
+
 /** New messages arrive through Realtime; this slow poll only repairs a silently dropped subscription. */
 const THREAD_FALLBACK_MS = 120_000;
+/** How old cached lists may be before returning to Inbox refreshes them quietly. */
+const INBOX_TTL = 120_000;
+const ALERTS_TTL = 60_000;
 import { LiveRoomView } from '../live/LiveRoom';
 
 type Peer = Conversation['peer'];
@@ -93,14 +98,14 @@ function Bubble({ m, mine, onOpen, onLong }: { m: Message; mine: boolean; onOpen
 }
 
 function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => void; onUser?: (id: string) => void; draft?: string }) {
-  const [msgs, setMsgs] = useState<Message[] | null>(null);
-  const [me, setMe] = useState('');
+  const [msgs, setMsgs] = useState<Message[] | null>(() => peek<Message[]>(`thread:${peer.id}`) ?? null);
+  const [me, setMe] = useState(() => peek<string>('me:id') ?? '');
   const [text, setText] = useState(draft ?? '');
   const [error, setError] = useState('');
   const [menu, setMenu] = useState<Message | null>(null);
   const [shared, setShared] = useState<Shared | null>(null);
   const load = useCallback(async () => {
-    try { const [m, id] = await Promise.all([fetchThread(peer.id), myId()]); setMsgs(m); setMe(id); setError(''); }
+    try { const [m, id] = await Promise.all([fetchThread(peer.id), myId()]); setMsgs(m); setMe(id); put(`thread:${peer.id}`, m); put('me:id', id); setError(''); }
     catch (e) { setError(friendlyError(e)); setMsgs((x) => x ?? []); }
   }, [peer.id]);
   useEffect(() => { void load(); }, [load]);
@@ -160,24 +165,37 @@ const preview = (raw: string) => {
 
 export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }: { onUser?: (id: string) => void; initialPeer?: Peer | null; initialDraft?: string; onPeerClosed?: () => void } = {}) {
   const [tab, setTab] = useState<Tab>('messages');
-  const [convos, setConvos] = useState<Conversation[] | null>(null);
-  const [notes, setNotes] = useState<Notification[] | null>(null);
+  const [convos, setConvos] = useState<Conversation[] | null>(() => peek<Conversation[]>('inbox:messages') ?? null);
+  const [notes, setNotes] = useState<Notification[] | null>(() => peek<Notification[]>('inbox:activity') ?? null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<Peer | null>(initialPeer ?? null);
 
-  const load = useCallback(async () => {
+  // Coming back to Inbox shows the cached list at once. A quiet refresh runs only when it is old
+  // (messages also update through Realtime, which forces a refresh) — no spinner over known data.
+  const load = useCallback(async (force = true) => {
+    const key = `inbox:${tab}`;
+    if (!force && !needsRefresh(key, tab === 'messages' ? INBOX_TTL : ALERTS_TTL)) return;
     try {
-      if (tab === 'messages') setConvos(await fetchConversations());
-      else { setNotes(await fetchNotifications()); await markNotificationsRead(); }
+      if (tab === 'messages') { const c = await fetchConversations(); setConvos(c); put(key, c); }
+      else {
+        const n = await fetchNotifications(); setNotes(n); put(key, n);
+        if (n.some((x) => !x.read)) await markNotificationsRead();
+      }
       setError('');
-    } catch (e) { setError(friendlyError(e)); if (tab === 'messages') setConvos((c) => c ?? []); else setNotes((n) => n ?? []); }
+    } catch (e) {
+      if (!peek(key)) setError(friendlyError(e));
+      if (tab === 'messages') setConvos((c) => c ?? []); else setNotes((n) => n ?? []);
+    }
   }, [tab]);
-  useEffect(() => { if (!open) void load(); }, [load, open]);
+  useEffect(() => { if (!open) void load(false); }, [load, open]);
   useEffect(() => (open || tab !== 'messages' ? undefined : subscribeTables('inbox', [{ table: T.messages }, { table: T.messageHides }, { table: T.profiles }], () => void load())), [open, tab, load]);
 
-  if (open) return <Thread peer={open} onBack={() => { setOpen(null); onPeerClosed?.(); }} onUser={onUser} draft={open.id === initialPeer?.id ? initialDraft : undefined} />;
+  if (open) return <Thread peer={open} onBack={() => { invalidate('inbox:messages'); setOpen(null); onPeerClosed?.(); }} onUser={onUser} draft={open.id === initialPeer?.id ? initialDraft : undefined} />;
   const markAll = async () => {
-    try { await markNotificationsRead(); setNotes((n) => n?.map((x) => ({ ...x, read: true })) ?? n); } catch (e) { setError(friendlyError(e)); }
+    try {
+      await markNotificationsRead();
+      setNotes((n) => { const x = n?.map((y) => ({ ...y, read: true })) ?? n; if (x) put('inbox:activity', x); return x; });
+    } catch (e) { setError(friendlyError(e)); }
   };
   return (
     <View style={{ flex: 1, paddingTop: 12 }}>

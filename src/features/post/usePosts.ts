@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { deletePost, fetchMyPosts, savePost, type PostInput } from '../../lib/api';
 import { loadPending, removePending, savePending } from '../../lib/pendingPosts';
+import { invalidate } from '../../lib/swr';
 import { DEFAULT_PUBLISH_OPTIONS, type PublishOptions } from './PostOptions';
 import type { MediaEdit } from '../editor/edit';
 
@@ -31,7 +32,7 @@ export function usePosts() {
     drafts, loading, refresh,
     /** Offline: the draft is kept on the device instead of failing. */
     saveDraft: async (p: PostDraft) => {
-      try { await savePost(toInput(p), 'draft'); await removePending(p.id); } catch { await savePending(p); }
+      try { await savePost(toInput(p), 'draft'); invalidate('me:tab:'); await removePending(p.id); } catch { await savePending(p); }
       await refresh();
     },
     deleteDraft: async (id: string) => {
@@ -41,6 +42,7 @@ export function usePosts() {
     publish: async (p: PostDraft, onProgress?: (done: number, total: number) => void) => {
       try {
         const r = await savePost(toInput(p), 'publish', onProgress);
+        invalidate('me:');
         await removePending(p.id).catch(() => undefined);
         await refresh();
         return r as 'scheduled' | 'posted';

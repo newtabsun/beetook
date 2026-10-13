@@ -3,14 +3,21 @@ import { VipAvatar, VipBadge, refreshVip, useIsVip } from '../../components/Vip'
 import { notify } from '../../lib/notify';
 // Profile — mirrors app/frontend/src/pages/Profile.tsx, backed by Supabase profile/posts data.
 import * as ImagePicker from 'expo-image-picker';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SocialIcon } from '../../components/SocialIcon';
 import { Icon, type IconName } from '../../components/Icons';
-import { PHOTO_MAX, fetchMyTab, fetchMyProfile, fetchReactedPosts, formatNum, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
+import { PHOTO_MAX, fetchMyTab, fetchMyProfile, fetchReactedPosts, formatNum, subscribeTables, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
 import { colors } from '../../theme';
 import { getWallet } from '../../lib/api';
-import { supabase } from '../../lib/supabase';
+import { supabase, T } from '../../lib/supabase';
+import { needsRefresh, peek, put } from '../../lib/swr';
+
+const PROFILE_KEY = 'me:profile';
+const TAB_KEY = 'me:tab:';
+/** Counts also arrive through Realtime; this only bounds how old a silently dropped update can get. */
+const PROFILE_TTL = 5 * 60_000;
+const POSTS_TTL = 5 * 60_000;
 import { APP_VERSION, type MenuSheet } from './ProfileMenuSheets';
 import { MarqueeRich, RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { PublicId } from '../../components/PublicId';
@@ -65,7 +72,7 @@ const initials = (n: string) => {
 };
 
 export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void; onOpen: (id: Dest) => void }) {
-  const [p, setP] = useState<Profile | null>(null);
+  const [p, setP] = useState<Profile | null>(() => peek<Profile>(PROFILE_KEY) ?? null);
   const vip = useIsVip(p?.id);
   const [err, setErr] = useState('');
   const [editing, setEditing] = useState(false);
@@ -76,18 +83,35 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [ds, setDs] = useState<ProfileStyle | null>(null);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<PTab>('videos');
-  const [posts, setPosts] = useState<Post[] | null>(null);
+  const [posts, setPosts] = useState<Post[] | null>(() => peek<Post[]>(`${TAB_KEY}videos`) ?? null);
   const [playAt, setPlayAt] = useState<number | null>(null);
   const [tabErr, setTabErr] = useState('');
   const [reload, setReload] = useState(0);
   const paging = useGridPaging(posts?.length ?? 0);
 
-  useEffect(() => { fetchMyProfile().then(setP).catch((e: Error) => setErr(friendlyError(e))); }, []);
+  // Returning to the tab shows the cached profile/grid at once; the server is asked again only when the
+  // data is old, was changed by this app, or (profile counts) Realtime pushed a change.
   useEffect(() => {
-    setPosts(null); setTabErr('');
+    if (!needsRefresh(PROFILE_KEY, PROFILE_TTL)) return;
+    fetchMyProfile().then((x) => { setP(x); if (x) put(PROFILE_KEY, x); })
+      .catch((e: Error) => { if (!peek(PROFILE_KEY)) setErr(friendlyError(e)); });
+  }, []);
+  useEffect(() => (p?.id ? subscribeTables(`me-${p.id}`, [{ table: T.profiles, filter: `id=eq.${p.id}` }], (row) => {
+    setP((x) => { if (!x) return x; const n = { ...x, ...(row as Partial<Profile>) }; put(PROFILE_KEY, n); return n; });
+  }) : undefined), [p?.id]);
+  const lastReload = useRef(reload);
+  useEffect(() => {
+    const key = `${TAB_KEY}${tab}`;
+    const cached = peek<Post[]>(key);
+    const forced = lastReload.current !== reload;
+    lastReload.current = reload;
+    setTabErr('');
+    setPosts(cached ?? null);
+    if (cached && !forced && !needsRefresh(key, POSTS_TTL)) return;
     let alive = true;
     const q = tab === 'videos' || tab === 'private' ? fetchMyTab(tab) : fetchReactedPosts(tab === 'liked' ? 'like' : 'save');
-    q.then((r) => { if (alive) setPosts(r); }).catch((e: Error) => { if (alive) { setTabErr(friendlyError(e)); setPosts([]); } });
+    q.then((r) => { if (alive) { setPosts(r); put(key, r); } })
+      .catch((e: Error) => { if (alive && !cached) { setTabErr(friendlyError(e)); setPosts([]); } });
     return () => { alive = false; };
   }, [tab, reload]);
   useEffect(() => { refreshVip(p?.id); }, [p?.id]);
@@ -113,7 +137,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
     setBusy(true);
     try {
       const patch = { username, display_name: displayName || null, bio: richToPlain(ds.bioHtml).slice(0, 300), links: writeStyle(draft.links ?? {}, st), avatar_url: draft.avatar_url };
-      await updateProfile(patch); setP({ ...draft, ...patch }); setEditing(false);
+      await updateProfile(patch); setP({ ...draft, ...patch }); put(PROFILE_KEY, { ...draft, ...patch }); setEditing(false);
     } catch (e) { notify('Error', friendlyError(e).includes('duplicate') ? 'This username is taken' : friendlyError(e)); }
     setBusy(false);
   };
@@ -176,7 +200,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
       </ScrollView>
       {playAt !== null && posts && posts.length > 0 && (
         <FullscreenPlayer posts={posts} index={playAt} onClose={() => setPlayAt(null)}
-          onRemoved={(id) => setPosts((l) => l && l.filter((x) => x.id !== id))} />
+          onRemoved={(id) => setPosts((l) => { const n = l && l.filter((x) => x.id !== id); if (n) put(`${TAB_KEY}${tab}`, n); return n; })} />
       )}
 
       {menu && (

@@ -58,10 +58,19 @@ function start() {
     window.addEventListener('offline', () => update({ online: false }));
     if (typeof navigator !== 'undefined' && navigator.onLine === false) update({ online: false });
   }
-  if (netModule) {
+  if (netModule && Platform.OS !== 'web') {
     const apply = (type?: string) => update({ cellular: type === 'CELLULAR' });
     void netModule.getNetworkStateAsync().then((s) => apply(s.type)).catch(() => undefined);
     try { netModule.addNetworkStateListener((e) => apply(e.type)); } catch { /* listener unsupported */ }
+  }
+  // Web: Chrome on Android reports mobile data through the Network Information API; other browsers stay "not cellular".
+  if (Platform.OS === 'web' && typeof navigator !== 'undefined') {
+    const c = (navigator as unknown as { connection?: { type?: string; addEventListener?: (t: string, f: () => void) => void } }).connection;
+    if (c) {
+      const apply = () => update({ cellular: c.type === 'cellular' });
+      apply();
+      try { c.addEventListener?.('change', apply); } catch { /* unsupported */ }
+    }
   }
   // Probe often while the connection is bad so recovery/10 s thresholds are measured accurately.
   // In the background no probe is sent (battery/data); it resumes on the next tick after returning.

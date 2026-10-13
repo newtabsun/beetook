@@ -21,6 +21,7 @@ import { loadFollowing, useFollowingIds } from '../../lib/follows';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
+import { useKeyboardHeight } from '../../components/KeyboardInset';
 import { CarRacingScreen } from '../games/CarRacingScreen';
 import { useCameraPermissions } from 'expo-camera';
 import { BeautyCamera } from '../../../modules/gpupixel-camera';
@@ -152,7 +153,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const [stickerText, setStickerText] = useState('');
   const [moveFrom, setMoveFrom] = useState<number | null>(null);
   const [giftFx, setGiftFx] = useState<{ idx: number; key: number } | null>(null);
-  const [kbd] = useState(0);
+  // Keyboard height (Android edge-to-edge + mobile web): the comment box sits right on top of the keyboard.
+  const kbd = useKeyboardHeight();
   const seenInvite = useRef<number>(0);
   const startedAt = useRef(new Date(room.created_at).getTime());
 
@@ -734,15 +736,15 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       )}
 
       {/* bottom bar */}
-      <View style={[s.bottom, { paddingBottom: 16 + kbd }]}>
+      <View style={[s.bottom, { paddingBottom: kbd ? kbd + 8 : 16 }]}>
         {composer && !comments && <Text testID="live-comments-off" style={[s.hint, { textAlign: 'center', marginBottom: 12 }]}>Comments are turned off for this LIVE</Text>}
         {composer && comments && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+          <View testID="live-composer" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: kbd ? 0 : 12 }}>
             <View style={{ flex: 1 }}><RichTextInput value={draft} onChange={setDraft} placeholder={isHost ? 'Say something to your viewers…' : 'Say something nice…'} /></View>
             <Pressable accessibilityLabel="Send comment" onPress={send} style={[s.circle, { width: 44, height: 44, backgroundColor: OR }]}><Icon name="send" size={18} color="#000" /></Pressable>
           </View>
         )}
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        {!kbd && (<View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           <Action icon="comment" label="Comments" active={composer} onPress={() => { setComposer((c) => !c); setPanel(null); }} />
           {hasMic && <Action icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mute microphone' : 'Unmute microphone'} danger={!micOn} onPress={() => (onSeat ? setMyMic(!micOn) : notify('Microphone'))} />}
           {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
@@ -750,8 +752,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />
           {!isHost && <Action icon="heart" label={liked ? 'Unlike' : 'Like'} fill={liked ? '#FF2D55' : undefined} onPress={() => { setLiked((l) => !l); if (!liked) like(180, 320); }} />}
           <Action icon="more" label="More" onPress={() => setSheet({ kind: 'more' })} />
-        </View>
-        {!giftsOn && <Text style={[s.hint, { marginTop: 6 }]}>Gifts are disabled</Text>}
+        </View>)}
+        {!giftsOn && !kbd && <Text style={[s.hint, { marginTop: 6 }]}>Gifts are disabled</Text>}
       </View>
       {renderSheet()}
     </View>
@@ -818,7 +820,7 @@ const s = StyleSheet.create({
   sticker: { position: 'absolute', backgroundColor: 'rgba(255,165,0,0.9)', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4, zIndex: 5 },
   stickerT: { color: '#000', fontWeight: '900' },
   pause: { ...StyleSheet.absoluteFill, zIndex: 16, backgroundColor: 'rgba(0,0,0,0.9)', alignItems: 'center', justifyContent: 'center' },
-  chat: { maxHeight: 250, paddingHorizontal: 12, flexGrow: 0 },
+  chat: { maxHeight: 250, paddingHorizontal: 12, flexGrow: 0, flexShrink: 1 },
   chatName: { borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.15)', paddingHorizontal: 8, paddingVertical: 2 },
   chatNameT: { color: '#fff', fontSize: 10, fontWeight: '800' },
   chatT: { color: 'rgba(255,255,255,0.9)', fontSize: 12 },

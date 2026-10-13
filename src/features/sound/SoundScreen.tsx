@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Animated, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { VipAvatar } from '../../components/Vip';
-import { fetchSoundPosts, formatNum, soundForPost, SOUND_PAGE, type Post, type Sound } from '../../lib/api';
+import { fetchSoundPosts, formatNum, soundForPost, type Post, type Sound } from '../../lib/api';
 import { colors } from '../../theme';
 import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 
@@ -84,8 +84,12 @@ export function SoundScreen({ post, onBack, onUser, onUse, onDuet }: { post: Pos
     try {
       const r = await fetchSoundPosts(sd, pg);
       setItems((prev) => (pg === 0 ? r.posts : [...prev, ...r.posts.filter((x) => !prev.some((y) => y.id === x.id))]));
-      setTotal(r.total); setPage(pg); setMore(r.posts.length >= SOUND_PAGE);
-    } catch (e) { setErr(friendlyError(e)); }
+      if (pg === 0) setTotal(r.total);
+      setPage(pg); setMore(r.more);
+    } catch (e) {
+      // Only a failed first page is worth a message; a failed "load more" just stops paging.
+      if (pg === 0) setErr(friendlyError(e)); else setMore(false);
+    }
     setBusy(false);
   }, []);
   useEffect(() => { if (sound) void load(sound, 0); }, [sound, load]);

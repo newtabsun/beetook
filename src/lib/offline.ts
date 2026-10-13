@@ -1,8 +1,9 @@
 // Remembers progressive (MP4) videos that already played on this device; the player keeps them in its disk
 // cache, so they can be watched again without a connection ("Watch downloaded videos").
-// Also owns the media cache size limit and the "Clear cache" action.
+// Also owns the 1 GB media cache budget, its usage meter and the "Clear cache" action.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image as ExpoImage } from 'expo-image';
+import { Directory, Paths, type File } from 'expo-file-system';
 import { clearVideoCacheAsync, getCurrentVideoCacheSize, setVideoCacheSizeAsync } from 'expo-video';
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
@@ -31,9 +32,31 @@ export function useDownloadedOnly(): boolean {
   return v;
 }
 
+/** Total disk budget for cached media, shown in Settings as "used / 1 GB". */
+export const CACHE_LIMIT_BYTES = 1024 * 1024 * 1024;
+/** expo-image (Glide on Android) caps its own disk cache at 250 MB; videos get the rest of the 1 GB. */
+const IMAGE_CACHE_BYTES = 250 * 1024 * 1024;
 /** Disk space the video player may use for cached MP4s (oldest entries are evicted first). */
-export const VIDEO_CACHE_BYTES = 300 * 1024 * 1024;
+export const VIDEO_CACHE_BYTES = CACHE_LIMIT_BYTES - IMAGE_CACHE_BYTES;
 const native = Platform.OS !== 'web';
+const IMAGE_CACHE_DIR = 'image_manager_disk_cache';
+
+function folderBytes(dir: Directory): number {
+  let n = 0;
+  for (const x of dir.list()) n += x instanceof Directory ? folderBytes(x) : (x as File).size ?? 0;
+  return n;
+}
+
+/** Bytes currently used by cached videos + images (web: the app's browser storage). */
+export async function mediaCacheBytes(): Promise<number> {
+  if (!native) {
+    try { return (await navigator.storage?.estimate?.())?.usage ?? 0; } catch { return 0; }
+  }
+  let n = 0;
+  try { n += getCurrentVideoCacheSize(); } catch { /* unknown */ }
+  try { const d = new Directory(Paths.cache, IMAGE_CACHE_DIR); if (d.exists) n += folderBytes(d); } catch { /* no image cache yet */ }
+  return n;
+}
 
 /** Applies the cache limit. Must run before the first video player is created (app start). */
 export function initMediaCache() {
@@ -41,11 +64,6 @@ export function initMediaCache() {
   void setVideoCacheSizeAsync(VIDEO_CACHE_BYTES).catch(() => undefined);
 }
 
-/** Current size of the video cache in bytes (0 on web or when unknown). */
-export function videoCacheBytes(): number {
-  if (!native) return 0;
-  try { return getCurrentVideoCacheSize(); } catch { return 0; }
-}
 
 /** Clears cached videos and images; previously watched videos then need a connection again. */
 export async function clearMediaCache(): Promise<void> {
@@ -54,4 +72,7 @@ export async function clearMediaCache(): Promise<void> {
   await AsyncStorage.removeItem(KEY).catch(() => undefined);
   if (native) await clearVideoCacheAsync().catch(() => undefined);
   await Promise.all([ExpoImage.clearDiskCache(), ExpoImage.clearMemoryCache()]).catch(() => undefined);
+  if (!native && typeof caches !== 'undefined') {
+    try { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); } catch { /* unsupported */ }
+  }
 }

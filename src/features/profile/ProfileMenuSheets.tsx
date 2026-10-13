@@ -8,8 +8,8 @@ import QRCode from 'qrcode';
 import { SvgXml } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
-import { setAutoSaverOnCellular, setDataSaver, useAutoSaverOnCellular, useDataSaver } from '../../lib/network';
-import { VIDEO_CACHE_BYTES, clearMediaCache, videoCacheBytes } from '../../lib/offline';
+import { setAutoSaverOnCellular, setDataSaver, useAutoSaverOnCellular, useDataSaver, useEffectiveDataSaver } from '../../lib/network';
+import { CACHE_LIMIT_BYTES, clearMediaCache, mediaCacheBytes } from '../../lib/offline';
 import { fetchMyPosts, fetchMyProfile, formatNum, updateProfile, type Post, type Profile } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
 import { formatCoins } from '../../lib/wallet';
@@ -148,7 +148,7 @@ function DataSaverRow() {
   return (
     <Pressable testID="data-saver" accessibilityRole="switch" accessibilityState={{ checked: on }} onPress={() => { setDataSaver(!on); notify(on ? 'Data Saver off' : 'Data Saver on — lower quality, no autoplay'); }}
       style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
-      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver</Text><Text style={u.hint}>Plays videos in lower quality and only after you tap. Good for slow or expensive mobile data.</Text></View>
+      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver</Text><Text style={u.hint}>Always on, on every connection (Wi-Fi too): lower video quality and videos play only after you tap.</Text></View>
       <View style={{ width: 46, height: 26, borderRadius: 13, padding: 3, backgroundColor: on ? O : 'rgba(255,255,255,0.2)', alignItems: on ? 'flex-end' : 'flex-start' }}><View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' }} /></View>
     </Pressable>
   );
@@ -161,29 +161,38 @@ function Switch({ on }: { on: boolean }) {
 /** Off by default: when on, Data Saver turns on by itself while the phone uses mobile data. */
 function AutoSaverRow() {
   const on = useAutoSaverOnCellular();
+  const manual = useDataSaver();
   return (
     <Pressable testID="auto-saver" accessibilityRole="switch" accessibilityState={{ checked: on }} onPress={() => { setAutoSaverOnCellular(!on); notify(on ? 'Auto Data Saver off' : 'Data Saver will turn on with mobile data'); }}
       style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
-      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver on mobile data</Text><Text style={u.hint}>Turns Data Saver on automatically when you are not on Wi-Fi. Wi-Fi keeps full quality.</Text></View>
+      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver on mobile data</Text><Text style={u.hint}>{manual ? 'Not needed while Data Saver is on everywhere.' : 'Only while you use mobile data: Data Saver turns on by itself. Wi-Fi keeps full quality.'}</Text></View>
       <Switch on={on} />
     </Pressable>
   );
 }
 
-const mb = (b: number) => `${Math.round(b / (1024 * 1024))} MB`;
-/** Video cache is capped at VIDEO_CACHE_BYTES; this clears videos and images saved on the phone. */
+const GB = 1024 * 1024 * 1024;
+const size = (b: number) => (b >= GB ? `${(b / GB).toFixed(2).replace(/\.?0+$/, '')} GB` : `${Math.round(b / (1024 * 1024))} MB`);
+/** Cached videos + photos share a 1 GB budget (oldest removed first); shows "used / 1 GB" and clears it. */
 function CacheRow() {
-  const [used, setUsed] = useState(videoCacheBytes());
+  const [used, setUsed] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const measure = () => mediaCacheBytes().then(setUsed).catch(() => setUsed(0));
+  useEffect(() => { void measure(); }, []);
   const clear = async () => {
     setBusy(true);
     await clearMediaCache();
-    setUsed(videoCacheBytes()); setBusy(false);
+    await measure();
+    setBusy(false);
     notify('Cache cleared');
   };
   return (
     <View style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
-      <View style={{ flex: 1 }}><Text style={u.rowT}>Storage</Text><Text style={u.hint}>{used > 0 ? `Saved videos: ${mb(used)} of ${mb(VIDEO_CACHE_BYTES)} max` : `Saved videos use at most ${mb(VIDEO_CACHE_BYTES)}`}. Clearing frees space; watched videos then need internet again.</Text></View>
+      <View style={{ flex: 1 }}>
+        <Text style={u.rowT}>Storage</Text>
+        <Text testID="cache-usage" style={[u.rowT, { color: O, marginVertical: 2 }]}>{used === null ? '…' : `${size(Math.min(used, CACHE_LIMIT_BYTES))} / ${size(CACHE_LIMIT_BYTES)}`}</Text>
+        <Text style={u.hint}>Watched videos and photos are kept up to 1 GB; the oldest are removed first. Clearing frees space; watched videos then need internet again.</Text>
+      </View>
       <Pressable testID="clear-cache" accessibilityLabel="Clear cache" disabled={busy} onPress={() => void clear()} style={{ backgroundColor: O, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 8, opacity: busy ? 0.5 : 1 }}>
         {busy ? <ActivityIndicator color="#000" /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: 12 }}>Clear cache</Text>}
       </Pressable>
@@ -193,6 +202,7 @@ function CacheRow() {
 
 function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => void }) {
   const me = useMe();
+  const saverNow = useEffectiveDataSaver();
   const [st, setSt] = useState<Settings | null>(null);
   const [email, setEmail] = useState('');
   const [mode, setMode] = useState<SMode>(null);
@@ -289,9 +299,6 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
 
   return (
     <Page title="Settings & privacy" onBack={onBack} overlay={sheet}>
-      <DataSaverRow />
-      <AutoSaverRow />
-      <CacheRow />
       <View style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
         <View style={s.av}><Icon name="user" size={20} color={O} /></View>
         <View style={{ flex: 1 }}><Text numberOfLines={1} style={u.rowT}>@{me?.username ?? '…'}</Text><Text style={u.hint}>joined {me ? new Date((me as { created_at?: string }).created_at ?? Date.now()).toLocaleDateString() : ''}</Text></View>
@@ -321,10 +328,9 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
           <Row last icon="heart" label="Live alerts" hint="When creators you follow go live" toggle={st.liveAlerts} onPress={() => set('liveAlerts', !st.liveAlerts)} />
         </Group>
         <Group icon="sliders" title="Content & app">
-          <Row icon="download" label="Data saver" hint="Lower video quality on mobile data" toggle={st.dataSaver} onPress={() => set('dataSaver', !st.dataSaver)} />
           <Row icon="type" label="Language" value="English" onPress={() => notify('More languages arrive soon')} />
           <Row icon="star" label="Dark theme" value="Always on" onPress={() => notify('Bee Took ships dark by default 🌙')} />
-          <Row last icon="gauge" label="Playback quality" value={st.dataSaver ? 'Data saver' : 'Auto'} onPress={() => notify('Turn on Data saver to lower video quality')} />
+          <Row last icon="gauge" label="Playback quality" value={saverNow ? 'Data Saver' : 'Auto'} onPress={() => notify('Use Data Saver at the bottom of Settings to lower video quality')} />
         </Group>
         <Group icon="shield" title="Support & about">
           <Row icon="shield" label="Help & support" onPress={onHelp} />
@@ -332,6 +338,11 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
           <Row icon="check" label="Terms of service" onPress={() => open(TERMS)} />
           <Row last icon="sparkles" label="App version" value={`${APP_VERSION} (${BUILD})`} />
         </Group>
+        <View style={{ marginTop: 16 }}>
+          <DataSaverRow />
+          <AutoSaverRow />
+          <CacheRow />
+        </View>
         <Group icon="trash" title="Danger zone">
           <Row icon="logout" label="Log out" onPress={() => void supabase.auth.signOut()} />
           <Row last danger icon="trash" label="Remove account" hint="Deletes your videos, chats and wallet balance" onPress={() => go('remove')} />

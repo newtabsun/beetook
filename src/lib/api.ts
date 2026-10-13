@@ -6,6 +6,7 @@ import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
 import { compressVideo, compressVideoLow, renderSlideshow, renderVideo } from '../../modules/media-compress';
 import { withRetry } from './retry';
+import { invalidate } from './swr';
 import { colorSpecOf } from '../features/editor/motion';
 
 export const PAGE = 8;
@@ -84,6 +85,7 @@ export async function toggleReaction(kind: 'like' | 'save', postId: string, on: 
     const r = await supabase.from(table).insert({ post_id: postId, user_id: me });
     if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
   } else must(await supabase.from(table).delete().eq('post_id', postId).eq('user_id', me));
+  invalidate('me:tab:');
 }
 
 export async function fetchComments(postId: string): Promise<Comment[]> {
@@ -367,6 +369,7 @@ export async function fetchMyTab(tab: 'videos' | 'private'): Promise<Post[]> {
 export async function deletePost(id: string) {
   const rows = must(await supabase.from(T.posts).delete().eq('id', id).select('id')) as { id: string }[];
   if (!rows.length) throw new Error('Only the owner can delete this video');
+  invalidate('me:');
 }
 export const MAX_PINS = 3;
 export type PostPatch = Partial<Pick<Post, 'caption' | 'caption_html' | 'privacy' | 'allow_comments' | 'allow_download' | 'allow_duet' | 'pinned'>>;
@@ -375,6 +378,7 @@ export async function updatePostFields(id: string, patch: PostPatch) {
   const me = await uid();
   const rows = must(await supabase.from(T.posts).update(patch).eq('id', id).eq('user_id', me).select('id')) as { id: string }[];
   if (!rows.length) throw new Error('Only the owner can edit this video');
+  invalidate('me:tab:');
 }
 export async function setPinned(id: string, on: boolean) {
   if (on) {
@@ -393,6 +397,7 @@ export async function fetchMyProfile(): Promise<Profile | null> {
 export async function updateProfile(patch: Partial<Omit<Profile, 'id'>>) {
   const me = await uid();
   must(await supabase.from(T.profiles).upsert({ id: me, ...patch }));
+  invalidate('me:profile');
 }
 
 export async function fetchLiveRooms(category: string): Promise<LiveRoom[]> {
@@ -733,7 +738,7 @@ export async function soundForPost(p: Pick<Post, 'id' | 'sound_id' | 'edit'>): P
 }
 export const SOUND_PAGE = 12;
 /** Published videos using a sound; page 0 starts with the original video. */
-export async function fetchSoundPosts(sound: Sound, page: number): Promise<{ posts: Post[]; total: number }> {
+export async function fetchSoundPosts(sound: Sound, page: number): Promise<{ posts: Post[]; total: number; more: boolean }> {
   const { data: { session } } = await supabase.auth.getSession();
   const me = session?.user.id;
   let q = supabase.from(T.posts).select('*', { count: 'exact' }).eq('sound_id', sound.id).in('status', ['published', 'scheduled'])
@@ -741,13 +746,17 @@ export async function fetchSoundPosts(sound: Sound, page: number): Promise<{ pos
     .order('publish_at', { ascending: false }).range(page * SOUND_PAGE, page * SOUND_PAGE + SOUND_PAGE - 1);
   if (sound.original_post_id) q = q.neq('id', sound.original_post_id);
   const r = await q;
-  let rows = must(r) as Post[];
+  // A page past the last video answers 416 "Requested range not satisfiable": it only means there are no more videos.
+  const pastEnd = !!r.error && (r.error.code === 'PGRST103' || /range not satisfiable/i.test(r.error.message));
+  let rows = pastEnd ? [] : (must(r) as Post[]);
   let total = r.count ?? rows.length;
+  // `more` counts only this page's own rows (the original video added below is not part of the paging).
+  const more = rows.length >= SOUND_PAGE && (r.count == null || (page + 1) * SOUND_PAGE < r.count);
   if (page === 0 && sound.original_post_id) {
     const o = (await supabase.from(T.posts).select('*').eq('id', sound.original_post_id).neq('status', 'draft').maybeSingle()).data as Post | null;
     if (o) { rows = [o, ...rows]; total += 1; }
   }
-  return { posts: await attachAuthors(rows), total };
+  return { posts: await attachAuthors(rows), total, more };
 }
 export type LiveEventKind = 'sticker' | 'gift' | 'comment' | 'like' | 'request' | 'decline' | 'kick' | 'invite' | 'share';
 export interface LiveEvent { id: number; user_id: string; kind: LiveEventKind; payload: string; created_at: string }
