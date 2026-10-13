@@ -5,8 +5,8 @@ import { createElement, useEffect, useRef, useState, type ComponentProps } from 
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
-import { lowQuality, markDataSaverNoticeSeen, useDataSaver, useDataSaverNoticeSeen, useNetwork, whenGood } from '../../lib/network';
-import { hasPlayed, isCacheable, markPlayed, setDownloadedOnly } from '../../lib/offline';
+import { lowQuality, markDataSaverNoticeSeen, useDataSaver, useDataSaverNoticeSeen, whenGood } from '../../lib/network';
+import { isCacheable, markPlayed } from '../../lib/offline';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
 import { DEFAULT_THEME_ID, editedTime, segJump, type MediaEdit } from './edit';
@@ -17,7 +17,8 @@ import { Theme105Stage } from './themes105/Theme105Stage';
 type Editable = ComponentProps<typeof EditedFrame>['editable'];
 type VideoProps = { poster?: string | null; uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void; onDuetMove?: (d: DuetEdit) => void;
   /** External seek request (source seconds); a new value triggers a seek. */ seekTo?: number | null;
-  /** Plays muted without taking audio ownership (thumbnail-size previews). */ silent?: boolean };
+  /** Plays muted without taking audio ownership (thumbnail-size previews). */ silent?: boolean;
+  /** Feed playback: network failures show no text and recover automatically. */ feed?: boolean };
 
 const rateAt = (edit: MediaEdit | undefined, t: number) => {
   const f = activeFx(edit?.fx, t);
@@ -66,9 +67,11 @@ function Controls({ width, now, dur, paused, onToggle, onSeek, tap }: { width: n
 }
 
 /** Web: native <video> element; a rAF loop enforces trim, speed ramps and feeds time to timed FX/overlays. */
-function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster }: VideoProps) {
+function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster, feed }: VideoProps) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  // Feed: a failed load silently reloads once the connection is good again (the parent shows the spinner).
+  useEffect(() => { if (!feed || !failed) return undefined; return whenGood(() => { setFailed(false); setRetry((n) => n + 1); }); }, [feed, failed]);
   const ref = useRef<HTMLVideoElement | null>(null);
   const [soundOn, setSoundOn] = useSound(sound);
   const [now, setNow] = useState(0);
@@ -119,7 +122,7 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
   return (
     <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable} ui={<>
       <Controls width={width} now={now} dur={dur} paused={paused} onToggle={toggle} onSeek={seek} tap={width > 120} />
-      {failed && (
+      {failed && !feed && (
         <Pressable onPress={() => { setFailed(false); setRetry((n) => n + 1); }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' }}>
           <Text style={{ color: '#fff', fontWeight: '800' }}>This video can't be played</Text>
           <Text style={{ color: '#FFA500', fontWeight: '800', marginTop: 6 }}>Tap to retry</Text>
@@ -218,61 +221,75 @@ function VideoImpl(p: VideoProps) {
   return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
 }
 
+/** No progress for this long → show the loading spinner. */
+const SPIN_MS = 700;
+/** No progress for this long → network stall: switch to low quality, then reload automatically when connected. */
 const STALL_MS = 3000;
 
 /** Every video goes through the MediaCoordinator: it plays only while it is the single audible owner.
- * Feed videos also get weak-network handling: stall detection (>3 s) → automatic low quality + options. */
+ * Feed videos also get weak-network handling with no on-screen text: a small spinner while the video is
+ * stuck, automatic low quality on stall, and automatic reload once the connection is good again. */
 export function EditedVideo(props: VideoProps) {
   const want = (props.active ?? true) && !props.silent;
   const audible = useAudible(want);
   const feed = props.width > 120 && !props.editable && !props.silent;
   const saver = useDataSaver();
-  const net = useNetwork();
   const low = lowQuality(props.uri) ?? props.edit?.lowUrl ?? null;
   const [forceLow, setForceLow] = useState(false);
-  const [posterOnly, setPosterOnly] = useState(false);
   const [tapped, setTapped] = useState(false);
+  const [buffering, setBuffering] = useState(false);
   const [stalled, setStalled] = useState(false);
-  const [autoMsg, setAutoMsg] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const [nonce, setNonce] = useState(0);
   const userPaused = useRef(false);
+  const stalledRef = useRef(false);
+  stalledRef.current = stalled;
   const last = useRef({ t: -1, at: Date.now() });
   const uri = low && (saver || forceLow) ? low : props.uri;
   const noticeSeen = useDataSaverNoticeSeen();
   const gated = feed && saver && !noticeSeen && !tapped;
-  const watching = feed && audible && !posterOnly && !gated;
+  const watching = feed && audible && !gated;
 
   useEffect(() => {
-    if (!watching) { setStalled(false); return undefined; }
+    if (!watching) { setStalled(false); setBuffering(false); return undefined; }
     last.current = { t: -1, at: Date.now() };
-    const iv = setInterval(() => { if (!userPaused.current && Date.now() - last.current.at > STALL_MS) setStalled(true); }, 500);
+    const iv = setInterval(() => {
+      if (userPaused.current) { setBuffering(false); return; }
+      const idle = Date.now() - last.current.at;
+      setBuffering(idle > SPIN_MS);
+      if (idle > STALL_MS) setStalled(true);
+    }, 250);
     return () => clearInterval(iv);
   }, [watching, uri, nonce]);
+  // First stall with a low variant available → drop to low quality silently.
+  useEffect(() => { if (stalled && low && !forceLow) { setForceLow(true); setStalled(false); } }, [stalled, low, forceLow]);
+  // Still stalled → wait for a good connection, then reload the video automatically.
+  useEffect(() => { if (feed && stalled) setWaiting(true); }, [feed, stalled]);
   useEffect(() => {
-    if (stalled && low && !forceLow) { setForceLow(true); setAutoMsg(true); setStalled(false); }
-  }, [stalled, low, forceLow]);
-  useEffect(() => { if (!autoMsg) return undefined; const t = setTimeout(() => setAutoMsg(false), 4000); return () => clearTimeout(t); }, [autoMsg]);
-
-  const retry = () => { setStalled(false); setPosterOnly(false); setNonce((n) => n + 1); };
-  const [waiting, setWaiting] = useState(false);
-  useEffect(() => { if (!waiting) return undefined; return whenGood(() => { setWaiting(false); retry(); }); }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (feed && stalled && !net.online) setWaiting(true); }, [feed, stalled, net.online]);
+    if (!waiting) return undefined;
+    return whenGood(() => { setWaiting(false); if (stalledRef.current) { setStalled(false); setNonce((n) => n + 1); } });
+  }, [waiting]);
 
   const onProgress = (now: number, dur: number) => {
-    if (now !== last.current.t) { last.current = { t: now, at: Date.now() }; if (stalled) setStalled(false); if (now > 1) markPlayed(uri); }
+    if (now !== last.current.t) {
+      last.current = { t: now, at: Date.now() };
+      if (buffering) setBuffering(false);
+      if (stalled) { setStalled(false); setWaiting(false); }
+      if (now > 1) markPlayed(uri);
+    }
     props.onProgress?.(now, dur);
   };
-  const onPaused = (pz: boolean) => { userPaused.current = pz; last.current.at = Date.now(); props.onPaused?.(pz); };
-  const base: VideoProps = props.silent ? { ...props, edit: { ...props.edit, muted: true } } : { ...props, active: audible };
+  const onPaused = (pz: boolean) => { userPaused.current = pz; last.current.at = Date.now(); if (pz) setBuffering(false); props.onPaused?.(pz); };
+  const base: VideoProps = props.silent ? { ...props, edit: { ...props.edit, muted: true } } : { ...props, active: audible, feed };
   const { width, height, poster } = props;
 
-  if (posterOnly || gated) {
+  if (gated) {
     return (
       <View style={{ width, height, backgroundColor: '#000' }}>
         {poster ? <Image source={{ uri: poster }} style={{ width, height }} resizeMode="cover" fadeDuration={0} /> : null}
-        <Pressable testID="poster-play" accessibilityLabel="Play video" onPress={() => { if (gated) markDataSaverNoticeSeen(); setTapped(true); retry(); }} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+        <Pressable testID="poster-play" accessibilityLabel="Play video" onPress={() => { markDataSaverNoticeSeen(); setTapped(true); setNonce((n) => n + 1); }} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
           <View style={s.play}><Icon name="play" size={34} /></View>
-          <Text style={s.hint}>{gated ? 'Data Saver is on — tap to play' : 'Tap to play the video'}</Text>
+          <Text style={s.hint}>Data Saver is on — tap to play</Text>
         </Pressable>
       </View>
     );
@@ -280,25 +297,13 @@ export function EditedVideo(props: VideoProps) {
   return (
     <View style={{ width, height }}>
       <VideoImpl key={`${uri}#${nonce}`} {...base} uri={uri} onProgress={onProgress} onPaused={onPaused} />
-      {feed && autoMsg && <View pointerEvents="none" style={s.toast}><Text style={s.toastT}>Your network is weak — showing lower quality</Text></View>}
-      {feed && stalled && (
-        <View testID="stall-panel" style={s.stall}>
-          <Text style={s.stallT}>{net.online ? 'Your network is slow — the video is taking too long to load' : "You're offline"}</Text>
-          <View style={s.stallRow}>
-            {low && !forceLow && <StallBtn label="Low quality" onPress={() => { setForceLow(true); setStalled(false); }} />}
-            <StallBtn label="Try again" onPress={retry} />
-            {!!poster && <StallBtn label="Show cover only" onPress={() => { setPosterOnly(true); setStalled(false); }} />}
-            <StallBtn label={waiting ? 'Waiting for connection…' : 'Play when connected'} onPress={() => setWaiting(true)} />
-            {hasPlayed() && <StallBtn label="Watch downloaded videos" onPress={() => { setStalled(false); setDownloadedOnly(true); }} />}
-          </View>
+      {feed && (buffering || stalled) && !userPaused.current && (
+        <View testID="video-spinner" pointerEvents="none" style={s.spin}>
+          <ActivityIndicator size="small" color="#fff" />
         </View>
       )}
     </View>
   );
-}
-
-function StallBtn({ label, onPress }: { label: string; onPress: () => void }) {
-  return <Pressable accessibilityLabel={label} onPress={onPress} style={s.stallB}><Text style={s.stallBT}>{label}</Text></Pressable>;
 }
 
 function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster }: VideoProps) {
@@ -474,12 +479,6 @@ const s = StyleSheet.create({
   photoWait: { backgroundColor: '#1a1a1a', alignItems: 'center', justifyContent: 'center', gap: 8 },
   photoWaitT: { color: 'rgba(255,255,255,0.7)', fontWeight: '700', fontSize: 12 },
   hint: { color: '#fff', fontWeight: '800', fontSize: 13, marginTop: 84, textShadowColor: '#000', textShadowRadius: 4 },
-  toast: { position: 'absolute', top: 104, left: 16, right: 16, backgroundColor: 'rgba(255,165,0,0.92)', borderRadius: 12, padding: 8 },
-  toastT: { color: '#000', fontWeight: '800', fontSize: 12, textAlign: 'center' },
-  stall: { position: 'absolute', left: 16, right: 80, top: '35%', backgroundColor: 'rgba(0,0,0,0.82)', borderRadius: 16, padding: 14, gap: 10 },
-  stallT: { color: '#fff', fontWeight: '800', fontSize: 13 },
-  stallRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  stallB: { backgroundColor: '#FFA500', borderRadius: 99, paddingHorizontal: 12, paddingVertical: 7 },
-  stallBT: { color: '#000', fontWeight: '900', fontSize: 12 },
+  spin: { position: 'absolute', top: '50%', left: '50%', marginLeft: -12, marginTop: -12, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
   sound: { position: 'absolute', right: 10, top: 60, width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
 });
