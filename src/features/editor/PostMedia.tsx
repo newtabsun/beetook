@@ -364,7 +364,22 @@ export function PostMedia({ kind, sources, edit, width, height, active = true, p
 
 /** Photo post: every photo through the chosen theme with its soundtrack on one shared timeline
  * (photos × seconds). Tap = pause/play, bottom bar drag = seek — same controls as real videos. */
-function PhotoSlideshow({ sources, edit, width, height, active }: { sources: string[]; edit?: MediaEdit; width: number; height: number; active: boolean }) {
+/** Shows the small previews first, then swaps to the full photos once they are downloaded. */
+function useProgressivePhotos(sources: string[], thumbs?: string[]): string[] {
+  const hasThumbs = !!thumbs && thumbs.length === sources.length;
+  const [ready, setReady] = useState(!hasThumbs);
+  useEffect(() => {
+    if (!hasThumbs) { setReady(true); return undefined; }
+    let dead = false;
+    setReady(false);
+    void Promise.all(sources.map((u) => Image.prefetch(u).catch(() => false))).then(() => { if (!dead) setReady(true); });
+    return () => { dead = true; };
+  }, [sources, hasThumbs]);
+  return ready || !hasThumbs ? sources : thumbs!;
+}
+
+function PhotoSlideshow({ sources: full, edit, width, height, active }: { sources: string[]; edit?: MediaEdit; width: number; height: number; active: boolean }) {
+  const sources = useProgressivePhotos(full, edit?.thumbs);
   const url = edit?.soundUrl && /^https?:/.test(edit.soundUrl) ? edit.soundUrl : null;
   const audible = useAudible(!!url && active);
   const [soundOn, setSoundOn] = useSound();

@@ -289,6 +289,18 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
     } catch { /* download falls back to the on-device path */ }
   }
   if (baked && stream_uid && edit) edit = { ...edit, dlUid: stream_uid };
+  // Photo posts: small ~480px previews so slow networks show a quick (soft) picture first. Never blocks posting.
+  if (mode === 'publish' && p.kind === 'photos') {
+    try {
+      const thumbs: string[] = [];
+      for (const src of p.sources) {
+        const img = await ImageManipulator.ImageManipulator.manipulate(src).resize({ width: 480 }).renderAsync();
+        const small = (await img.saveAsync({ compress: 0.5, format: ImageManipulator.SaveFormat.JPEG })).uri;
+        thumbs.push(await uploadMedia(small, 'photo'));
+      }
+      edit = { ...(edit ?? {}), thumbs };
+    } catch { /* previews are optional */ }
+  }
   const scheduled = mode === 'publish' && !!p.scheduleAt && p.scheduleAt > Date.now();
   const st = p.settings;
   const row = {

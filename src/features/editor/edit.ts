@@ -52,6 +52,8 @@ export interface MediaEdit {
   soundUrl?: string;
   /** Cloudflare Stream uid of a pre-baked MP4 (video + final audio) used for downloads as-is. */
   dlUid?: string;
+  /** Photo posts: ~480px previews (same order as sources), shown first on slow networks. */
+  thumbs?: string[];
   soundTitle?: string;
   /** Seconds of the sound used (= recorded video length); playback stops the sound here. */
   soundDuration?: number;
