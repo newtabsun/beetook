@@ -155,3 +155,14 @@ export function useRoomGame(roomId: string) {
   const dismiss = useCallback(() => { dismissed.current = game?.id ?? null; setGame(null); }, [game?.id]);
   return { game, setGame, error, reload: load, dismiss };
 }
+
+// ---- live joining fee + earnings ----
+export const MIN_STAKE = 500;
+export async function liveJoin(roomId: string, pay: boolean): Promise<{ fee: number; paid: boolean }> {
+  const r = check(await supabase.rpc(`${P}live_join`, { p_room: roomId, p_pay: pay })) as { fee: number; paid: boolean };
+  return { fee: Number(r.fee), paid: !!r.paid };
+}
+export async function liveEarnings(roomId: string): Promise<{ game: number; joining: number }> {
+  const r = check(await supabase.rpc(`${P}live_earnings`, { p_room: roomId })) as { game: number; joining: number };
+  return { game: Number(r.game), joining: Number(r.joining) };
+}

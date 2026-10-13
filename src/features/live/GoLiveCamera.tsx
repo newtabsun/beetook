@@ -16,7 +16,7 @@ import { CameraBlocked } from '../../components/CameraBlocked';
 import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 
 type Layout = 'fullscreen' | 'seats' | 'seats2' | 'seats3';
-type Panel = 'none' | 'filters' | 'type' | 'layout' | 'category' | 'bg';
+type Panel = 'none' | 'filters' | 'type' | 'layout' | 'fee' | 'category' | 'bg';
 const CATS = ['Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
 function LayoutThumb({ k }: { k: Layout }) {
   const b = (on?: boolean): ViewStyle => ({ borderRadius: 2, backgroundColor: on ? 'rgba(255,165,0,0.85)' : 'rgba(255,255,255,0.3)' });
@@ -50,6 +50,8 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [cover, setCover] = useState<string>();
   const [mode, setMode] = useState<'video' | 'audio'>('video');
   const [layout, setLayout] = useState<Layout>('fullscreen');
+  const [feeOn, setFeeOn] = useState(false);
+  const [fee, setFee] = useState('');
   const levels = levelsOf(useBeauty());
   const gpu = useRef<BeautyCameraHandle>(null);
   const [panel, setPanel] = useState<Panel>('none');
@@ -73,10 +75,12 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   };
   const go = async () => {
     if (!cover) { notify('Add a cover photo', 'Viewers see it in the Live list.'); return; }
+    const joinFee = feeOn ? Math.floor(Number(fee) || 0) : 0;
+    if (feeOn && joinFee < 1) { notify('Set a joining fee', 'Enter the coin amount or turn the joining fee off.'); setPanel('fee'); return; }
     setBusy(true);
     for (let i = 3; i > 0; i--) { setCount(i); await new Promise((r) => setTimeout(r, 1000)); }
     setCount(0);
-    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null)); } catch (e) { notify('Could not start live', friendlyError(e)); }
+    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null, feeOn ? Math.floor(Number(fee) || 0) : 0)); } catch (e) { notify('Could not start live', friendlyError(e)); }
     setBusy(false);
   };
 
@@ -128,6 +132,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
         <Side icon="sparkles" label="Beauty" on={panel === 'filters'} onPress={() => toggle('filters')} />
         <Side icon={mode === 'video' ? 'video' : 'mic'} label={mode === 'video' ? 'Video' : 'Audio'} on={panel === 'type'} onPress={() => toggle('type')} />
         <Side icon="grid" label="Layout" on={panel === 'layout'} onPress={() => toggle('layout')} />
+        <Side icon="coin" label={feeOn && Number(fee) > 0 ? `🪙 ${fee}` : 'Join fee'} on={panel === 'fee' || feeOn} onPress={() => toggle('fee')} />
         {bgAllowed && <Side icon="image" label="Background" on={panel === 'bg'} onPress={() => toggle('bg')} />}
         <Side icon="music" label={cat} on={panel === 'category'} onPress={() => toggle('category')} />
       </View>
@@ -145,6 +150,15 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
               </Pressable>
             ))}
           </ScrollView>
+        )}
+        {panel === 'fee' && (
+          <View style={{ backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 16, padding: 12, gap: 10 }}>
+            <Pressable accessibilityLabel="Toggle joining fee" onPress={() => setFeeOn((v) => !v)} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View><Text style={{ color: '#fff', fontWeight: '800' }}>Joining fee</Text><Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 11 }}>Viewers pay once to enter this live</Text></View>
+              <View style={{ width: 46, height: 26, borderRadius: 13, padding: 3, backgroundColor: feeOn ? colors.primary : 'rgba(255,255,255,0.25)', alignItems: feeOn ? 'flex-end' : 'flex-start' }}><View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' }} /></View>
+            </Pressable>
+            {feeOn && <TextInput value={fee} onChangeText={(t) => setFee(t.replace(/\D/g, '').slice(0, 7))} keyboardType="number-pad" placeholder="Coins to join" placeholderTextColor="rgba(255,255,255,0.5)" style={{ color: '#fff', height: 42, borderRadius: 12, paddingHorizontal: 12, backgroundColor: 'rgba(255,255,255,0.12)', fontWeight: '800' }} />}
+          </View>
         )}
         {panel === 'bg' && bgAllowed && <BgPicker value={bg} onPick={setLiveBg} />}
         {panel === 'category' && <Chips items={CATS.map((c) => ({ k: c, label: c }))} value={cat} onPick={setCat} />}

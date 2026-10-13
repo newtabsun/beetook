@@ -21,10 +21,11 @@ import { colors } from '../../theme';
 const OR = colors.primary;
 const BLUE = '#06b6d4';
 const AMBER = '#f59e0b';
-const STAKES = [0, 100, 500, 1000, 5000];
-const DURATIONS = [60, 120, 180];
+const STAKES = [500, 1000, 2000, 5000, 10000];
+const DURATIONS = [1, 3, 5, 10, 15, 30];
 const nameOf = (p?: MiniProfile | null) => p?.display_name || p?.username || 'Player';
 const secsLeft = (iso?: string | null, now = Date.now()) => (iso ? Math.max(0, Math.ceil((Date.parse(iso) - now) / 1000)) : 0);
+const mins = (t: number) => `${Math.round(t / 60)} min`;
 const mmss = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
 
 function useNow(ms = 250) {
@@ -40,9 +41,10 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
   const [list, setList] = useState<Candidate[] | null>(null);
   const [err, setErr] = useState('');
   const [pick, setPick] = useState<Candidate | null>(null);
-  const [stake, setStake] = useState(100);
+  const [stake, setStake] = useState(500);
   const [custom, setCustom] = useState('');
-  const [dur, setDur] = useState(60);
+  const [dur, setDur] = useState(1);
+  const [customDur, setCustomDur] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const { game: pending } = useGameSession(sent);
@@ -57,11 +59,14 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
   }, [q, me]);
 
   const amount = custom ? Math.max(0, Math.floor(Number(custom) || 0)) : stake;
+  const minutes = customDur ? Math.floor(Number(customDur) || 0) : dur;
+  const badDur = minutes < 1 || minutes > 60;
+  const low = amount < 500;
   const short = coins !== null && amount > coins;
   const send = async () => {
     if (!pick) return;
     setBusy(true);
-    try { setSent(await inviteToGame(game, pick.id, roomId, amount, dur)); } catch (e) { notify('Invite failed', friendlyError(e)); } finally { setBusy(false); }
+    try { setSent(await inviteToGame(game, pick.id, roomId, amount, minutes * 60)); } catch (e) { notify('Invite failed', friendlyError(e)); } finally { setBusy(false); }
   };
   useEffect(() => {
     if (!pending) return;
@@ -88,7 +93,7 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
           <View style={{ alignItems: 'center', paddingVertical: 24, gap: 10 }}>
             <VipAvatar userId={pick?.id} uri={pick?.avatar_url} name={nameOf(pick)} size={72} />
             <Text style={st.h}>Waiting for {nameOf(pick)}…</Text>
-            <Text style={st.sub}>Stake 🪙 {formatCoins(amount)} each · {mmss(dur)}</Text>
+            <Text style={st.sub}>Stake 🪙 {formatCoins(amount)} each · {minutes} min</Text>
             <View style={st.ring}><Text style={st.ringT}>{left || '…'}</Text></View>
             <Pressable onPress={() => { void cancelInvite(sent).catch(() => undefined); setSent(null); }} style={[st.btn, st.btnGhost]}><Text style={st.btnT}>Cancel invite</Text></Pressable>
           </View>
@@ -125,13 +130,16 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
 
             <Text style={st.label}>Stake per player · balance 🪙 {coins === null ? '…' : formatCoins(coins)}</Text>
             <View style={st.chips}>
-              {STAKES.map((v) => <Pressable key={v} onPress={() => { setStake(v); setCustom(''); }} style={[st.chip, !custom && stake === v && st.chipOn]}><Text style={[st.chipT, !custom && stake === v && { color: '#000' }]}>{v ? formatCoins(v) : 'Free'}</Text></Pressable>)}
-              <TextInput value={custom} onChangeText={(t) => setCustom(t.replace(/\D/g, '').slice(0, 7))} placeholder="Custom" keyboardType="number-pad" placeholderTextColor="rgba(255,255,255,0.4)" style={[st.chip, st.chipIn, !!custom && st.chipOn]} />
+              {STAKES.map((v) => <Pressable key={v} onPress={() => { setStake(v); setCustom(''); }} style={[st.chip, !custom && stake === v && st.chipOn]}><Text style={[st.chipT, !custom && stake === v && { color: '#000' }]}>{formatCoins(v)}</Text></Pressable>)}
+              <TextInput value={custom} onChangeText={(t) => setCustom(t.replace(/\D/g, '').slice(0, 7))} placeholder="Custom ≥500" keyboardType="number-pad" placeholderTextColor="rgba(255,255,255,0.4)" style={[st.chip, st.chipIn, !!custom && st.chipOn]} />
             </View>
             <Text style={st.label}>Duration</Text>
-            <View style={st.chips}>{DURATIONS.map((d) => <Pressable key={d} onPress={() => setDur(d)} style={[st.chip, dur === d && st.chipOn]}><Text style={[st.chipT, dur === d && { color: '#000' }]}>{mmss(d)}</Text></Pressable>)}</View>
+            <View style={st.chips}>{DURATIONS.map((d) => <Pressable key={d} onPress={() => { setDur(d); setCustomDur(''); }} style={[st.chip, !customDur && dur === d && st.chipOn]}><Text style={[st.chipT, !customDur && dur === d && { color: '#000' }]}>{d} min</Text></Pressable>)}
+              <TextInput value={customDur} onChangeText={(t) => setCustomDur(t.replace(/\D/g, '').slice(0, 2))} placeholder="1–60 min" keyboardType="number-pad" placeholderTextColor="rgba(255,255,255,0.4)" style={[st.chip, st.chipIn, !!customDur && st.chipOn]} /></View>
+            {low && <Text style={st.warn}>Minimum stake is 500 coins</Text>}
+            {badDur && <Text style={st.warn}>Duration must be 1 to 60 minutes</Text>}
             {short && <Text style={st.warn}>Not enough coins for this stake</Text>}
-            <Pressable disabled={!pick || short || busy} onPress={send} style={[st.btn, { backgroundColor: OR, marginTop: 12, opacity: !pick || short || busy ? 0.4 : 1 }]}>
+            <Pressable disabled={!pick || short || low || badDur || busy} onPress={send} style={[st.btn, { backgroundColor: OR, marginTop: 12, opacity: !pick || short || low || badDur || busy ? 0.4 : 1 }]}>
               {busy ? <ActivityIndicator color="#000" /> : <Text style={[st.btnT, { color: '#000' }]}>{pick ? `Challenge ${nameOf(pick)} · 🪙 ${formatCoins(amount)}` : 'Pick a player'}</Text>}
             </Pressable>
           </>
@@ -191,7 +199,7 @@ export function IncomingGameInvites({ userId }: { userId: string | null }) {
             <VipAvatar userId={inv.host_id} uri={host?.avatar_url} name={nameOf(host)} size={44} />
             <View><Text style={st.name}>{nameOf(host)}</Text><Text style={st.sub}>@{host?.username ?? 'user'} invites you to play live</Text></View>
           </View>
-          <View style={st.stakeBox}><Text style={st.stakeT}>🪙 {formatCoins(inv.stake)}</Text><Text style={st.sub}>stake each · winner gets 🪙 {formatCoins(inv.stake * 2)} · {mmss(inv.duration_s)}</Text></View>
+          <View style={st.stakeBox}><Text style={st.stakeT}>🪙 {formatCoins(inv.stake)}</Text><Text style={st.sub}>stake each · winner gets 🪙 {formatCoins(inv.stake * 2)} · {mins(inv.duration_s)}</Text></View>
           <View style={st.bar}><View style={[st.barFill, { width: `${(left / 30) * 100}%` }]} /></View>
           <Text style={st.sub}>{left}s to answer</Text>
           <Pressable disabled={busy} onPress={() => void answer(true)} style={[st.btn, { backgroundColor: OR, alignSelf: 'stretch', marginTop: 14 }]}>

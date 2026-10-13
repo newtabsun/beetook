@@ -184,6 +184,7 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
           <Pressable testID="live-featured" onPress={() => setOpen(featured)} style={[s.tile, { width: featuredSize, height: featuredSize, borderRadius: 24, marginBottom: 16 }]}>
             <Cover r={featured} /><View style={s.shade} />
             <Text style={s.live}>LIVE</Text>
+            {!!featured.join_fee && <Text style={s.fee}>🪙 {featured.join_fee}</Text>}
             <View style={s.meta}><Text style={[s.host, { fontSize: 15 }]}>{hostName(featured)}</Text><Text style={s.catLbl}>{featured.category}</Text></View>
           </Pressable>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
@@ -191,6 +192,7 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
               <Pressable key={r.id} onPress={() => setOpen(r)} style={[s.tile, { width: tileSize, height: tileSize, borderRadius: 16 }]}>
                 <Cover r={r} /><View style={s.shade} />
                 <Text style={s.live}>LIVE</Text>
+                {!!r.join_fee && <Text style={s.fee}>🪙 {r.join_fee}</Text>}
                 <View style={[s.meta, { left: 8, bottom: 8 }]}><Text style={[s.host, { fontSize: 12 }]} numberOfLines={2}>{hostName(r)}</Text><Text style={[s.catLbl, { fontSize: 10 }]}>{r.category}</Text></View>
               </Pressable>
             ))}
@@ -205,6 +207,7 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
 }
 
 const s = StyleSheet.create({
+  fee: { position: 'absolute', top: 10, right: 10, color: '#000', backgroundColor: '#FFD700', fontWeight: '900', fontSize: 11, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99, overflow: 'hidden' },
   page: { flex: 1, backgroundColor: '#000' },
   pageHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16 },
   closeBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },

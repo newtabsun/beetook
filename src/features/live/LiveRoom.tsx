@@ -23,7 +23,7 @@ import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
 import { useKeyboardHeight } from '../../components/KeyboardInset';
 import { GameInviteSheet, LiveGameStage } from '../games/LiveGame';
-import { PLAYABLE, setHostingRoom, useRoomGame } from '../../lib/games';
+import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '../../lib/games';
 import { useCameraPermissions } from 'expo-camera';
 import { BeautyCamera } from '../../../modules/gpupixel-camera';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
@@ -151,6 +151,9 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const { game: roomGame, dismiss: dismissGame } = useRoomGame(room.id);
   const inGame = !!roomGame && (roomGame.status === 'active' || roomGame.status === 'finished');
   const forfeitRef = useRef<(() => void) | null>(null);
+  const [gate, setGate] = useState<{ fee: number; paid: boolean } | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [earn, setEarn] = useState({ game: 0, joining: 0 });
   const [summary, setSummary] = useState<null | { secs: number }>(null);
   const [friends, setFriends] = useState<MiniProfile[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
@@ -363,6 +366,9 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     } catch (e) { notify('Error', friendlyError(e)); }
   };
   useEffect(() => { if (!isHost) return; setHostingRoom(room.id); return () => setHostingRoom(null); }, [isHost, room.id]);
+  useEffect(() => { if (!me || isHost) return; void liveJoin(room.id, false).then(setGate).catch(() => setGate({ fee: 0, paid: true })); }, [me, isHost, room.id]);
+  useEffect(() => { if (summary && isHost) void liveEarnings(room.id).then(setEarn).catch(() => undefined); }, [summary, isHost, room.id]);
+  const payJoin = async () => { setPaying(true); try { setGate(await liveJoin(room.id, true)); } catch (e) { notify('Could not join', friendlyError(e)); } finally { setPaying(false); } };
   const leave = () => { forfeitRef.current?.(); if (onSeat) void patchSeat(room.id, seats[mySeat].idx, { user_id: null }).catch(() => undefined); onClose(); };
   const setRoom = (patch: Partial<LiveRoomState>, msg?: string) => void run(updateRoom(room.id, patch), msg);
 
@@ -550,7 +556,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         <Text style={[s.h, { fontSize: 20, marginTop: 8 }]}>Live ended</Text>
         <Text style={s.muted}>Duration {Math.floor(summary.secs / 60)}m {String(summary.secs % 60).padStart(2, '0')}s</Text>
         <View style={s.stats}>
-          {[['Peak viewers', formatNum(peak)], ['Likes', formatNum(likes)], ['Gifts', formatNum(gifts.reduce((a, g) => a + g.qty, 0))], ['Guests on seats', String(seats.filter((q) => q.idx > 0 && q.user_id).length)], ['Game earning', '0'], ['Joining income', '0']].map(([k, v]) => (
+          {[['Peak viewers', formatNum(peak)], ['Likes', formatNum(likes)], ['Gifts', formatNum(gifts.reduce((a, g) => a + g.qty, 0))], ['Guests on seats', String(seats.filter((q) => q.idx > 0 && q.user_id).length)], ['Game earning', formatNum(earn.game)], ['Joining income', formatNum(earn.joining)]].map(([k, v]) => (
             <View key={k} style={s.stat}><Text style={s.statV}>{v}</Text><Text style={s.rowS}>{k}</Text></View>
           ))}
         </View>
@@ -559,6 +565,21 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     );
   }
 
+  if (gate && !gate.paid && !isHost) return (
+    <View style={[s.root, { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }]}>
+      {room.cover_url && <Image source={{ uri: room.cover_url }} style={[StyleSheet.absoluteFill, { opacity: 0.35 }]} blurRadius={12} />}
+      <Pressable accessibilityLabel="Leave live" onPress={onClose} style={[s.xBtn, { position: 'absolute', top: 48, right: 16 }]}><Icon name="x" size={18} /></Pressable>
+      <View style={{ width: '100%', maxWidth: 340, alignItems: 'center', backgroundColor: 'rgba(20,20,28,0.92)', borderRadius: 24, padding: 22, borderWidth: 1, borderColor: 'rgba(255,215,0,0.45)' }}>
+        <Avatar p={host} size={64} />
+        <Text style={[s.h, { fontSize: 18, marginTop: 10 }]}>{hostName}</Text>
+        <Text style={[s.muted, { textAlign: 'center' }]} numberOfLines={2}>{room.title}</Text>
+        <Text style={{ color: '#FFD700', fontSize: 26, fontWeight: '900', marginTop: 14 }}>🪙 {formatNum(gate.fee)}</Text>
+        <Text style={s.rowS}>One-time entry for this live</Text>
+        <Pressable disabled={paying} onPress={() => void payJoin()} style={[s.btn, { backgroundColor: OR, alignSelf: 'stretch', flex: 0, height: 48, marginTop: 18, opacity: paying ? 0.6 : 1 }]}><Text style={[s.btnW, { color: '#000' }]}>{paying ? 'Joining…' : 'Pay & join'}</Text></Pressable>
+        <Pressable onPress={onClose} style={[s.btn, { alignSelf: 'stretch', flex: 0, height: 44, marginTop: 8, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Text style={s.btnW}>Not now</Text></Pressable>
+      </View>
+    </View>
+  );
   const bgAllowed = seated || mode === 'audio';
   const bgKey = state && state.bg !== undefined ? state.bg : room.bg;
   const fsGuests = !seated ? seats.filter((q) => q.idx >= 1 && q.idx <= 8 && q.user_id).map((q) => q.idx) : [];

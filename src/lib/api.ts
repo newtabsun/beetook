@@ -23,7 +23,7 @@ export interface Post {
   liked?: boolean; saved?: boolean; pinned?: boolean;
 }
 export interface Comment { id: string; body: string; body_html?: string | null; parent_id?: string | null; reply_to_user?: string | null; created_at: string; user_id: string; author?: { username: string | null; avatar_url?: string | null } | null }
-export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2' | 'seats3'; bg?: string | null; host?: { display_name: string | null; username: string | null } | null }
+export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2' | 'seats3'; bg?: string | null; join_fee?: number; host?: { display_name: string | null; username: string | null } | null }
 
 export function formatNum(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
@@ -407,10 +407,10 @@ export async function fetchLiveRooms(category: string): Promise<LiveRoom[]> {
   const withA = await attachAuthors(rows.map((r) => ({ ...r, user_id: r.host_id })));
   return withA.map((r) => ({ ...r, host: r.author }));
 }
-export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen', bg: string | null = null): Promise<LiveRoom> {
+export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen', bg: string | null = null, joinFee = 0): Promise<LiveRoom> {
   const me = await uid();
   const cover_url = cover ? (/^https?:\/\//.test(cover) ? cover : await uploadMedia(cover, 'photo', PHOTO_MAX.cover)) : null;
-  const row: Record<string, unknown> = { host_id: me, title: title.trim(), category, cover_url, mode, layout };
+  const row: Record<string, unknown> = { host_id: me, title: title.trim(), category, cover_url, mode, layout, ...(joinFee > 0 ? { join_fee: Math.floor(joinFee) } : {}) };
   let res = await supabase.from(T.live).insert(bg ? { ...row, bg } : row).select().single();
   if (bg && res.error && /\bbg\b/.test(res.error.message)) res = await supabase.from(T.live).insert(row).select().single();
   return must(res) as LiveRoom;
