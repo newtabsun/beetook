@@ -8,6 +8,7 @@ import { useAudible } from '../../lib/media';
 import { lowQuality, markDataSaverNoticeSeen, useDataSaver, useDataSaverNoticeSeen, whenGood } from '../../lib/network';
 import { isCacheable, markPlayed } from '../../lib/offline';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
+import { colors } from '../../theme';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
 import { DEFAULT_THEME_ID, editedTime, segJump, type MediaEdit } from './edit';
 import { EditedFrame } from './EditTools';
@@ -299,7 +300,7 @@ export function EditedVideo(props: VideoProps) {
       <VideoImpl key={`${uri}#${nonce}`} {...base} uri={uri} onProgress={onProgress} onPaused={onPaused} />
       {feed && (buffering || stalled) && !userPaused.current && (
         <View testID="video-spinner" pointerEvents="none" style={s.spin}>
-          <ActivityIndicator size="small" color="#fff" />
+          <ActivityIndicator size="small" color={colors.primary} />
         </View>
       )}
     </View>
