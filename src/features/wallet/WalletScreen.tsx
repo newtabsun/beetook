@@ -37,7 +37,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    try { setTxns(await walletHistory()); } catch (e) { setTxns([]); notify('Could not load transactions', friendlyError(e)); }
+    try { setTxns([...new Map((await walletHistory()).map((t) => [t.id, t])).values()]); } catch (e) { setTxns([]); notify('Could not load transactions', friendlyError(e)); }
   }, []);
   useEffect(() => { void load(); loadSettings().then(setSettings).catch(() => undefined); }, [load]);
 
