@@ -22,7 +22,8 @@ import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
 import { useKeyboardHeight } from '../../components/KeyboardInset';
-import { CarRacingScreen } from '../games/CarRacingScreen';
+import { GameInviteSheet, LiveGameStage } from '../games/LiveGame';
+import { PLAYABLE, setHostingRoom, useRoomGame } from '../../lib/games';
 import { useCameraPermissions } from 'expo-camera';
 import { BeautyCamera } from '../../../modules/gpupixel-camera';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
@@ -146,7 +147,10 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const [giftQty, setGiftQty] = useState(1);
   const [hearts, setHearts] = useState<{ id: number; x: number; y: number }[]>([]);
   const [liked, setLiked] = useState(false);
-  const [racing, setRacing] = useState(false);
+  const [inviteGame, setInviteGame] = useState<string | null>(null);
+  const { game: roomGame, dismiss: dismissGame } = useRoomGame(room.id);
+  const inGame = !!roomGame && (roomGame.status === 'active' || roomGame.status === 'finished');
+  const forfeitRef = useRef<(() => void) | null>(null);
   const [summary, setSummary] = useState<null | { secs: number }>(null);
   const [friends, setFriends] = useState<MiniProfile[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
@@ -351,18 +355,20 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     }).catch((e) => notify('Gift failed', friendlyError(e)));
   };
   const endLive = async () => {
-    setSheet(null); setPanel(null);
+    setSheet(null); setPanel(null); forfeitRef.current?.();
     try {
       await updateRoom(room.id, { peak_viewers: Math.max(state?.peak_viewers ?? 0, count) });
       await endLiveRoom(room.id);
       setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) });
     } catch (e) { notify('Error', friendlyError(e)); }
   };
-  const leave = () => { if (onSeat) void patchSeat(room.id, seats[mySeat].idx, { user_id: null }).catch(() => undefined); onClose(); };
+  useEffect(() => { if (!isHost) return; setHostingRoom(room.id); return () => setHostingRoom(null); }, [isHost, room.id]);
+  const leave = () => { forfeitRef.current?.(); if (onSeat) void patchSeat(room.id, seats[mySeat].idx, { user_id: null }).catch(() => undefined); onClose(); };
   const setRoom = (patch: Partial<LiveRoomState>, msg?: string) => void run(updateRoom(room.id, patch), msg);
 
   const onSeatTap = (idx: number) => {
     const x = seats.find((q) => q.idx === idx); if (!x) return;
+    if (inGame) return notify('Seats are closed during the game');
     if (isHost && moveFrom !== null) {
       if (moveFrom !== idx && idx !== 0) {
         const a = seats.find((q) => q.idx === moveFrom)!;
@@ -535,7 +541,6 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
 
   const openShare = () => { setPanel('share'); void fetchFriends().then(setFriends).catch(() => setFriends([])); };
 
-  if (racing) return <CarRacingScreen onClose={() => setRacing(false)} />;
   if (summary) {
     const peak = Math.max(state?.peak_viewers ?? 0, count, 1);
     return (
@@ -604,7 +609,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       </View>
 
       {/* stage */}
-      {seated ? (
+      {inGame ? null : seated ? (
         <View style={{ marginTop: 12, paddingHorizontal: 4 }}>
           {room.layout === 'seats3' ? (
             <View style={{ gap: 4 }}>
@@ -629,7 +634,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 }}><Text style={[s.hostN, { fontSize: 14 }]}>{hostName}</Text><VipTag id={host?.id} /></View>
         </View>
       ) : null}
-      {!seated && (state?.fs_split
+      {inGame && roomGame && <LiveGameStage key={roomGame.id} game={roomGame} me={me} onDone={dismissGame} onForfeitRef={forfeitRef} />}
+      {!seated && !inGame && (state?.fs_split
         ? <>{col(fsGuests.filter((_, k) => k % 2 === 1), 'left')}{col(fsGuests.filter((_, k) => k % 2 === 0), 'right')}</>
         : col(fsGuests, 'right'))}
 
@@ -680,13 +686,13 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
                 <Pressable disabled={requested} onPress={requestSeat} style={[s.btn, { height: 40, backgroundColor: 'rgba(255,255,255,0.1)', opacity: requested ? 0.4 : 1 }]}><Text style={s.btnW}>{requested ? 'Request sent' : 'Ask the host'}</Text></Pressable>
               </View>
             ))}
-            {panel === 'game' && (
+            {panel === 'game' && isHost && (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {LIVE_GAMES.map((g) => (
-                  <Pressable key={g.name} onPress={() => (g.name === 'Car Racing' ? (setPanel(null), setRacing(true)) : notify(`${g.name} — Coming soon`))} style={s.game}>
+                  <Pressable key={g.name} onPress={() => (PLAYABLE.has(g.key) ? (inGame ? notify('A game is already running') : (setPanel(null), setInviteGame(g.key))) : notify(`${g.name} — Coming soon`))} style={s.game}>
                     <SvgXml xml={GAME_SVG[g.key]} width={44} height={44} />
                     <Text style={s.gameT}>{g.name}</Text>
-                    <View style={[s.tag, g.name === 'Car Racing' ? { backgroundColor: RED } : { backgroundColor: 'rgba(255,165,0,0.2)' }]}><Text style={[s.tagT, g.name !== 'Car Racing' && { color: OR }]}>{g.name === 'Car Racing' ? 'Play' : 'Coming soon'}</Text></View>
+                    <View style={[s.tag, PLAYABLE.has(g.key) ? { backgroundColor: RED } : { backgroundColor: 'rgba(255,165,0,0.2)' }]}><Text style={[s.tagT, !PLAYABLE.has(g.key) && { color: OR }]}>{PLAYABLE.has(g.key) ? 'Challenge' : 'Coming soon'}</Text></View>
                   </Pressable>
                 ))}
               </View>
@@ -749,13 +755,14 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           {hasMic && <Action icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mute microphone' : 'Unmute microphone'} danger={!micOn} onPress={() => (onSeat ? setMyMic(!micOn) : notify('Microphone'))} />}
           {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
           <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />
-          <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />
+          {isHost && <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />}
           {!isHost && <Action icon="heart" label={liked ? 'Unlike' : 'Like'} fill={liked ? '#FF2D55' : undefined} onPress={() => { setLiked((l) => !l); if (!liked) like(180, 320); }} />}
           <Action icon="more" label="More" onPress={() => setSheet({ kind: 'more' })} />
         </View>)}
         {!giftsOn && !kbd && <Text style={[s.hint, { marginTop: 6 }]}>Gifts are disabled</Text>}
       </View>
       {renderSheet()}
+      {inviteGame && isHost && <GameInviteSheet game={inviteGame} roomId={room.id} me={me} onClose={() => setInviteGame(null)} />}
     </View>
   );
 }

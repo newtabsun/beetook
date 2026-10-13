@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { setInboxNavigator } from './src/lib/inboxNav';
 import { setLiveNavigator, startPresence } from './src/lib/presence';
 import { LiveRoomView } from './src/features/live/LiveRoom';
+import { IncomingGameInvites } from './src/features/games/LiveGame';
 import type { LiveRoom } from './src/lib/api';
 import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -111,6 +112,7 @@ function Main({ userId }: { userId: string }) {
         {body}
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
         <DownloadOverlay />
+        <IncomingGameInvites userId={userId || null} />
       </View>
       {!kbOpen && !liveRoom && !notesOpen && !sub && !viewUser && !sound && !(tab === 'live' && liveFull) && (
         <BottomNav tab={tab} onTab={(t) => { if (t === 'post') { setDuetSrc(null); setCaptured(null); return setCreateOpen(true); } if (t === 'live') setLiveCreate(0); setCaptured(null); setChatReturn(null); setTab(t); }} />
