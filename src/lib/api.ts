@@ -4,7 +4,9 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
-import { compressVideo, renderSlideshow, renderVideo } from '../../modules/media-compress';
+import { compressVideo, compressVideoLow, renderSlideshow, renderVideo } from '../../modules/media-compress';
+import { withRetry } from './retry';
+import { colorSpecOf } from '../features/editor/motion';
 
 export const PAGE = 8;
 
@@ -135,19 +137,7 @@ const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
 const TUS_CHUNK = 5 * 1024 * 1024;
 export const streamHls = (uid: string) => `https://videodelivery.net/${uid}/manifest/video.m3u8`;
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-/** Retries a network step with backoff (2 s, 4 s, 8 s). Validation errors are not retried. */
-export async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
-  let last: unknown;
-  for (let i = 0; i < tries; i++) {
-    try { return await fn(); } catch (e) {
-      last = e;
-      if (/1 GB|empty|10 minutes|1080p/.test((e as Error)?.message ?? '')) throw e;
-      if (i < tries - 1) await sleep(2000 * 2 ** i);
-    }
-  }
-  throw last;
-}
+export { withRetry };
 
 /** Direct upload to Cloudflare Stream (resumable tus, chunked, retried). Returns the Stream uid. */
 export async function uploadToStream(uri: string, onFrac?: (f: number) => void): Promise<string> {
@@ -211,7 +201,11 @@ export async function uploadMedia(uri: string, kind: 'photo' | 'video'): Promise
   const me = await uid();
   let local = uri; let ext = 'jpg'; let type = 'image/jpeg';
   if (kind === 'photo') {
-    const img = await ImageManipulator.ImageManipulator.manipulate(uri).resize({ width: 1080 }).renderAsync();
+    // Longest side ≤ 1080 px (portrait photos were previously only limited by width), JPEG 72%.
+    const orig = await ImageManipulator.ImageManipulator.manipulate(uri).renderAsync();
+    const ctx = ImageManipulator.ImageManipulator.manipulate(uri);
+    if (Math.max(orig.width, orig.height) > 1080) ctx.resize(orig.width >= orig.height ? { width: 1080 } : { height: 1080 });
+    const img = await ctx.renderAsync();
     local = (await img.saveAsync({ compress: 0.72, format: ImageManipulator.SaveFormat.JPEG })).uri;
   }
   const res = await fetch(local);
@@ -249,11 +243,14 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   const media_urls: string[] = [];
   let stream_uid: string | null = null;
   let baked = false;
+  /** Set when the video went to Storage (no Stream ABR): a low-bitrate copy is uploaded too. */
+  let lowSrc: string | null = null;
   for (const s of p.sources) {
     if (p.kind === 'video' && mode === 'publish' && !/^https?:/.test(s)) {
       // Android: on-device Media3 mux of segments/speed/sound into one MP4 (falls back to compression only).
       const e = p.edit;
-      const color = null;
+      // Filter + brightness/contrast/saturation are baked into the uploaded file (Android render).
+      const color = e ? colorSpecOf(e.filter, { brightness: e.brightness, contrast: e.contrast, saturation: e.saturation }) : null;
       const beauty = 0;
       const skin = null;
       const needsMux = !!e && !e.duet && (!!color || !!skin || beauty > 0 || !!e.segments?.length || e.trimStart || e.trimEnd || (e.speed && e.speed !== 1) || !!e.soundUrl || e.muted);
@@ -266,7 +263,7 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
       const small = muxed ?? await compressVideo(s);
       const base = done;
       try { stream_uid = await uploadToStream(small, (f) => onProgress?.(base + f * 0.98, total)); media_urls.push(streamHls(stream_uid)); }
-      catch (e) { if (/1 GB|10 minutes|1080p/.test((e as Error).message)) throw e; media_urls.push(await uploadMedia(small, 'video')); }
+      catch (e) { if (/1 GB|10 minutes|1080p/.test((e as Error).message)) throw e; media_urls.push(await uploadMedia(small, 'video')); lowSrc = small; }
     } else media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video'));
     tick();
   }
@@ -289,6 +286,13 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
     } catch { /* download falls back to the on-device path */ }
   }
   if (baked && stream_uid && edit) edit = { ...edit, dlUid: stream_uid };
+  // Storage videos have no adaptive streams: add a ~700 kbps copy for weak networks / Data Saver. Never blocks posting.
+  if (lowSrc) {
+    try {
+      const low = await compressVideoLow(lowSrc);
+      if (low !== lowSrc) edit = { ...(edit ?? {}), lowUrl: await uploadMedia(low, 'video') };
+    } catch { /* optional */ }
+  }
   // Photo posts: small ~480px previews so slow networks show a quick (soft) picture first. Never blocks posting.
   if (mode === 'publish' && p.kind === 'photos') {
     try {

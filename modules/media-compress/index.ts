@@ -45,6 +45,12 @@ export async function compressVideo(uri: string): Promise<string> {
   try { return await native.compress(uri, 2_500_000); } catch { return uri; }
 }
 
+/** Android-only low-bitrate copy (~700 kbps) for weak networks. Returns the original URI on failure. */
+export async function compressVideoLow(uri: string): Promise<string> {
+  if (!native) return uri;
+  try { return await native.compress(uri, 700_000); } catch { return uri; }
+}
+
 /** Android-only on-device mux (segments + speed + sound → one MP4). Returns null when unavailable or failed. */
 export async function renderVideo(uri: string, spec: RenderSpec): Promise<string | null> {
   if (!native?.render) return null;

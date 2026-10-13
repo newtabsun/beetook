@@ -54,6 +54,8 @@ export interface MediaEdit {
   dlUid?: string;
   /** Photo posts: ~480px previews (same order as sources), shown first on slow networks. */
   thumbs?: string[];
+  /** Low-bitrate copy of a Storage (non-Stream) video, used on weak networks and with Data Saver. */
+  lowUrl?: string;
   soundTitle?: string;
   /** Seconds of the sound used (= recorded video length); playback stops the sound here. */
   soundDuration?: number;

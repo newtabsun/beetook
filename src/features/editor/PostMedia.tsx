@@ -2,10 +2,11 @@
 import { useAudioPlayer } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { createElement, useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
 import { lowQuality, useDataSaver, useNetwork, whenGood } from '../../lib/network';
+import { hasPlayed, isCacheable, markPlayed, setDownloadedOnly } from '../../lib/offline';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
 import { DEFAULT_THEME_ID, editedTime, segJump, type MediaEdit } from './edit';
@@ -227,7 +228,7 @@ export function EditedVideo(props: VideoProps) {
   const feed = props.width > 120 && !props.editable && !props.silent;
   const saver = useDataSaver();
   const net = useNetwork();
-  const low = lowQuality(props.uri);
+  const low = lowQuality(props.uri) ?? props.edit?.lowUrl ?? null;
   const [forceLow, setForceLow] = useState(false);
   const [posterOnly, setPosterOnly] = useState(false);
   const [tapped, setTapped] = useState(false);
@@ -257,7 +258,7 @@ export function EditedVideo(props: VideoProps) {
   useEffect(() => { if (feed && stalled && !net.online) setWaiting(true); }, [feed, stalled, net.online]);
 
   const onProgress = (now: number, dur: number) => {
-    if (now !== last.current.t) { last.current = { t: now, at: Date.now() }; if (stalled) setStalled(false); }
+    if (now !== last.current.t) { last.current = { t: now, at: Date.now() }; if (stalled) setStalled(false); if (now > 1) markPlayed(uri); }
     props.onProgress?.(now, dur);
   };
   const onPaused = (pz: boolean) => { userPaused.current = pz; last.current.at = Date.now(); props.onPaused?.(pz); };
@@ -287,6 +288,7 @@ export function EditedVideo(props: VideoProps) {
             <StallBtn label="Try again" onPress={retry} />
             {!!poster && <StallBtn label="Show cover only" onPress={() => { setPosterOnly(true); setStalled(false); }} />}
             <StallBtn label={waiting ? 'Waiting for connection…' : 'Play when connected'} onPress={() => setWaiting(true)} />
+            {hasPlayed() && <StallBtn label="Watch downloaded videos" onPress={() => { setStalled(false); setDownloadedOnly(true); }} />}
           </View>
         </View>
       )}
@@ -355,6 +357,29 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
   );
 }
 
+/** Warms up the first seconds of an upcoming video without playing it (no sound, not shown).
+ * Native: a paused player buffers the start (MP4s go to the disk cache). Web: fetches the first ~1 MB. */
+export function VideoPreloader({ uri }: { uri: string }) {
+  if (Platform.OS === 'web') return <WebPreload uri={uri} />;
+  return <NativePreload uri={uri} />;
+}
+function WebPreload({ uri }: { uri: string }) {
+  useEffect(() => {
+    const ctl = new AbortController();
+    void fetch(uri, { headers: isCacheable(uri) ? { Range: 'bytes=0-1048575' } : {}, signal: ctl.signal }).catch(() => undefined);
+    return () => ctl.abort();
+  }, [uri]);
+  return null;
+}
+function NativePreload({ uri }: { uri: string }) {
+  const player = useVideoPlayer(/\.m3u8/.test(uri) ? uri : { uri, useCaching: true }, (p) => {
+    p.muted = true;
+    try { p.bufferOptions = { preferredForwardBufferDuration: 4, minBufferForPlayback: 1, waitsToMinimizeStalling: true }; } catch { /* unsupported */ }
+  });
+  useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
+  return null;
+}
+
 export function PostMedia({ kind, sources, edit, width, height, active = true, poster }: {
   kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean; poster?: string | null;
 }) {
@@ -365,21 +390,24 @@ export function PostMedia({ kind, sources, edit, width, height, active = true, p
 /** Photo post: every photo through the chosen theme with its soundtrack on one shared timeline
  * (photos × seconds). Tap = pause/play, bottom bar drag = seek — same controls as real videos. */
 /** Shows the small previews first, then swaps to the full photos once they are downloaded. */
-function useProgressivePhotos(sources: string[], thumbs?: string[]): string[] {
+function useProgressivePhotos(sources: string[], thumbs?: string[]): { list: string[]; loading: boolean } {
   const hasThumbs = !!thumbs && thumbs.length === sources.length;
-  const [ready, setReady] = useState(!hasThumbs);
+  const remote = sources.some((u) => /^https?:/.test(u));
+  const [ready, setReady] = useState(!remote);
   useEffect(() => {
-    if (!hasThumbs) { setReady(true); return undefined; }
+    if (!remote) { setReady(true); return undefined; }
     let dead = false;
     setReady(false);
-    void Promise.all(sources.map((u) => Image.prefetch(u).catch(() => false))).then(() => { if (!dead) setReady(true); });
+    // Only the first photo blocks the placeholder; the rest load in the background.
+    void Promise.all(sources.slice(0, hasThumbs ? sources.length : 1).map((u) => Image.prefetch(u).catch(() => false))).then(() => { if (!dead) setReady(true); });
     return () => { dead = true; };
-  }, [sources, hasThumbs]);
-  return ready || !hasThumbs ? sources : thumbs!;
+  }, [sources, hasThumbs, remote]);
+  if (ready) return { list: sources, loading: false };
+  return hasThumbs ? { list: thumbs!, loading: false } : { list: sources, loading: true };
 }
 
 function PhotoSlideshow({ sources: full, edit, width, height, active }: { sources: string[]; edit?: MediaEdit; width: number; height: number; active: boolean }) {
-  const sources = useProgressivePhotos(full, edit?.thumbs);
+  const { list: sources, loading } = useProgressivePhotos(full, edit?.thumbs);
   const url = edit?.soundUrl && /^https?:/.test(edit.soundUrl) ? edit.soundUrl : null;
   const audible = useAudible(!!url && active);
   const [soundOn, setSoundOn] = useSound();
@@ -426,6 +454,12 @@ function PhotoSlideshow({ sources: full, edit, width, height, active }: { source
       )}
     </>) : undefined}>
       <Theme105Stage sources={sources} themeId={edit?.themeId ?? DEFAULT_THEME_ID} seconds={edit?.seconds ?? 2} width={w} playing={run} clock={clock} />
+      {loading && (
+        <View testID="photo-loading" pointerEvents="none" style={[StyleSheet.absoluteFill, s.photoWait]}>
+          <ActivityIndicator color="#FFA500" />
+          <Text style={s.photoWaitT}>Loading photo…</Text>
+        </View>
+      )}
     </EditedFrame>
   );
 }
@@ -436,6 +470,8 @@ const s = StyleSheet.create({
   track: { height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)', overflow: 'hidden' },
   fill: { height: '100%', backgroundColor: '#fff' },
   time: { position: 'absolute', bottom: 18, alignSelf: 'center', color: '#fff', fontWeight: '800', fontSize: 15, textShadowColor: '#000', textShadowRadius: 4 },
+  photoWait: { backgroundColor: '#1a1a1a', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  photoWaitT: { color: 'rgba(255,255,255,0.7)', fontWeight: '700', fontSize: 12 },
   hint: { color: '#fff', fontWeight: '800', fontSize: 13, marginTop: 84, textShadowColor: '#000', textShadowRadius: 4 },
   toast: { position: 'absolute', top: 104, left: 16, right: 16, backgroundColor: 'rgba(255,165,0,0.92)', borderRadius: 12, padding: 8 },
   toastT: { color: '#000', fontWeight: '800', fontSize: 12, textAlign: 'center' },

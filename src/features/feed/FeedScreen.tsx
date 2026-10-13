@@ -11,7 +11,9 @@ import { loadFollowing, useFollowingIds, useIsFollowing } from '../../lib/follow
 import { FeedCaption } from '../../components/FeedCaption';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
-import { PostMedia } from '../editor/PostMedia';
+import { PostMedia, VideoPreloader } from '../editor/PostMedia';
+import { useDataSaver, useNetwork } from '../../lib/network';
+import { isPlayed, setDownloadedOnly, useDownloadedOnly } from '../../lib/offline';
 import { Icon } from '../../components/Icons';
 import { MarketScreen } from '../social/MarketScreen';
 import { FullscreenPlayer } from './FullscreenPlayer';
@@ -233,12 +235,22 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const [err, setErr] = useState('');
   const [tab, setTab] = useState<FeedTab>('For You');
   const following = useFollowingIds();
-  const shown = tab === 'Following' ? items.filter((x) => following.has(x.user_id)) : items;
+  const net = useNetwork();
+  const saver = useDataSaver();
+  const downloadedOnly = useDownloadedOnly();
+  const base = tab === 'Following' ? items.filter((x) => following.has(x.user_id)) : items;
+  const shown = downloadedOnly ? base.filter((x) => x.kind === 'video' && isPlayed(x.media_urls[0])) : base;
+  // Back online → leave "downloaded only" mode automatically.
+  useEffect(() => { if (downloadedOnly && net.online && !net.slow) setDownloadedOnly(false); }, [downloadedOnly, net.online, net.slow]);
+  const cur = Math.max(0, shown.findIndex((x) => x.id === activeId));
   // Prefetch covers of the next 2 posts so a poster is shown instantly (no black screen).
   useEffect(() => {
-    const i = Math.max(0, shown.findIndex((x) => x.id === activeId));
-    shown.slice(i + 1, i + 3).forEach((x) => { if (x.thumbnail_url) void Image.prefetch(x.thumbnail_url).catch(() => undefined); });
-  }, [activeId, shown]);
+    shown.slice(cur + 1, cur + 3).forEach((x) => { if (x.thumbnail_url) void Image.prefetch(x.thumbnail_url).catch(() => undefined); });
+  }, [cur, shown]);
+  // Warm up the first seconds of the next 2 videos (skipped offline, on slow networks and with Data Saver).
+  const preload = net.online && !net.slow && !saver && visible && tab !== 'Market'
+    ? shown.slice(cur + 1, cur + 3).filter((x) => x.kind === 'video' && x.media_urls[0]).map((x) => (x.edit?.lowUrl && net.slow ? x.edit.lowUrl : x.media_urls[0]))
+    : [];
 
   const load = useCallback(async (reset: boolean) => {
     try {
@@ -275,7 +287,13 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
           <Text style={s.endS}>{tab === 'Following' ? 'Follow creators to see their reels here.' : 'Be the first to post a Bee Took reel.'}</Text>
         </View>
       )}
+      {preload.map((u) => <VideoPreloader key={u} uri={u} />)}
       <NetworkBanner top={60} />
+      {downloadedOnly && (
+        <Pressable testID="downloaded-only" onPress={() => setDownloadedOnly(false)} style={s.dlBar}>
+          <Text style={s.dlT}>Showing videos saved on this phone ({shown.length}) · Tap to show all</Text>
+        </Pressable>
+      )}
       {tab === 'Market' && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', paddingTop: 56 }]}><MarketScreen embedded onBack={() => setTab('For You')} /></View>}
       <View style={s.header}>
         <View style={s.brand}>
@@ -296,6 +314,8 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
 }
 
 const s = StyleSheet.create({
+  dlBar: { position: 'absolute', top: 104, left: 12, right: 12, backgroundColor: 'rgba(63,169,255,0.92)', borderRadius: 12, padding: 8, zIndex: 40 },
+  dlT: { color: '#fff', fontWeight: '800', fontSize: 12, textAlign: 'center' },
   duetT: { color: '#E9D5FF', fontWeight: '800', fontSize: 13, marginBottom: 2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 20 },
   err: { color: '#E53935', textAlign: 'center' },
