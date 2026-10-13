@@ -5,6 +5,7 @@ import { createElement, useEffect, useRef, useState, type ComponentProps } from 
 import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
+import { lowQuality, useDataSaver, useNetwork, whenGood } from '../../lib/network';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
 import { DEFAULT_THEME_ID, editedTime, segJump, type MediaEdit } from './edit';
@@ -64,7 +65,7 @@ function Controls({ width, now, dur, paused, onToggle, onSeek, tap }: { width: n
 }
 
 /** Web: native <video> element; a rAF loop enforces trim, speed ramps and feeds time to timed FX/overlays. */
-function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo }: VideoProps) {
+function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster }: VideoProps) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const ref = useRef<HTMLVideoElement | null>(null);
@@ -129,7 +130,7 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
         </Pressable>
       )}
     </>}>
-      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, crossOrigin: /^https?:/.test(uri) ? 'anonymous' : undefined, autoPlay: true, muted: true, loop: true, playsInline: true, preload: 'auto', onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'cover', background: '#000', display: 'block' } })}
+      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, crossOrigin: /^https?:/.test(uri) ? 'anonymous' : undefined, autoPlay: true, muted: true, loop: true, playsInline: true, preload: 'auto', poster: poster ?? undefined, onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'cover', background: '#000', display: 'block' } })}
     </EditedFrame>
   );
 }
@@ -141,7 +142,7 @@ function SoundVideo(props: VideoProps & { soundUrl: string }) {
   const [soundOn] = useSound(props.sound);
   const last = useRef(-1);
   const userPaused = useRef(false);
-  const onPaused = (p: boolean) => { userPaused.current = p; if (p) { try { audio.pause(); } catch { /* released */ } } };
+  const onPaused = (p: boolean) => { userPaused.current = p; props.onPaused?.(p); if (p) { try { audio.pause(); } catch { /* released */ } } };
   useEffect(() => { audio.loop = false; audio.muted = !soundOn; }, [audio, soundOn]);
   useEffect(() => () => { try { audio.pause(); } catch { /* released */ } }, [audio]);
   useEffect(() => { if (props.active === false) { try { audio.pause(); } catch { /* released */ } } }, [audio, props.active]);
@@ -190,7 +191,7 @@ function MixVideo(props: VideoProps & { soundUrl: string }) {
     if (cur >= 0 && Math.abs(cur - target) > 0.8) audio.seek(target);
   };
   const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
-  return <Impl {...props} onProgress={sync} onPaused={setUserPaused} />;
+  return <Impl {...props} onProgress={sync} onPaused={(pz) => { setUserPaused(pz); props.onPaused?.(pz); }} />;
 }
 
 /** Duet: recorded video (muted) + original video overlay that carries the only audio, both on one clock. */
@@ -202,22 +203,99 @@ function DuetVideo(props: VideoProps & { duet: DuetEdit }) {
   const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
   return (
     <View style={{ width, height }}>
-      <Impl {...props} edit={{ ...edit, muted: true }} onProgress={sync} onPaused={setUserPaused} />
+      <Impl {...props} edit={{ ...edit, muted: true }} onProgress={sync} onPaused={(pz) => { setUserPaused(pz); props.onPaused?.(pz); }} />
       <DuetLayer url={duet.url} layout={duet} cw={width} ch={height} time={t} playing={active && !userPaused} muted={props.silent}
         onChange={onDuetMove ? (l) => onDuetMove({ ...duet, ...l }) : undefined} />
     </View>
   );
 }
 
-/** Every video goes through the MediaCoordinator: it plays only while it is the single audible owner. */
+function VideoImpl(p: VideoProps) {
+  if (p.edit?.duet) return <DuetVideo {...p} duet={p.edit.duet} />;
+  if (p.edit?.soundUrl && p.edit.mix && !p.silent) return <MixVideo {...p} soundUrl={p.edit.soundUrl} />;
+  if (p.edit?.soundUrl && !p.silent) return <SoundVideo {...p} soundUrl={p.edit.soundUrl} />;
+  return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
+}
+
+const STALL_MS = 3000;
+
+/** Every video goes through the MediaCoordinator: it plays only while it is the single audible owner.
+ * Feed videos also get weak-network handling: stall detection (>3 s) → automatic low quality + options. */
 export function EditedVideo(props: VideoProps) {
   const want = (props.active ?? true) && !props.silent;
   const audible = useAudible(want);
-  const p: VideoProps = props.silent ? { ...props, edit: { ...props.edit, muted: true } } : { ...props, active: audible };
-  if (p.edit?.duet) return <DuetVideo {...p} duet={p.edit.duet} />;
-  if (p.edit?.soundUrl && p.edit.mix && !props.silent) return <MixVideo {...p} soundUrl={p.edit.soundUrl} />;
-  if (p.edit?.soundUrl && !props.silent) return <SoundVideo {...p} soundUrl={p.edit.soundUrl} />;
-  return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
+  const feed = props.width > 120 && !props.editable && !props.silent;
+  const saver = useDataSaver();
+  const net = useNetwork();
+  const low = lowQuality(props.uri);
+  const [forceLow, setForceLow] = useState(false);
+  const [posterOnly, setPosterOnly] = useState(false);
+  const [tapped, setTapped] = useState(false);
+  const [stalled, setStalled] = useState(false);
+  const [autoMsg, setAutoMsg] = useState(false);
+  const [nonce, setNonce] = useState(0);
+  const userPaused = useRef(false);
+  const last = useRef({ t: -1, at: Date.now() });
+  const uri = low && (saver || forceLow) ? low : props.uri;
+  const gated = feed && saver && !tapped;
+  const watching = feed && audible && !posterOnly && !gated;
+
+  useEffect(() => {
+    if (!watching) { setStalled(false); return undefined; }
+    last.current = { t: -1, at: Date.now() };
+    const iv = setInterval(() => { if (!userPaused.current && Date.now() - last.current.at > STALL_MS) setStalled(true); }, 500);
+    return () => clearInterval(iv);
+  }, [watching, uri, nonce]);
+  useEffect(() => {
+    if (stalled && low && !forceLow) { setForceLow(true); setAutoMsg(true); setStalled(false); }
+  }, [stalled, low, forceLow]);
+  useEffect(() => { if (!autoMsg) return undefined; const t = setTimeout(() => setAutoMsg(false), 4000); return () => clearTimeout(t); }, [autoMsg]);
+
+  const retry = () => { setStalled(false); setPosterOnly(false); setNonce((n) => n + 1); };
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => { if (!waiting) return undefined; return whenGood(() => { setWaiting(false); retry(); }); }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (feed && stalled && !net.online) setWaiting(true); }, [feed, stalled, net.online]);
+
+  const onProgress = (now: number, dur: number) => {
+    if (now !== last.current.t) { last.current = { t: now, at: Date.now() }; if (stalled) setStalled(false); }
+    props.onProgress?.(now, dur);
+  };
+  const onPaused = (pz: boolean) => { userPaused.current = pz; last.current.at = Date.now(); props.onPaused?.(pz); };
+  const base: VideoProps = props.silent ? { ...props, edit: { ...props.edit, muted: true } } : { ...props, active: audible };
+  const { width, height, poster } = props;
+
+  if (posterOnly || gated) {
+    return (
+      <View style={{ width, height, backgroundColor: '#000' }}>
+        {poster ? <Image source={{ uri: poster }} style={{ width, height }} resizeMode="cover" fadeDuration={0} /> : null}
+        <Pressable testID="poster-play" accessibilityLabel="Play video" onPress={() => { setTapped(true); retry(); }} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+          <View style={s.play}><Icon name="play" size={34} /></View>
+          <Text style={s.hint}>{gated ? 'Data Saver is on — tap to play' : 'Tap to play the video'}</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  return (
+    <View style={{ width, height }}>
+      <VideoImpl key={`${uri}#${nonce}`} {...base} uri={uri} onProgress={onProgress} onPaused={onPaused} />
+      {feed && autoMsg && <View pointerEvents="none" style={s.toast}><Text style={s.toastT}>Your network is weak — showing lower quality</Text></View>}
+      {feed && stalled && (
+        <View testID="stall-panel" style={s.stall}>
+          <Text style={s.stallT}>{net.online ? 'Your network is slow — the video is taking too long to load' : "You're offline"}</Text>
+          <View style={s.stallRow}>
+            {low && !forceLow && <StallBtn label="Low quality" onPress={() => { setForceLow(true); setStalled(false); }} />}
+            <StallBtn label="Try again" onPress={retry} />
+            {!!poster && <StallBtn label="Show cover only" onPress={() => { setPosterOnly(true); setStalled(false); }} />}
+            <StallBtn label={waiting ? 'Waiting for connection…' : 'Play when connected'} onPress={() => setWaiting(true)} />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function StallBtn({ label, onPress }: { label: string; onPress: () => void }) {
+  return <Pressable accessibilityLabel={label} onPress={onPress} style={s.stallB}><Text style={s.stallBT}>{label}</Text></Pressable>;
 }
 
 function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster }: VideoProps) {
@@ -230,7 +308,8 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
   pausedRef.current = paused;
   const activeRef = useRef(active);
   activeRef.current = active;
-  const player = useVideoPlayer(uri, (p) => {
+  // Progressive MP4s are cached on disk so a video seen once is not downloaded again (HLS is streamed).
+  const player = useVideoPlayer(/\.m3u8/.test(uri) ? uri : { uri, useCaching: true }, (p) => {
     p.loop = true; p.muted = !active; p.volume = 1;
     try { p.bufferOptions = { preferredForwardBufferDuration: 8, minBufferForPlayback: 1, waitsToMinimizeStalling: true }; } catch { /* unsupported */ }
     if (active) p.play();
@@ -342,5 +421,13 @@ const s = StyleSheet.create({
   track: { height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)', overflow: 'hidden' },
   fill: { height: '100%', backgroundColor: '#fff' },
   time: { position: 'absolute', bottom: 18, alignSelf: 'center', color: '#fff', fontWeight: '800', fontSize: 15, textShadowColor: '#000', textShadowRadius: 4 },
+  hint: { color: '#fff', fontWeight: '800', fontSize: 13, marginTop: 84, textShadowColor: '#000', textShadowRadius: 4 },
+  toast: { position: 'absolute', top: 104, left: 16, right: 16, backgroundColor: 'rgba(255,165,0,0.92)', borderRadius: 12, padding: 8 },
+  toastT: { color: '#000', fontWeight: '800', fontSize: 12, textAlign: 'center' },
+  stall: { position: 'absolute', left: 16, right: 80, top: '35%', backgroundColor: 'rgba(0,0,0,0.82)', borderRadius: 16, padding: 14, gap: 10 },
+  stallT: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  stallRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  stallB: { backgroundColor: '#FFA500', borderRadius: 99, paddingHorizontal: 12, paddingVertical: 7 },
+  stallBT: { color: '#000', fontWeight: '900', fontSize: 12 },
   sound: { position: 'absolute', right: 10, top: 60, width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
 });

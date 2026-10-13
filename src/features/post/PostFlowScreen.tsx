@@ -29,9 +29,14 @@ export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDra
   const [post, setPost] = useState<PostDraft | null>(initial ? { id: `p${Date.now()}`, caption: '', ...initial } : null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    try { await fn(); } catch (e) { notify('Could not post', (e as Error).message || 'Upload failed. Check your connection and try again.'); }
+    setBusy(true); setFailed(null);
+    try { await fn(); } catch (e) {
+      const msg = (e as Error).message || 'Upload failed. Check your connection and try again.';
+      setFailed(msg);
+      notify('Could not post', `${msg}\nYour post was saved to Drafts — tap "Try again" when you're back online.`);
+    }
     setBusy(false); setProgress(null);
   };
   const [step, setStep] = useState(0);
@@ -82,8 +87,8 @@ export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDra
         {kindDrafts.map((d) => (
           <View key={d.id} style={s.draft}>
             <Image source={{ uri: d.sources[0] }} style={s.thumb} />
-            <Text style={s.draftT} numberOfLines={2}>{d.caption || '(no caption)'}</Text>
-            <Pressable onPress={() => { setPost(d); setStep(1); }}><Text style={s.link}>Open</Text></Pressable>
+            <Text style={s.draftT} numberOfLines={2}>{d.pending ? '⚠ Not uploaded · ' : ''}{d.caption || '(no caption)'}</Text>
+            <Pressable onPress={() => { setPost(d); setStep(d.pending ? 2 : 1); }}><Text style={s.link}>{d.pending ? 'Retry' : 'Open'}</Text></Pressable>
             <Pressable onPress={() => void run(() => onDeleteDraft(d.id))}><Text style={[s.link, { color: '#E53935' }]}>Delete</Text></Pressable>
           </View>
         ))}
@@ -127,7 +132,8 @@ export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDra
         <Pressable disabled={!captionOk || busy} style={[s.primary, (!captionOk || busy) && { opacity: 0.4 }]} onPress={() => void run(async () => {
           const r = await onPost({ ...post, scheduleAt }, (d, t) => setProgress(Math.round((d / t) * 100)));
           onClose(r === 'scheduled' ? `Scheduled for ${new Date(scheduleAt!).toLocaleString()}` : 'Posted');
-        })}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.primaryT}>{scheduleAt ? 'Schedule post' : 'Post'}</Text>}</Pressable>
+        })}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.primaryT}>{failed ? 'Try again' : scheduleAt ? 'Schedule post' : 'Post'}</Text>}</Pressable>
+        {!!failed && !busy && <Text testID="post-error" style={{ color: '#E53935', textAlign: 'center', fontSize: 12 }}>Upload failed: {failed}. Saved to Drafts.</Text>}
         {progress !== null && (
           <View style={{ gap: 6 }}>
             <View style={s.track}><View style={[s.fill, { width: `${progress}%` }]} /></View>

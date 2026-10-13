@@ -41,13 +41,14 @@ const native = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('
 /** Android-only Media3 compression (≤1080p, ~4 Mbps). Returns the original URI on any failure or other platforms. */
 export async function compressVideo(uri: string): Promise<string> {
   if (!native) return uri;
-  try { return await native.compress(uri, 8_000_000); } catch { return uri; }
+  // ~2.5 Mbps: roughly 720p quality, about 3× smaller than before → faster uploads and playback.
+  try { return await native.compress(uri, 2_500_000); } catch { return uri; }
 }
 
 /** Android-only on-device mux (segments + speed + sound → one MP4). Returns null when unavailable or failed. */
 export async function renderVideo(uri: string, spec: RenderSpec): Promise<string | null> {
   if (!native?.render) return null;
-  try { return await native.render(uri, { bitrate: 8_000_000, ...spec }); } catch { return null; }
+  try { return await native.render(uri, { bitrate: 2_500_000, ...spec }); } catch { return null; }
 }
 
 /** Same as renderVideo but rejects with the native error message (download step diagnostics). */

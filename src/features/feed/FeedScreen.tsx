@@ -15,6 +15,7 @@ import { PostMedia } from '../editor/PostMedia';
 import { Icon } from '../../components/Icons';
 import { MarketScreen } from '../social/MarketScreen';
 import { FullscreenPlayer } from './FullscreenPlayer';
+import { NetworkBanner } from '../../components/NetworkBanner';
 
 function CommentVip({ id }: { id: string }) { return useIsVip(id) ? <VipBadge /> : null; }
 
@@ -233,6 +234,11 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const [tab, setTab] = useState<FeedTab>('For You');
   const following = useFollowingIds();
   const shown = tab === 'Following' ? items.filter((x) => following.has(x.user_id)) : items;
+  // Prefetch covers of the next 2 posts so a poster is shown instantly (no black screen).
+  useEffect(() => {
+    const i = Math.max(0, shown.findIndex((x) => x.id === activeId));
+    shown.slice(i + 1, i + 3).forEach((x) => { if (x.thumbnail_url) void Image.prefetch(x.thumbnail_url).catch(() => undefined); });
+  }, [activeId, shown]);
 
   const load = useCallback(async (reset: boolean) => {
     try {
@@ -269,6 +275,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
           <Text style={s.endS}>{tab === 'Following' ? 'Follow creators to see their reels here.' : 'Be the first to post a Bee Took reel.'}</Text>
         </View>
       )}
+      <NetworkBanner top={60} />
       {tab === 'Market' && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', paddingTop: 56 }]}><MarketScreen embedded onBack={() => setTab('For You')} /></View>}
       <View style={s.header}>
         <View style={s.brand}>

@@ -131,22 +131,53 @@ export async function uploadAudio(uri: string, name?: string, file?: Blob | null
 }
 
 const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
-const TUS_CHUNK = 50 * 1024 * 1024;
+// 5 MB tus chunks (Cloudflare minimum): small enough to retry cheaply on weak networks.
+const TUS_CHUNK = 5 * 1024 * 1024;
 export const streamHls = (uid: string) => `https://videodelivery.net/${uid}/manifest/video.m3u8`;
 
-/** Direct upload to Cloudflare Stream (tus, chunked) via the stream-upload-url Edge Function. Returns the Stream uid. */
-export async function uploadToStream(uri: string): Promise<string> {
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Retries a network step with backoff (2 s, 4 s, 8 s). Validation errors are not retried. */
+export async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < tries; i++) {
+    try { return await fn(); } catch (e) {
+      last = e;
+      if (/1 GB|empty|10 minutes|1080p/.test((e as Error)?.message ?? '')) throw e;
+      if (i < tries - 1) await sleep(2000 * 2 ** i);
+    }
+  }
+  throw last;
+}
+
+/** Direct upload to Cloudflare Stream (resumable tus, chunked, retried). Returns the Stream uid. */
+export async function uploadToStream(uri: string, onFrac?: (f: number) => void): Promise<string> {
   const buf = await (await fetch(uri)).arrayBuffer();
   if (!buf.byteLength) throw new Error('The media file is empty. Please record or choose it again.');
   if (buf.byteLength > MAX_VIDEO_BYTES) throw new Error('Video is larger than 1 GB.');
-  const { data, error } = await supabase.functions.invoke('stream-upload-url', { body: { size: buf.byteLength } });
-  if (error || !data?.uploadURL) throw new Error(data?.error || error?.message || 'Could not start the video upload');
-  for (let off = 0; off < buf.byteLength; off += TUS_CHUNK) {
-    const r = await fetch(data.uploadURL, {
-      method: 'PATCH', body: buf.slice(off, off + TUS_CHUNK),
-      headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': String(off), 'Content-Type': 'application/offset+octet-stream' },
+  const { data } = await withRetry(async () => {
+    const r = await supabase.functions.invoke('stream-upload-url', { body: { size: buf.byteLength } });
+    if (r.error || !r.data?.uploadURL) throw new Error(r.data?.error || r.error?.message || 'Could not start the video upload');
+    return r;
+  });
+  const url = data.uploadURL as string;
+  let off = 0;
+  while (off < buf.byteLength) {
+    const from = off;
+    off = await withRetry(async () => {
+      const r = await fetch(url, {
+        method: 'PATCH', body: buf.slice(from, from + TUS_CHUNK),
+        headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': String(from), 'Content-Type': 'application/offset+octet-stream' },
+      });
+      if (r.ok) return Number(r.headers.get('Upload-Offset')) || Math.min(from + TUS_CHUNK, buf.byteLength);
+      if (r.status === 409) {
+        // Offset mismatch after a dropped request: ask the server where to resume.
+        const h = await fetch(url, { method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' } });
+        const o = Number(h.headers.get('Upload-Offset'));
+        if (h.ok && Number.isFinite(o)) return o;
+      }
+      throw new Error(`Video upload failed (${r.status})`);
     });
-    if (!r.ok) throw new Error(`Video upload failed (${r.status})`);
+    onFrac?.(off / buf.byteLength);
   }
   return data.uid as string;
 }
@@ -198,7 +229,7 @@ export async function uploadMedia(uri: string, kind: 'photo' | 'video'): Promise
     type = ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : 'video/mp4';
   }
   const path = `${me}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  must(await supabase.storage.from(BUCKET).upload(path, buf, { contentType: type, upsert: false }));
+  await withRetry(async () => must(await supabase.storage.from(BUCKET).upload(path, buf, { contentType: type, upsert: true })));
   return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 }
 
@@ -233,7 +264,8 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
       }) : null;
       if (muxed) baked = true;
       const small = muxed ?? await compressVideo(s);
-      try { stream_uid = await uploadToStream(small); media_urls.push(streamHls(stream_uid)); }
+      const base = done;
+      try { stream_uid = await uploadToStream(small, (f) => onProgress?.(base + f * 0.98, total)); media_urls.push(streamHls(stream_uid)); }
       catch (e) { if (/1 GB|10 minutes|1080p/.test((e as Error).message)) throw e; media_urls.push(await uploadMedia(small, 'video')); }
     } else media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video'));
     tick();

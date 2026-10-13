@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { SvgXml } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
+import { setDataSaver, useDataSaver } from '../../lib/network';
 import { fetchMyPosts, fetchMyProfile, formatNum, updateProfile, type Post, type Profile } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
 import { formatCoins } from '../../lib/wallet';
@@ -139,6 +140,18 @@ function VipPage({ onBack }: { onBack: () => void }) {
 }
 
 type SMode = null | 'phone' | 'email' | 'password' | 'blocked' | 'remove';
+/** Data Saver: always low quality, and videos wait for a tap instead of autoplaying. Stored on the device. */
+function DataSaverRow() {
+  const on = useDataSaver();
+  return (
+    <Pressable testID="data-saver" accessibilityRole="switch" accessibilityState={{ checked: on }} onPress={() => { setDataSaver(!on); notify(on ? 'Data Saver off' : 'Data Saver on — lower quality, no autoplay'); }}
+      style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
+      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver</Text><Text style={u.hint}>Plays videos in lower quality and only after you tap. Good for slow or expensive mobile data.</Text></View>
+      <View style={{ width: 46, height: 26, borderRadius: 13, padding: 3, backgroundColor: on ? O : 'rgba(255,255,255,0.2)', alignItems: on ? 'flex-end' : 'flex-start' }}><View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' }} /></View>
+    </Pressable>
+  );
+}
+
 function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => void }) {
   const me = useMe();
   const [st, setSt] = useState<Settings | null>(null);
@@ -237,6 +250,7 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
 
   return (
     <Page title="Settings & privacy" onBack={onBack} overlay={sheet}>
+      <DataSaverRow />
       <View style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
         <View style={s.av}><Icon name="user" size={20} color={O} /></View>
         <View style={{ flex: 1 }}><Text numberOfLines={1} style={u.rowT}>@{me?.username ?? '…'}</Text><Text style={u.hint}>joined {me ? new Date((me as { created_at?: string }).created_at ?? Date.now()).toLocaleDateString() : ''}</Text></View>
