@@ -41,8 +41,35 @@ function start() {
     window.addEventListener('offline', () => update({ online: false }));
     if (typeof navigator !== 'undefined' && navigator.onLine === false) update({ online: false });
   }
-  const loop = async () => { await probe(); setTimeout(() => void loop(), state.online ? 15000 : 4000); };
+  // Probe often while the connection is bad so recovery/10 s thresholds are measured accurately.
+  const loop = async () => { await probe(); setTimeout(() => void loop(), state.online && !state.slow ? 15000 : 2000); };
   void loop();
+}
+
+/** Subscribes to connectivity changes (non-React). Returns an unsubscribe function. */
+export function subscribeNetwork(fn: (n: NetState) => void): () => void {
+  start();
+  subs.add(fn);
+  return () => { subs.delete(fn); };
+}
+
+let lastIssueProbe = 0;
+/** A request failed with a network error: re-check connectivity now (throttled). */
+export function reportNetIssue() {
+  start();
+  const now = Date.now();
+  if (now - lastIssueProbe < 2000) return;
+  lastIssueProbe = now;
+  void probe();
+}
+
+/** Resolves true once online and not slow, or false after `ms`. */
+export function waitGood(ms: number): Promise<boolean> {
+  if (state.online && !state.slow) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const un = subscribeNetwork((n) => { if (n.online && !n.slow) { clearTimeout(t); un(); resolve(true); } });
+    const t = setTimeout(() => { un(); resolve(false); }, ms);
+  });
 }
 
 export function getNetwork(): NetState { start(); return state; }

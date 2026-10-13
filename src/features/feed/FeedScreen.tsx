@@ -18,7 +18,6 @@ import { isPlayed, setDownloadedOnly, useDownloadedOnly } from '../../lib/offlin
 import { Icon } from '../../components/Icons';
 import { MarketScreen } from '../social/MarketScreen';
 import { FullscreenPlayer } from './FullscreenPlayer';
-import { NetworkBanner } from '../../components/NetworkBanner';
 
 function CommentVip({ id }: { id: string }) { return useIsVip(id) ? <VipBadge /> : null; }
 
@@ -289,7 +288,6 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
         </View>
       )}
       {preload.map((u) => <VideoPreloader key={u} uri={u} />)}
-      <NetworkBanner top={60} />
       {downloadedOnly && (
         <Pressable testID="downloaded-only" onPress={() => setDownloadedOnly(false)} style={s.dlBar}>
           <Text style={s.dlT}>Showing videos saved on this phone ({shown.length}) · Tap to show all</Text>

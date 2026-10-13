@@ -1,5 +1,11 @@
 // Single place that turns any thrown value into a short, user-facing English message.
-import { getNetwork } from './network';
+import { getNetwork, reportNetIssue } from './network';
+
+/** True when an error came from connectivity (offline / weak), not from the app or server logic. */
+export function isNetError(e: unknown): boolean {
+  const t = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+  return OFFLINE_RE.test(t) || WEAK_RE.test(t);
+}
 
 export const MSG_OFFLINE = 'No internet connection';
 export const MSG_WEAK = 'Your internet connection is weak';
@@ -22,8 +28,8 @@ export function friendlyError(e: unknown): string {
   const msg = e instanceof Error ? e.message : text;
   if (text && ![MSG_OFFLINE, MSG_WEAK, MSG_GENERIC].includes(msg)) console.warn('[error]', text);
   if (!getNetwork().online) return MSG_OFFLINE;
-  if (OFFLINE_RE.test(text)) return MSG_OFFLINE;
-  if (WEAK_RE.test(text)) return MSG_WEAK;
+  if (OFFLINE_RE.test(text)) { reportNetIssue(); return MSG_OFFLINE; }
+  if (WEAK_RE.test(text)) { reportNetIssue(); return MSG_WEAK; }
   if ([MSG_OFFLINE, MSG_WEAK, MSG_GENERIC].includes(msg)) return msg;
   // Short, plain, user-meaningful validation messages (e.g. "Video is larger than 1 GB.") are kept.
   if (msg && msg.length <= 90 && !TECH_RE.test(msg)) return msg;
