@@ -1,6 +1,6 @@
 // Live game UI: host invite sheet, global incoming-invite modal, VS card + duel stage, support and results.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { GAME_SVG } from '../../assets/liveGames';
 import { VipAvatar } from '../../components/Vip';
@@ -12,15 +12,17 @@ import { formatCoins, useWallet } from '../../lib/wallet';
 import { createLiveRoom, fetchMiniProfiles, myId, type MiniProfile } from '../../lib/api';
 import { openLive } from '../../lib/presence';
 import {
-  GAME_TABLE, cancelInvite, fetchIncomingInvites, findOpponents, forfeitGame, gameName, getHostingRoom, inviteToGame, pushScore,
-  respondInvite, settleGame, supportSide, useGameSession, type Candidate, type GameSession,
+  GAME_TABLE, cancelInvite, fetchIncomingInvites, findOpponents, forfeitGame, gameMove, gameName, getHostingRoom, inviteToGame,
+  respondInvite, settleGame, useGameActions, useGameSession, type ActionRow, type Candidate, type GameSession,
 } from '../../lib/games';
+import { useRaceAudio } from './useRaceAudio';
+import { MOVE_COOLDOWN, MOVE_COST, baselineDistance, carState, cooldownLeft, type MoveKind } from './carRace';
 import { subscribeTables } from '../../lib/api';
 import { colors } from '../../theme';
 
 const OR = colors.primary;
 const BLUE = '#06b6d4';
-const AMBER = '#f59e0b';
+const AMBER = '#22c55e'; // car 2 (green)
 const STAKES = [500, 1000, 2000, 5000, 10000];
 const DURATIONS = [1, 3, 5, 10, 15, 30];
 const nameOf = (p?: MiniProfile | null) => p?.display_name || p?.username || 'Player';
@@ -218,78 +220,166 @@ export function LiveGameStage({ game, me, onDone, onForfeitRef }: { game: GameSe
   const { refresh: refreshWallet, coins } = useWallet();
   const now = useNow(200);
   const side: 0 | 1 | null = me === game.host_id ? 0 : me === game.opponent_id ? 1 : null;
+  const isPlayer = side !== null;
+  const { game: live } = useGameSession(game.id);
+  const session = live ?? game;
   useEffect(() => { void fetchMiniProfiles([game.host_id, game.opponent_id]).then(setPeople); }, [game.host_id, game.opponent_id]);
 
-  const startsIn = secsLeft(game.started_at, now);
-  const left = secsLeft(game.ends_at, now);
-  const running = game.status === 'active' && startsIn === 0 && left > 0;
+  const startsIn = secsLeft(session.started_at, now);
+  const left = secsLeft(session.ends_at, now);
+  const running = session.status === 'active' && startsIn === 0 && left > 0;
 
   // settlement: any client may trigger; the server only acts after ends_at and pays exactly once
   const settling = useRef(false);
   useEffect(() => {
-    if (game.status !== 'active' || left > 0 || settling.current) return;
+    if (session.status !== 'active' || left > 0 || settling.current) return;
     settling.current = true;
-    const t = setTimeout(() => void settleGame(game.id).catch(() => undefined).finally(() => { settling.current = false; }), 1200);
+    const t = setTimeout(() => void settleGame(session.id).catch(() => undefined).finally(() => { settling.current = false; }), 1200);
     return () => clearTimeout(t);
-  }, [left, game.status, game.id]);
-  useEffect(() => { if (game.status === 'finished') { void refreshWallet(); const t = setTimeout(onDone, 9000); return () => clearTimeout(t); } }, [game.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [left, session.status, session.id]);
+  useEffect(() => { if (session.status === 'finished') { void refreshWallet(); const t = setTimeout(onDone, 10_000); return () => clearTimeout(t); } }, [session.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!onForfeitRef) return;
-    onForfeitRef.current = side !== null && game.status === 'active' ? () => void forfeitGame(game.id).catch(() => undefined) : null;
+    onForfeitRef.current = isPlayer && session.status === 'active' ? () => void forfeitGame(session.id).catch(() => undefined) : null;
     return () => { onForfeitRef.current = null; };
-  }, [side, game.status, game.id, onForfeitRef]);
+  }, [isPlayer, session.status, session.id, onForfeitRef]);
 
-  // local player's own distance; opponent comes from the server
-  const mine = useRef({ score: side === 0 ? game.host_score : side === 1 ? game.opp_score : 0, speed: 0, pushed: 0 });
-  const [, force] = useState(0);
+  const h = people[session.host_id]; const o = people[session.opponent_id];
+  const moves = useGameActions(session.id, running);
+  const startedAt = session.started_at ? Date.parse(session.started_at) : null;
+  const dur = session.duration_s;
+
+  // smooth 60 fps clock: distances come from paid moves + elapsed time, so every phone shows the same race
+  const clock = useRef(Date.now());
+  const [, tick] = useState(0);
   useEffect(() => {
-    if (side === null || !running) return;
-    let raf = 0; let last = performance.now();
-    const loop = (t: number) => {
-      const dt = Math.min((t - last) / 1000, 0.1); last = t;
-      const m = mine.current; m.speed = Math.max(0, m.speed - 22 * dt); m.score += m.speed * dt;
-      force((n) => (n + 1) % 1e6); raf = requestAnimationFrame(loop);
-    };
+    if (session.status !== 'active') return;
+    let raf = 0;
+    const loop = () => { clock.current = Date.now(); tick((n) => (n + 1) % 1e6); raf = requestAnimationFrame(loop); };
     raf = requestAnimationFrame(loop);
-    const p = setInterval(() => { const m = mine.current; if (m.score - m.pushed > 0.5) { m.pushed = m.score; void pushScore(game.id, m.score).catch(() => undefined); } }, 800);
-    return () => { cancelAnimationFrame(raf); clearInterval(p); const m = mine.current; void pushScore(game.id, m.score).catch(() => undefined); };
-  }, [side, running, game.id]);
-  const gas = () => { const m = mine.current; m.speed = Math.min(60, m.speed + 9); };
+    return () => cancelAnimationFrame(raf);
+  }, [session.status]);
+  const nowMs = running ? clock.current : startedAt ? startedAt + dur * 1000 : Date.now();
+  const a = carState(moves, 0, startedAt, dur, nowMs);
+  const b = carState(moves, 1, startedAt, dur, nowMs);
+  const ref = Math.max(baselineDistance(dur), a.d, b.d, 1);
 
-  const hs = side === 0 ? Math.max(mine.current.score, game.host_score) : game.host_score;
-  const os = side === 1 ? Math.max(mine.current.score, game.opp_score) : game.opp_score;
-  const h = people[game.host_id]; const o = people[game.opponent_id];
+  const LEVELS = [0, 0.35, 0.7, 1] as const;
+  const [level, setLevel] = useState(2);
+  const muted = LEVELS[level] === 0;
+  const [speeds, setSpeeds] = useState({ 0: 0, 1: 0 });
+  useEffect(() => {
+    const t = setInterval(() => setSpeeds({ 0: Math.round(a.d > 0 || running ? a.v : 0), 1: Math.round(b.d > 0 || running ? b.v : 0) }), 150);
+    return () => clearInterval(t);
+  }, [a.v, b.v, running]);
+  const audio = useRaceAudio(speeds, running && !muted, LEVELS[level]);
+  const lastSkid = useRef('');
+  useEffect(() => {
+    const last = moves.filter((m) => m.kind === 'brake').pop();
+    if (last && last.action_id !== lastSkid.current) { lastSkid.current = last.action_id; audio.skid(); }
+  }, [moves]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!running) audio.stop(); }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [back, setBack] = useState<0 | 1 | null>(null);
-  const support = async (sd: 0 | 1, amt: number) => {
-    try { await supportSide(game.id, sd, amt); setBack(sd); void refreshWallet(); notify('Support sent', `🪙 ${amt} to ${nameOf(sd === 0 ? h : o)}`); } catch (e) { notify('Support failed', friendlyError(e)); }
+  const [busyKind, setBusyKind] = useState<string | null>(null);
+  const mineSide = side;
+  const canPay = (cost: number) => coins === null || coins >= cost;
+  const doMove = async (targetSide: 0 | 1, kind: MoveKind) => {
+    if (!running) return;
+    if (!canPay(MOVE_COST[kind])) { notify('Not enough coins', 'Recharge your wallet to keep playing.'); return; }
+    setBusyKind(`${kind}${targetSide}`);
+    try {
+      const r = await gameMove(session.id, targetSide, kind);
+      void refreshWallet();
+      if (kind === 'brake') audio.skid();
+      if (r.coins === 0) notify('Balance empty', 'Recharge to continue supporting.');
+    } catch (e) { notify(kind === 'gas' ? 'Boost failed' : 'Brake failed', friendlyError(e)); } finally { setBusyKind(null); }
+  };
+
+  useEffect(() => {
+    const unknown = [...new Set(moves.map((m) => m.actor_id))].filter((u) => !people[u]);
+    if (unknown.length) void fetchMiniProfiles(unknown).then((m) => setPeople((cur) => ({ ...cur, ...m }))).catch(() => undefined);
+  }, [moves, people]);
+  const feed = moves.slice(-4).reverse();
+  const feedText = (m: ActionRow) => {
+    const who = m.actor_id === session.host_id ? nameOf(h) : m.actor_id === session.opponent_id ? nameOf(o) : nameOf(people[m.actor_id]);
+    const car = (m.side as 0 | 1) === 0 ? 'blue' : 'green';
+    return `${who} ${m.kind === 'gas' ? 'boosted' : 'braked'} the ${car} car · 🪙 ${m.coins}`;
   };
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <VsCard game={game} h={h} o={o} hs={hs} os={os} left={game.status === 'active' ? (startsIn ? game.duration_s : left) : 0} />
+      <VsCard game={session} h={h} o={o} hs={a.d} os={b.d} left={session.status === 'active' ? (startsIn ? dur : left) : 0} />
+
       <View style={st.arena} pointerEvents="box-none">
-        <RaceTrack hs={hs} os={os} running={running} hName={nameOf(h)} oName={nameOf(o)} />
-        {startsIn > 0 && game.status === 'active' && <Countdown n={startsIn} />}
-        {side !== null && running && (
-          <Pressable accessibilityLabel="Gas" onPressIn={gas} style={({ pressed }) => [st.gas, { backgroundColor: side === 0 ? BLUE : AMBER }, pressed && { transform: [{ scale: 0.92 }] }]}>
-            <Text style={st.gasT}>GAS</Text><Text style={st.gasS}>tap fast!</Text>
+        <RaceTrack a={a.d} b={a ? b.d : 0} ref_={ref} hName={nameOf(h)} oName={nameOf(o)} running={running} />
+
+        <View style={st.arenaTop} pointerEvents="box-none">
+          <Pressable accessibilityLabel="Engine sound volume" onPress={() => setLevel((l) => (l + 1) % LEVELS.length)} style={st.volBtn}>
+            <Icon name={muted ? 'mute' : 'volume'} size={15} color="#fff" />
+            <View style={{ flexDirection: 'row', gap: 2, alignItems: 'flex-end' }}>
+              {[1, 2, 3].map((i) => <View key={i} style={{ width: 3, height: 4 + i * 3, borderRadius: 1, backgroundColor: i <= level ? '#fff' : 'rgba(255,255,255,0.25)' }} />)}
+            </View>
           </Pressable>
+          <View style={{ flex: 1 }} />
+          {coins !== null && <View style={st.coinPill}><Text style={st.coinT}>🪙 {formatCoins(coins)}</Text></View>}
+        </View>
+
+        {startsIn > 0 && session.status === 'active' && <Countdown n={startsIn} />}
+
+        {running && (
+          <View style={st.feed}>
+            {feed.map((m) => <Text key={m.action_id} style={st.feedRow}>{feedText(m)}</Text>)}
+          </View>
         )}
-        {side === null && game.status === 'active' && (
-          <View style={st.supportRow}>
+
+        {running && isPlayer && mineSide !== null && (
+          <View style={st.controls}>
+            <Ctrl label="BOOST MY CAR" sub={`🚀 tap · 🪙 ${MOVE_COST.gas}`} color={mineSide === 0 ? BLUE : AMBER}
+              cd={cooldownLeft(moves, me, 'gas', nowMs)} wait={MOVE_COOLDOWN.gas} busy={busyKind === `gas${mineSide}`}
+              onPress={() => void doMove(mineSide, 'gas')} />
+            <Ctrl label="BRAKE RIVAL" sub={`🛑 tap · 🪙 ${MOVE_COST.brake}`} color="#FF3B30"
+              cd={cooldownLeft(moves, me, 'brake', nowMs)} wait={MOVE_COOLDOWN.brake} busy={busyKind === `brake${1 - mineSide}`}
+              onPress={() => void doMove((1 - mineSide) as 0 | 1, 'brake')} />
+          </View>
+        )}
+
+        {running && !isPlayer && (
+          <View style={st.viewerBar}>
             {([0, 1] as const).map((sd) => (
-              <Pressable key={sd} onPress={() => void support(sd, 10)} onLongPress={() => void support(sd, 100)}
-                style={[st.support, { borderColor: sd === 0 ? BLUE : AMBER }, back === sd && { backgroundColor: sd === 0 ? 'rgba(6,182,212,0.35)' : 'rgba(245,158,11,0.35)' }]}>
-                <Text style={st.supportT}>📣 Back {nameOf(sd === 0 ? h : o)}</Text><Text style={st.sub}>tap 🪙10 · hold 🪙100</Text>
-              </Pressable>
+              <View key={sd} style={[st.viewerCol, { borderColor: sd === 0 ? BLUE : AMBER }]}>
+                <Text style={st.viewerName} numberOfLines={1}>{nameOf(sd === 0 ? h : o)}</Text>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <Ctrl small label="🚀" sub={`🪙 ${MOVE_COST.gas}`} color={sd === 0 ? BLUE : AMBER}
+                    cd={cooldownLeft(moves, me, 'gas', nowMs)} wait={MOVE_COOLDOWN.gas} busy={busyKind === `gas${sd}`}
+                    onPress={() => void doMove(sd, 'gas')} />
+                  <Ctrl small label="🛑" sub={`🪙 ${MOVE_COST.brake}`} color="#FF3B30"
+                    cd={cooldownLeft(moves, me, 'brake', nowMs)} wait={MOVE_COOLDOWN.brake} busy={busyKind === `brake${sd}`}
+                    onPress={() => void doMove(sd, 'brake')} />
+                </View>
+              </View>
             ))}
           </View>
         )}
       </View>
-      {game.status === 'finished' && <ResultOverlay game={game} h={h} o={o} me={me} coins={coins} onClose={onDone} />}
+
+      {session.status === 'finished' && <ResultOverlay game={session} h={h} o={o} me={me} coins={coins} onClose={onDone} />}
     </View>
+  );
+}
+
+function Ctrl({ label, sub, color, cd, wait, busy, small, onPress }: { label: string; sub: string; color: string; cd: number; wait: number; busy: boolean; small?: boolean; onPress: () => void }) {
+  const cooling = cd > 0;
+  return (
+    <Pressable accessibilityLabel={`${label} ${sub}`} disabled={cooling || busy} onPress={onPress}
+      style={({ pressed }) => [small ? st.ctrlS : st.ctrl, { borderColor: color, backgroundColor: cooling ? 'rgba(0,0,0,0.6)' : color + '33' },
+        pressed && !cooling && { transform: [{ scale: 0.95 }] }, (cooling || busy) && { opacity: 0.55 }]}>
+      <Text style={[small ? st.ctrlST : st.ctrlT, { color: cooling ? 'rgba(255,255,255,0.7)' : '#fff' }]}>
+        {cooling ? `${(cd / 1000).toFixed(1)}s` : busy ? '…' : label}
+      </Text>
+      <Text style={st.ctrlSub}>{cooling ? 'cooling down' : sub}</Text>
+      {cooling && <View style={[st.cdBar, { width: `${Math.max(0, Math.min(100, 100 - (cd / wait) * 100))}%`, backgroundColor: color }]} />}
+    </Pressable>
   );
 }
 
@@ -298,12 +388,16 @@ function VsCard({ game, h, o, hs, os, left }: { game: GameSession; h?: MiniProfi
   useEffect(() => { const a = Animated.loop(Animated.sequence([Animated.timing(pulse, { toValue: 1, duration: 700, useNativeDriver: true, easing: Easing.inOut(Easing.quad) }), Animated.timing(pulse, { toValue: 0, duration: 700, useNativeDriver: true })])); a.start(); return () => a.stop(); }, [pulse]);
   const total = game.host_support + game.opp_support;
   const share = total ? game.host_support / total : 0.5;
-  const P = ({ p, score, color, sup, right }: { p?: MiniProfile; score: number; color: string; sup: number; right?: boolean }) => (
+  const leader = hs === os ? 0 : hs > os ? 0 : 1;
+  const P = ({ p, score, color, sup, right, lead }: { p?: MiniProfile; score: number; color: string; sup: number; right?: boolean; lead: boolean }) => (
     <View style={[st.vsSide, right && { flexDirection: 'row-reverse' }]}>
       <View style={[st.vsAv, { borderColor: color }]}><VipAvatar userId={p?.id} uri={p?.avatar_url} name={nameOf(p)} size={38} status={false} liveBadge={false} /></View>
       <View style={{ flexShrink: 1, alignItems: right ? 'flex-end' : 'flex-start' }}>
-        <Text style={st.vsName} numberOfLines={1}>{nameOf(p)}</Text>
-        <Text style={[st.vsScore, { color }]}>{Math.floor(score)} m</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          {lead && <Text>{'👑'}</Text>}
+          <Text style={st.vsName} numberOfLines={1}>{nameOf(p)}</Text>
+        </View>
+        <Text style={[st.vsScore, { color }]}>{Math.round(score)} m</Text>
         <Text style={st.vsSup}>📣 {formatCoins(sup)}</Text>
       </View>
     </View>
@@ -311,36 +405,75 @@ function VsCard({ game, h, o, hs, os, left }: { game: GameSession; h?: MiniProfi
   return (
     <View style={st.vs} testID="vs-card">
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <P p={h} score={hs} color={BLUE} sup={game.host_support} />
+        <P p={h} score={hs} color={BLUE} sup={game.host_support} lead={leader === 0 && hs !== os} />
         <View style={{ alignItems: 'center', width: 64 }}>
           <Animated.Text style={[st.vsMark, { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.15] }) }] }]}>VS</Animated.Text>
           <Text style={st.vsTime}>{mmss(left)}</Text>
           <Text style={st.vsPot}>🪙 {formatCoins(game.stake * 2)}</Text>
         </View>
-        <P p={o} score={os} color={AMBER} sup={game.opp_support} right />
+        <P p={o} score={os} color={AMBER} sup={game.opp_support} right lead={leader === 1} />
       </View>
       <View style={st.supBar}><View style={{ flex: share, backgroundColor: BLUE }} /><View style={{ flex: 1 - share, backgroundColor: AMBER }} /></View>
     </View>
   );
 }
 
-function RaceTrack({ hs, os, running, hName, oName }: { hs: number; os: number; running: boolean; hName: string; oName: string }) {
-  const [h, setH] = useState(400);
-  const road = useRef(0); road.current = (Math.max(hs, os) * 12) % 60;
-  const lead = Math.tanh((hs - os) / 40);
-  const yA = h * 0.5 - lead * h * 0.25; const yB = h * 0.5 + lead * h * 0.25;
-  const Car = ({ y, color, label }: { y: number; color: string; label: string }) => (
-    <View style={[st.car, { top: y - 34 }]}>
-      <Text style={st.carLabel} numberOfLines={1}>{label}</Text>
-      <View style={[st.carBody, { backgroundColor: color }]}><View style={st.carGlass} /></View>
+const CAR_PNG = [require('../../../assets/games/car-racing/car_1.png'), require('../../../assets/games/car-racing/car_2.png')];
+
+function RaceTrack({ a, b, ref_, hName, oName, running }: { a: number; b: number; ref_: number; hName: string; oName: string; running: boolean }) {
+  const [size, setSize] = useState({ w: 240, h: 400 });
+  const road = useRef(0);
+  const yA = useRef(size.h * 0.5); const yB = useRef(size.h * 0.5);
+  const smooth = useRef({ a: size.h * 0.5, b: size.h * 0.5, road: 0 });
+  const [, tick] = useState(0);
+  const lead = Math.tanh((a - b) / 60);
+
+  useEffect(() => {
+    if (!running) return;
+    let raf = 0; let last = performance.now();
+    const loop = (t: number) => {
+      const dt = Math.min((t - last) / 1000, 0.1); last = t;
+      const s = smooth.current;
+      const k = 1 - Math.exp(-dt * 2.6);
+      s.a += ((size.h * 0.5) - lead * size.h * 0.27 - s.a) * k;
+      s.b += ((size.h * 0.5) + lead * size.h * 0.27 - s.b) * k;
+      s.road = (s.road + 260 * dt) % 64;
+      yA.current = s.a; yB.current = s.b; road.current = s.road;
+      tick((n) => (n + 1) % 1e6);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [running, lead, size.h]);
+
+  const progress = (d: number, color: string, label: string, mine: boolean) => (
+    <View style={st.progRow} pointerEvents="none">
+      <Text style={[st.progLbl, { color }]} numberOfLines={1}>{mine ? 'YOU' : label}</Text>
+      <View style={st.progTrack}><View style={[st.progFill, { width: `${Math.min(100, (d / ref_) * 100)}%`, backgroundColor: color }]} /></View>
+      <Text style={st.progM}>{Math.round(d)} m</Text>
     </View>
   );
+
+  const Car = ({ y, side, label }: { y: number; side: 0 | 1; label: string }) => (
+    <View style={[st.car, { top: y - 40 }]} pointerEvents="none">
+      <Text style={[st.carLabel, { color: side === 0 ? BLUE : AMBER }]} numberOfLines={1}>{label}</Text>
+      <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
+      <View style={[st.carGlow, { backgroundColor: (side === 0 ? BLUE : AMBER) + '44' }]} />
+    </View>
+  );
+
   return (
-    <View style={st.track} onLayout={(e) => setH(e.nativeEvent.layout.height)} pointerEvents="none">
-      {Array.from({ length: Math.ceil(h / 60) + 1 }, (_, i) => <View key={i} style={[st.dash, { top: i * 60 - 60 + road.current }]} />)}
-      <View style={[st.lane, { left: 0 }]}><Car y={yA} color={BLUE} label={hName} /></View>
-      <View style={[st.lane, { right: 0 }]}><Car y={yB} color={AMBER} label={oName} /></View>
-      {!running && <View style={StyleSheet.absoluteFill} />}
+    <View style={st.trackWrap} onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })} pointerEvents="none">
+      <View style={st.track}>
+        {Array.from({ length: Math.ceil(size.h / 64) + 2 }, (_, i) => <View key={i} style={[st.dash, { top: i * 64 - 64 + road.current }]} />)}
+        <View style={[st.edge, { left: 0 }]} /><View style={[st.edge, { right: 0 }]} />
+        <View style={[st.lane, { left: 0 }]}><Car y={yA.current} side={0} label={hName} /></View>
+        <View style={[st.lane, { right: 0 }]}><Car y={yB.current} side={1} label={oName} /></View>
+      </View>
+      <View style={st.prog} pointerEvents="none">
+        {progress(a, BLUE, hName, false)}
+        {progress(b, AMBER, oName, false)}
+      </View>
     </View>
   );
 }
@@ -444,4 +577,31 @@ const st = StyleSheet.create({
   result: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center', zIndex: 60, padding: 24 },
   resultCard: { width: '100%', maxWidth: 340, alignItems: 'center', backgroundColor: '#17171f', borderRadius: 24, padding: 20, borderWidth: 1, borderColor: 'rgba(255,215,0,0.5)' },
   confetti: { position: 'absolute', top: 0, width: 8, height: 14, borderRadius: 2 },
+  trackWrap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+  arenaTop: { position: 'absolute', top: 6, left: 10, right: 10, flexDirection: 'row', alignItems: 'center', zIndex: 30 },
+  volBtn: { height: 32, paddingHorizontal: 10, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(0,0,0,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
+  muteBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
+  coinPill: { backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: 'rgba(255,215,0,0.5)' },
+  coinT: { color: '#FFD700', fontSize: 11, fontWeight: '900' },
+  feed: { position: 'absolute', bottom: 8, left: 10, right: 10, gap: 2, zIndex: 25 },
+  feedRow: { color: 'rgba(255,255,255,0.85)', fontSize: 10, fontWeight: '700', textShadowColor: 'rgba(0,0,0,0.8)', textShadowRadius: 3 },
+  controls: { position: 'absolute', bottom: 76, left: 10, right: 10, flexDirection: 'row', justifyContent: 'space-between', gap: 10, zIndex: 40 },
+  ctrl: { flex: 1, minHeight: 62, borderRadius: 18, borderWidth: 2, alignItems: 'center', justifyContent: 'center', paddingVertical: 6, overflow: 'hidden' },
+  ctrlT: { fontSize: 13, fontWeight: '900' },
+  ctrlSub: { color: 'rgba(255,255,255,0.75)', fontSize: 9, fontWeight: '700', marginTop: 2 },
+  ctrlS: { width: 74, height: 50, borderRadius: 14, borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  ctrlST: { fontSize: 17, fontWeight: '900' },
+  cdBar: { position: 'absolute', bottom: 0, left: 0, height: 3 },
+  viewerBar: { position: 'absolute', bottom: 76, left: 8, right: 8, flexDirection: 'row', gap: 8, zIndex: 40 },
+  viewerCol: { flex: 1, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)', borderRadius: 14, padding: 6, backgroundColor: 'rgba(0,0,0,0.45)', gap: 6, alignItems: 'center' },
+  viewerName: { color: '#fff', fontSize: 10, fontWeight: '800', maxWidth: '100%' },
+  prog: { position: 'absolute', top: 6, left: 8, right: 8, gap: 4 },
+  progRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  progLbl: { fontSize: 9, fontWeight: '900', width: 54 },
+  progTrack: { flex: 1, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.18)', overflow: 'hidden' },
+  progFill: { height: 6, borderRadius: 3 },
+  progM: { color: '#fff', fontSize: 9, fontWeight: '800', width: 44, textAlign: 'right' },
+  edge: { position: 'absolute', top: 0, bottom: 0, width: 4, backgroundColor: 'rgba(255,255,255,0.85)' },
+  carImg: { width: 46, height: 66 },
+  carGlow: { position: 'absolute', bottom: 2, width: 42, height: 10, borderRadius: 5 },
 });

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase, T } from './supabase';
 import { fetchMiniProfiles, subscribeTables, type MiniProfile } from './api';
+import { moveId, type Move, type MoveKind } from '../features/games/carRace';
 
 const P = 'app_9e1318caf6_';
 export const GAME_TABLE = `${P}game_sessions`;
@@ -165,4 +166,35 @@ export async function liveJoin(roomId: string, pay: boolean): Promise<{ fee: num
 export async function liveEarnings(roomId: string): Promise<{ game: number; joining: number }> {
   const r = check(await supabase.rpc(`${P}live_earnings`, { p_room: roomId })) as { game: number; joining: number };
   return { game: Number(r.game), joining: Number(r.joining) };
+}
+
+// ---- coin-priced in-game moves (gas / brake) ----
+export const GAME_ACTIONS_TABLE = `${P}game_actions`;
+export interface ActionRow extends Move { }
+/** One paid move; the action id makes retries idempotent, so a move is never charged twice. */
+export async function gameMove(sessionId: string, side: 0 | 1, kind: MoveKind): Promise<{ coins: number; spent: number }> {
+  const r = check(await supabase.rpc(`${P}game_action`, { p_action: moveId(), p_session: sessionId, p_side: side, p_kind: kind })) as { coins: number; spent?: number };
+  return { coins: Number(r.coins), spent: Number(r.spent ?? 0) };
+}
+export async function fetchGameActions(sessionId: string): Promise<ActionRow[]> {
+  const rows = check(await supabase.from(GAME_ACTIONS_TABLE).select('*').eq('session_id', sessionId)
+    .order('created_at', { ascending: false }).limit(120)) as ActionRow[];
+  return rows.reverse();
+}
+
+/** Moves of the running game (realtime + 2 s polling fallback), oldest first. */
+export function useGameActions(sessionId: string | null, active: boolean) {
+  const [moves, setMoves] = useState<ActionRow[]>([]);
+  const load = useCallback(async () => { if (sessionId) setMoves(await fetchGameActions(sessionId).catch(() => [])); }, [sessionId]);
+  useEffect(() => {
+    if (!sessionId) { setMoves([]); return; }
+    void load();
+    const off = subscribeTables(`moves-${sessionId}`, [{ table: GAME_ACTIONS_TABLE, filter: `session_id=eq.${sessionId}` }], (row) => {
+      const m = row as unknown as ActionRow;
+      if (m.action_id) setMoves((cur) => (cur.some((x) => x.action_id === m.action_id) ? cur : [...cur, m]));
+    });
+    const t = setInterval(load, active ? 2000 : 8000);
+    return () => { off(); clearInterval(t); };
+  }, [sessionId, load, active]);
+  return moves;
 }
