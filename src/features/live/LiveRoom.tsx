@@ -594,7 +594,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           <Image source={bgSource(bgKey)} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />
         </View>
       )}
-      {mode === 'video' && !seated && isHost ? <HostCamera /> : room.cover_url && mode === 'video' && !seated ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
+      {mode === 'video' && !seated && isHost && !inGame ? <HostCamera /> : room.cover_url && mode === 'video' && !seated ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike}>
         {hearts.map((h) => <Text key={h.id} style={[s.heart, { left: h.x - 12, top: h.y - 12 }]}>❤️</Text>)}
@@ -655,7 +655,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 }}><Text style={[s.hostN, { fontSize: 14 }]}>{hostName}</Text><VipTag id={host?.id} /></View>
         </View>
       ) : null}
-      {inGame && roomGame && <LiveGameStage key={roomGame.id} game={roomGame} me={me} onDone={dismissGame} onForfeitRef={forfeitRef} />}
+      {inGame && roomGame && <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />}
       {!seated && !inGame && (state?.fs_split
         ? <>{col(fsGuests.filter((_, k) => k % 2 === 1), 'left')}{col(fsGuests.filter((_, k) => k % 2 === 0), 'right')}</>
         : col(fsGuests, 'right'))}

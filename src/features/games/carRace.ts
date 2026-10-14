@@ -1,15 +1,18 @@
-// Car-race physics shared by the live duel and the server (migration 026 keeps the same formula).
-// Distance is driven only by paid moves: d(T) = 14*T + Σgas 48*(1-e^(-(T-ti)/3)) - Σbrake 30*(1-e^(-(T-ti)/2.5)).
-export const IDLE_SPEED = 14;
-export const GAS_PUSH = 48;
-export const GAS_TAU = 3;
-export const BRAKE_DRAG = 30;
-export const BRAKE_TAU = 2.5;
-/** Coins charged per move (server-side source of truth). Participant payments go to the platform;
- *  viewer payments count as support and 20% goes to the car they back. */
-export const MOVE_COST = { gas: 20, brake: 30 } as const;
-/** Per-kind cooldown, enforced server-side too. */
-export const MOVE_COOLDOWN = { gas: 900, brake: 4000 } as const;
+// Car-race physics shared by the live duel and the server (migration 027 mirrors this exactly).
+// Both cars start identical at BASE_SPEED. A paid pedal changes that car's speed by a fixed step
+// that ramps in over RAMP seconds and then holds, the way a real car keeps the gear it gained:
+//   v(T) = max(0, 10 + Σ step·(1 − e^(−(T−ti)/τ)))
+//   d(T) = max(0, 10·T + Σ step·((T−ti) − τ·(1 − e^(−(T−ti)/τ))))
+// Speed never reaches 0 (the brake cap stays below BASE_SPEED) and distance never decreases, so a
+// car can never jump backwards and no frame can jitter.
+export const BASE_SPEED = 10; // m/s — the same gentle start speed for both cars
+export const STEP = { gas: 6, brake: 4 } as const; // m/s gained / taken away per pedal tap
+export const RAMP = { gas: 2.5, brake: 2.0 } as const; // seconds to reach ~63 % of the step
+export const SPEED_CAP = { gas: 24, brake: 8 } as const; // max summed m/s per car (brake < BASE_SPEED)
+/** Coins charged per pedal tap. The server charges exactly these (10 = +6 m/s, 30 = −4 m/s). */
+export const MOVE_COST = { gas: 10, brake: 30 } as const;
+/** Per-kind cooldown in ms, also enforced server-side. */
+export const MOVE_COOLDOWN = { gas: 1500, brake: 5000 } as const;
 export type MoveKind = keyof typeof MOVE_COST;
 
 export interface Move {
@@ -17,42 +20,70 @@ export interface Move {
   coins: number; reward: number; created_at: string;
 }
 
-const elapsedOf = (startedAt: number | null, durationS: number, nowMs: number) =>
-  Math.max(0, Math.min((nowMs - (startedAt ?? nowMs)) / 1000, durationS));
-const since = (iso: string, startedAt: number) => Math.max(0, (Date.parse(iso) - startedAt) / 1000);
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const at = (iso: string) => Date.parse(iso);
+const order = (a: Move, b: Move) => at(a.created_at) - at(b.created_at) || (a.action_id < b.action_id ? -1 : 1);
+const rampIn = (dt: number, tau: number) => (dt <= 0 ? 0 : 1 - Math.exp(-dt / tau));
+const rampArea = (dt: number, tau: number) => (dt <= 0 ? 0 : dt - tau * (1 - Math.exp(-dt / tau)));
 
-/** Distance (metres) and speed (metres/second) of one car at `nowMs`. */
-export function carState(moves: Move[], side: number, startedAt: number | null, durationS: number, nowMs: number) {
-  if (!startedAt) return { d: 0, v: 0 };
-  const t = elapsedOf(startedAt, durationS, nowMs);
-  let d = IDLE_SPEED * t; let v = IDLE_SPEED;
-  for (const m of moves) {
-    if (m.side !== side) continue;
-    const ti = since(m.created_at, startedAt);
-    if (ti > t) continue;
-    const dt = t - ti;
-    if (m.kind === 'gas') { d += GAS_PUSH * (1 - Math.exp(-dt / GAS_TAU)); v += (GAS_PUSH / GAS_TAU) * Math.exp(-dt / GAS_TAU); }
-    else { d -= BRAKE_DRAG * (1 - Math.exp(-dt / BRAKE_TAU)); v -= (BRAKE_DRAG / BRAKE_TAU) * Math.exp(-dt / BRAKE_TAU); }
+/** The ramped steps that actually reach one car, in purchase order, with the speed cap respected. */
+export function carSteps(moves: Move[], side: number, startedAt: number) {
+  const used = { gas: 0, brake: 0 };
+  const out: { kind: MoveKind; ti: number; amp: number }[] = [];
+  for (const m of moves.filter((x) => x.side === side).sort(order)) {
+    const amp = Math.max(0, Math.min(STEP[m.kind], SPEED_CAP[m.kind] - used[m.kind]));
+    if (!amp) continue;
+    used[m.kind] += amp;
+    out.push({ kind: m.kind, ti: Math.max(0, (at(m.created_at) - startedAt) / 1000), amp });
   }
-  return { d: Math.max(0, d), v: Math.max(0, v) };
+  return out;
 }
 
-/** Baseline distance of an idle car over the full race — used as the track-length reference. */
-export const baselineDistance = (durationS: number) => IDLE_SPEED * durationS;
+/** m/s still available for one car and pedal — the server refuses (and never charges) beyond this. */
+export function capLeft(moves: Move[], side: number, kind: MoveKind) {
+  const bought = Math.min(moves.filter((m) => m.side === side && m.kind === kind).length * STEP[kind], SPEED_CAP[kind]);
+  return Math.max(0, SPEED_CAP[kind] - bought);
+}
+
+/** Distance (m), speed (m/s) and whether a ramp is still building up, for one car. */
+export function carState(moves: Move[], side: number, startedAt: number | null, durationS: number, nowMs: number) {
+  if (!startedAt) return { d: 0, v: 0, boost: false, brake: false };
+  const t = clamp((nowMs - startedAt) / 1000, 0, durationS);
+  let d = BASE_SPEED * t;
+  let v = BASE_SPEED;
+  let boost = false;
+  let brake = false;
+  for (const s of carSteps(moves, side, startedAt)) {
+    const dt = t - s.ti;
+    if (dt < 0) continue;
+    const signed = s.kind === 'gas' ? s.amp : -s.amp;
+    d += signed * rampArea(dt, RAMP[s.kind]);
+    v += signed * rampIn(dt, RAMP[s.kind]);
+    if (dt <= RAMP[s.kind] * 2) { if (s.kind === 'gas') boost = true; else brake = true; }
+  }
+  return { d: Math.max(0, d), v: Math.max(0, v), boost, brake };
+}
+
+/** Distance of a car that never touches a pedal — the track-length reference. */
+export const baselineDistance = (durationS: number) => BASE_SPEED * durationS;
 
 /** Moves of one kind still cooling down for `actorId` (ms left). */
 export function cooldownLeft(moves: Move[], actorId: string, kind: MoveKind, nowMs: number) {
   let last = 0;
-  for (const m of moves) if (m.actor_id === actorId && m.kind === kind) last = Math.max(last, Date.parse(m.created_at));
+  for (const m of moves) if (m.actor_id === actorId && m.kind === kind) last = Math.max(last, at(m.created_at));
   const wait = MOVE_COOLDOWN[kind];
   return last ? Math.max(0, last + wait - nowMs) : 0;
 }
 
-/** Engine sound mapping: a faster car revs higher and gets louder. */
-export const engineTone = (speed: number) => ({
-  rate: Math.min(1.8, Math.max(0.6, 0.7 + (speed / 70) * 0.9)),
-  volume: Math.min(0.55, Math.max(0.04, 0.06 + (speed / 70) * 0.9)),
-});
+/** Engine note for one car: revs rise with speed, a ramp still building adds a little pitch and load.
+ *  `bias` keeps the two engines a little apart so they never sound like the same car. */
+export function engineTone(speed: number, boosting: boolean, braking: boolean, bias: number) {
+  const load = clamp(speed / (BASE_SPEED + SPEED_CAP.gas), 0, 1);
+  return {
+    rate: clamp(bias * (0.74 + load * 0.5) + (boosting ? 0.05 : 0) - (braking ? 0.04 : 0), 0.62, 1.7),
+    volume: clamp(0.05 + load * 0.5 + (boosting ? 0.08 : 0) - (braking ? 0.05 : 0), 0.03, 0.6),
+  };
+}
 
 /** Idempotency key for a paid move, so a retry can never be charged twice. */
 export function moveId(): string {

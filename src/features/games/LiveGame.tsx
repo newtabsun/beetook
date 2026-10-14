@@ -13,10 +13,14 @@ import { createLiveRoom, fetchMiniProfiles, myId, type MiniProfile } from '../..
 import { openLive } from '../../lib/presence';
 import {
   GAME_TABLE, cancelInvite, fetchIncomingInvites, findOpponents, forfeitGame, gameMove, gameName, getHostingRoom, inviteToGame,
-  respondInvite, settleGame, useGameActions, useGameSession, type ActionRow, type Candidate, type GameSession,
+  respondInvite, settleGame, useGameActions, useGameSession, type Candidate, type GameSession,
 } from '../../lib/games';
 import { useRaceAudio } from './useRaceAudio';
-import { MOVE_COOLDOWN, MOVE_COST, baselineDistance, carState, cooldownLeft, type MoveKind } from './carRace';
+import { MOVE_COOLDOWN, MOVE_COST, STEP, baselineDistance, carState, capLeft, cooldownLeft, type MoveKind } from './carRace';
+import { ChatCard, escapeHtml } from '../live/ChatCard';
+import { HostCamera } from '../live/HostCamera';
+import { bgSource } from '../live/liveBackgrounds';
+import { useLiveBg } from '../live/BgPicker';
 import { subscribeTables } from '../../lib/api';
 import { colors } from '../../theme';
 
@@ -215,7 +219,7 @@ export function IncomingGameInvites({ userId }: { userId: string | null }) {
 }
 
 // ---------------- In-room game stage ----------------
-export function LiveGameStage({ game, me, onDone, onForfeitRef }: { game: GameSession; me: string; onDone: () => void; onForfeitRef?: { current: (() => void) | null } }) {
+export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: GameSession; me: string; bg?: string | null; onDone: () => void; onForfeitRef?: { current: (() => void) | null } }) {
   const [people, setPeople] = useState<Record<string, MiniProfile>>({});
   const { refresh: refreshWallet, coins } = useWallet();
   const now = useNow(200);
@@ -265,54 +269,71 @@ export function LiveGameStage({ game, me, onDone, onForfeitRef }: { game: GameSe
   const b = carState(moves, 1, startedAt, dur, nowMs);
   const ref = Math.max(baselineDistance(dur), a.d, b.d, 1);
 
+  // Engine sound only — one looping recording per car. The sample never restarts, so there is no
+  // note-stepping; pitch and volume are eased by the players inside useRaceAudio.
   const LEVELS = [0, 0.35, 0.7, 1] as const;
   const [level, setLevel] = useState(2);
   const muted = LEVELS[level] === 0;
-  const [speeds, setSpeeds] = useState({ 0: 0, 1: 0 });
-  useEffect(() => {
-    const t = setInterval(() => setSpeeds({ 0: Math.round(a.d > 0 || running ? a.v : 0), 1: Math.round(b.d > 0 || running ? b.v : 0) }), 150);
-    return () => clearInterval(t);
-  }, [a.v, b.v, running]);
-  const audio = useRaceAudio(speeds, running && !muted, LEVELS[level]);
-  const lastSkid = useRef('');
-  useEffect(() => {
-    const last = moves.filter((m) => m.kind === 'brake').pop();
-    if (last && last.action_id !== lastSkid.current) { lastSkid.current = last.action_id; audio.skid(); }
-  }, [moves]); // eslint-disable-line react-hooks/exhaustive-deps
+  const audio = useRaceAudio({ 0: { v: a.v, boost: a.boost, brake: a.brake }, 1: { v: b.v, boost: b.boost, brake: b.brake } },
+    running && !muted, LEVELS[level]);
   useEffect(() => { if (!running) audio.stop(); }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [busyKind, setBusyKind] = useState<string | null>(null);
   const mineSide = side;
   const canPay = (cost: number) => coins === null || coins >= cost;
+  /** Both cars start identical, so a pedal is the only thing that changes a speed. */
+  const gain = (kind: MoveKind) => kind === 'gas' ? `+${STEP.gas} m/s` : `−${STEP.brake} m/s`;
   const doMove = async (targetSide: 0 | 1, kind: MoveKind) => {
     if (!running) return;
-    if (!canPay(MOVE_COST[kind])) { notify('Not enough coins', 'Recharge your wallet to keep playing.'); return; }
+    if (!canPay(MOVE_COST[kind])) { notify('Not enough coins', `A ${kind === 'gas' ? 'gas' : 'brake'} pedal costs 🪙 ${MOVE_COST[kind]}.`); return; }
+    if (capLeft(moves, targetSide, kind) <= 0) { notify('Speed limit reached', `That car already holds its maximum ${kind === 'gas' ? 'boost' : 'slow-down'}.`); return; }
     setBusyKind(`${kind}${targetSide}`);
     try {
       const r = await gameMove(session.id, targetSide, kind);
       void refreshWallet();
-      if (kind === 'brake') audio.skid();
       if (r.coins === 0) notify('Balance empty', 'Recharge to continue supporting.');
-    } catch (e) { notify(kind === 'gas' ? 'Boost failed' : 'Brake failed', friendlyError(e)); } finally { setBusyKind(null); }
+    } catch (e) { notify(kind === 'gas' ? 'Gas pedal failed' : 'Brake pedal failed', friendlyError(e)); } finally { setBusyKind(null); }
   };
 
   useEffect(() => {
     const unknown = [...new Set(moves.map((m) => m.actor_id))].filter((u) => !people[u]);
     if (unknown.length) void fetchMiniProfiles(unknown).then((m) => setPeople((cur) => ({ ...cur, ...m }))).catch(() => undefined);
   }, [moves, people]);
-  const feed = moves.slice(-4).reverse();
-  const feedText = (m: ActionRow) => {
-    const who = m.actor_id === session.host_id ? nameOf(h) : m.actor_id === session.opponent_id ? nameOf(o) : nameOf(people[m.actor_id]);
-    const car = (m.side as 0 | 1) === 0 ? 'blue' : 'green';
-    return `${who} ${m.kind === 'gas' ? 'boosted' : 'braked'} the ${car} car · 🪙 ${m.coins}`;
+  // Action notices use the chat-card design but sit in their own box, outside the comment list.
+  const notices = moves.slice(-3).reverse().map((m) => ({
+    m,
+    p: m.actor_id === session.host_id ? h : m.actor_id === session.opponent_id ? o : people[m.actor_id],
+    text: `${m.kind === 'gas' ? '⛽ gas pedal · ' + gain('gas') : '🛑 brake pedal · ' + gain('brake')} on ${nameOf((m.side as 0 | 1) === 0 ? h : o)}'s car · 🪙 ${m.coins}`,
+  }));
+
+  const storedBg = useLiveBg();
+  const bgImg = bgSource(bg ?? storedBg);
+
+  /** One pedal column per player, outside the road on that player's side. */
+  const pedalCol = (sd: 0 | 1) => {
+    const mineCol = isPlayer && mineSide === sd;
+    const enabled = running && (!isPlayer || mineCol);
+    const rival = (1 - sd) as 0 | 1;
+    return (
+      <View style={[st.pedals, sd === 0 ? { left: 4 } : { right: 4 }]} pointerEvents="box-none">
+        <Text style={[st.pedalOwner, { color: sd === 0 ? BLUE : AMBER }]} numberOfLines={1}>{mineCol ? 'YOU' : nameOf(sd === 0 ? h : o)}</Text>
+        <Pedal kind="gas" color="#22c55e" enabled={enabled} sub={gain('gas')} cd={cooldownLeft(moves, me, 'gas', nowMs)}
+          busy={busyKind === `gas${sd}`} full={capLeft(moves, sd, 'gas') <= 0} onPress={() => void doMove(sd, 'gas')} />
+        <Pedal kind="brake" color="#FF3B30" enabled={enabled} sub={gain('brake')} cd={cooldownLeft(moves, me, 'brake', nowMs)}
+          busy={busyKind === `brake${rival}`} full={capLeft(moves, rival, 'brake') <= 0} onPress={() => void doMove(rival, 'brake')} />
+      </View>
+    );
   };
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <VsCard game={session} h={h} o={o} hs={a.d} os={b.d} left={session.status === 'active' ? (startsIn ? dur : left) : 0} />
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} pointerEvents="none">
+        {bgImg != null && <Image source={bgImg} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />}
+      </View>
+      <VsCard game={session} h={h} o={o} hs={a.d} os={b.d} me={me} left={session.status === 'active' ? (startsIn ? dur : left) : 0} />
 
       <View style={st.arena} pointerEvents="box-none">
-        <RaceTrack a={a.d} b={a ? b.d : 0} ref_={ref} hName={nameOf(h)} oName={nameOf(o)} running={running} />
+        <RaceTrack a={a.d} b={b.d} v={(a.v + b.v) / 2} running={running} />
 
         <View style={st.arenaTop} pointerEvents="box-none">
           <Pressable accessibilityLabel="Engine sound volume" onPress={() => setLevel((l) => (l + 1) % LEVELS.length)} style={st.volBtn}>
@@ -326,39 +347,12 @@ export function LiveGameStage({ game, me, onDone, onForfeitRef }: { game: GameSe
         </View>
 
         {startsIn > 0 && session.status === 'active' && <Countdown n={startsIn} />}
+        {session.status === 'active' && pedalCol(0)}
+        {session.status === 'active' && pedalCol(1)}
 
-        {running && (
-          <View style={st.feed}>
-            {feed.map((m) => <Text key={m.action_id} style={st.feedRow}>{feedText(m)}</Text>)}
-          </View>
-        )}
-
-        {running && isPlayer && mineSide !== null && (
-          <View style={st.controls}>
-            <Ctrl label="BOOST MY CAR" sub={`🚀 tap · 🪙 ${MOVE_COST.gas}`} color={mineSide === 0 ? BLUE : AMBER}
-              cd={cooldownLeft(moves, me, 'gas', nowMs)} wait={MOVE_COOLDOWN.gas} busy={busyKind === `gas${mineSide}`}
-              onPress={() => void doMove(mineSide, 'gas')} />
-            <Ctrl label="BRAKE RIVAL" sub={`🛑 tap · 🪙 ${MOVE_COST.brake}`} color="#FF3B30"
-              cd={cooldownLeft(moves, me, 'brake', nowMs)} wait={MOVE_COOLDOWN.brake} busy={busyKind === `brake${1 - mineSide}`}
-              onPress={() => void doMove((1 - mineSide) as 0 | 1, 'brake')} />
-          </View>
-        )}
-
-        {running && !isPlayer && (
-          <View style={st.viewerBar}>
-            {([0, 1] as const).map((sd) => (
-              <View key={sd} style={[st.viewerCol, { borderColor: sd === 0 ? BLUE : AMBER }]}>
-                <Text style={st.viewerName} numberOfLines={1}>{nameOf(sd === 0 ? h : o)}</Text>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  <Ctrl small label="🚀" sub={`🪙 ${MOVE_COST.gas}`} color={sd === 0 ? BLUE : AMBER}
-                    cd={cooldownLeft(moves, me, 'gas', nowMs)} wait={MOVE_COOLDOWN.gas} busy={busyKind === `gas${sd}`}
-                    onPress={() => void doMove(sd, 'gas')} />
-                  <Ctrl small label="🛑" sub={`🪙 ${MOVE_COST.brake}`} color="#FF3B30"
-                    cd={cooldownLeft(moves, me, 'brake', nowMs)} wait={MOVE_COOLDOWN.brake} busy={busyKind === `brake${sd}`}
-                    onPress={() => void doMove(sd, 'brake')} />
-                </View>
-              </View>
-            ))}
+        {running && notices.length > 0 && (
+          <View style={st.notices} pointerEvents="none" testID="game-notices">
+            {notices.map((n) => <ChatCard key={n.m.action_id} userId={n.m.actor_id} p={n.p} html={escapeHtml(n.text)} mine={n.m.actor_id === me} />)}
           </View>
         )}
       </View>
@@ -368,50 +362,53 @@ export function LiveGameStage({ game, me, onDone, onForfeitRef }: { game: GameSe
   );
 }
 
-function Ctrl({ label, sub, color, cd, wait, busy, small, onPress }: { label: string; sub: string; color: string; cd: number; wait: number; busy: boolean; small?: boolean; onPress: () => void }) {
+/** Vertical pedal: fixed size, no press-scale or pulse, so nothing ever shakes. */
+function Pedal({ kind, color, enabled, sub, cd, busy, full, onPress }: { kind: MoveKind; color: string; enabled: boolean; sub: string; cd: number; busy: boolean; full: boolean; onPress: () => void }) {
   const cooling = cd > 0;
+  const off = !enabled || cooling || busy || full;
+  const fill = cooling ? Math.max(0, Math.min(1, 1 - cd / MOVE_COOLDOWN[kind])) : 1;
   return (
-    <Pressable accessibilityLabel={`${label} ${sub}`} disabled={cooling || busy} onPress={onPress}
-      style={({ pressed }) => [small ? st.ctrlS : st.ctrl, { borderColor: color, backgroundColor: cooling ? 'rgba(0,0,0,0.6)' : color + '33' },
-        pressed && !cooling && { transform: [{ scale: 0.95 }] }, (cooling || busy) && { opacity: 0.55 }]}>
-      <Text style={[small ? st.ctrlST : st.ctrlT, { color: cooling ? 'rgba(255,255,255,0.7)' : '#fff' }]}>
-        {cooling ? `${(cd / 1000).toFixed(1)}s` : busy ? '…' : label}
-      </Text>
-      <Text style={st.ctrlSub}>{cooling ? 'cooling down' : sub}</Text>
-      {cooling && <View style={[st.cdBar, { width: `${Math.max(0, Math.min(100, 100 - (cd / wait) * 100))}%`, backgroundColor: color }]} />}
+    <Pressable accessibilityLabel={`${kind === 'gas' ? 'Gas pedal' : 'Brake pedal'} · ${MOVE_COST[kind]} coins`} disabled={off} onPress={onPress}
+      style={({ pressed }) => [st.pedal, { borderColor: color, opacity: !enabled ? 0.35 : off ? 0.6 : 1 }, pressed && !off && { backgroundColor: color + '55' }]}>
+      <Text style={st.pedalIc}>{kind === 'gas' ? '⛽' : '🛑'}</Text>
+      <Text style={st.pedalT}>{kind === 'gas' ? 'GAS' : 'BRAKE'}</Text>
+      <View style={st.pedalBar}><View style={[st.pedalFill, { height: `${Math.round(fill * 100)}%`, backgroundColor: color }]} /></View>
+      <Text style={st.pedalSub}>{full ? 'MAX' : cooling ? `${(cd / 1000).toFixed(1)}s` : busy ? '…' : sub}</Text>
+      <View style={[st.pedalCost, { backgroundColor: color }]}><Text style={st.pedalCostT}>🪙 {MOVE_COST[kind]}</Text></View>
     </Pressable>
   );
 }
 
-function VsCard({ game, h, o, hs, os, left }: { game: GameSession; h?: MiniProfile; o?: MiniProfile; hs: number; os: number; left: number }) {
-  const pulse = useRef(new Animated.Value(0)).current;
-  useEffect(() => { const a = Animated.loop(Animated.sequence([Animated.timing(pulse, { toValue: 1, duration: 700, useNativeDriver: true, easing: Easing.inOut(Easing.quad) }), Animated.timing(pulse, { toValue: 0, duration: 700, useNativeDriver: true })])); a.start(); return () => a.stop(); }, [pulse]);
-  const total = game.host_support + game.opp_support;
-  const share = total ? game.host_support / total : 0.5;
-  const leader = hs === os ? 0 : hs > os ? 0 : 1;
-  const P = ({ p, score, color, sup, right, lead }: { p?: MiniProfile; score: number; color: string; sup: number; right?: boolean; lead: boolean }) => (
-    <View style={[st.vsSide, right && { flexDirection: 'row-reverse' }]}>
-      <View style={[st.vsAv, { borderColor: color }]}><VipAvatar userId={p?.id} uri={p?.avatar_url} name={nameOf(p)} size={38} status={false} liveBadge={false} /></View>
-      <View style={{ flexShrink: 1, alignItems: right ? 'flex-end' : 'flex-start' }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          {lead && <Text>{'👑'}</Text>}
-          <Text style={st.vsName} numberOfLines={1}>{nameOf(p)}</Text>
-        </View>
-        <Text style={[st.vsScore, { color }]}>{Math.round(score)} m</Text>
-        <Text style={st.vsSup}>📣 {formatCoins(sup)}</Text>
-      </View>
+/** 1:1 competitor tile: my own tile shows my live camera; the rival shows their picture. */
+function Tile({ p, uid, me, color, lead }: { p?: MiniProfile; uid: string; me: string; color: string; lead: boolean }) {
+  return (
+    <View style={[st.tile, { borderColor: color }]}>
+      {uid === me ? <HostCamera />
+        : p?.avatar_url ? <Image source={{ uri: p.avatar_url }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        : <View style={[StyleSheet.absoluteFill, st.tileEmpty]}><Text style={st.tileInit}>{nameOf(p).slice(0, 1).toUpperCase()}</Text></View>}
+      <View style={st.tileFoot}><Text style={st.tileName} numberOfLines={1}>{lead ? '👑 ' : ''}{nameOf(p)}</Text></View>
     </View>
   );
+}
+
+function VsCard({ game, h, o, hs, os, left, me }: { game: GameSession; h?: MiniProfile; o?: MiniProfile; hs: number; os: number; left: number; me: string }) {
+  const total = game.host_support + game.opp_support;
+  const share = total ? game.host_support / total : 0.5;
   return (
     <View style={st.vs} testID="vs-card">
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <P p={h} score={hs} color={BLUE} sup={game.host_support} lead={leader === 0 && hs !== os} />
-        <View style={{ alignItems: 'center', width: 64 }}>
-          <Animated.Text style={[st.vsMark, { transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.15] }) }] }]}>VS</Animated.Text>
-          <Text style={st.vsTime}>{mmss(left)}</Text>
+        <Tile p={h} uid={game.host_id} me={me} color={BLUE} lead={hs > os} />
+        <View style={st.vsMid}>
+          <View style={st.vsScores}>
+            <Text style={[st.vsScore, { color: BLUE }]}>{Math.round(hs)} m</Text>
+            <Text style={[st.vsScore, { color: AMBER }]}>{Math.round(os)} m</Text>
+          </View>
+          <Text style={st.vsMark}>VS</Text>
+          <Text style={st.vsTime}>⏱ {mmss(left)}</Text>
           <Text style={st.vsPot}>🪙 {formatCoins(game.stake * 2)}</Text>
+          <Text style={st.vsSup} numberOfLines={1}>📣 {formatCoins(game.host_support)} · {formatCoins(game.opp_support)}</Text>
         </View>
-        <P p={o} score={os} color={AMBER} sup={game.opp_support} right lead={leader === 1} />
+        <Tile p={o} uid={game.opponent_id} me={me} color={AMBER} lead={os > hs} />
       </View>
       <View style={st.supBar}><View style={{ flex: share, backgroundColor: BLUE }} /><View style={{ flex: 1 - share, backgroundColor: AMBER }} /></View>
     </View>
@@ -420,59 +417,45 @@ function VsCard({ game, h, o, hs, os, left }: { game: GameSession; h?: MiniProfi
 
 const CAR_PNG = [require('../../../assets/games/car-racing/car_1.png'), require('../../../assets/games/car-racing/car_2.png')];
 
-function RaceTrack({ a, b, ref_, hName, oName, running }: { a: number; b: number; ref_: number; hName: string; oName: string; running: boolean }) {
-  const [size, setSize] = useState({ w: 240, h: 400 });
-  const road = useRef(0);
-  const yA = useRef(size.h * 0.5); const yB = useRef(size.h * 0.5);
-  const smooth = useRef({ a: size.h * 0.5, b: size.h * 0.5, road: 0 });
+/** Vertical road; one rAF loop eases car positions toward targets (dt-based), so overtakes glide. */
+function RaceTrack({ a, b, v, running }: { a: number; b: number; v: number; running: boolean }) {
+  const [hgt, setHgt] = useState(400);
+  const target = useRef({ a, b, v });
+  target.current = { a, b, v };
+  const pos = useRef({ ya: 0.6, yb: 0.6, road: 0 });
   const [, tick] = useState(0);
-  const lead = Math.tanh((a - b) / 60);
-
   useEffect(() => {
     if (!running) return;
-    let raf = 0; let last = performance.now();
+    let raf = 0; let last = 0;
     const loop = (t: number) => {
-      const dt = Math.min((t - last) / 1000, 0.1); last = t;
-      const s = smooth.current;
-      const k = 1 - Math.exp(-dt * 2.6);
-      s.a += ((size.h * 0.5) - lead * size.h * 0.27 - s.a) * k;
-      s.b += ((size.h * 0.5) + lead * size.h * 0.27 - s.b) * k;
-      s.road = (s.road + 260 * dt) % 64;
-      yA.current = s.a; yB.current = s.b; road.current = s.road;
+      const dt = last ? Math.min((t - last) / 1000, 0.05) : 0; last = t;
+      const g = target.current; const p = pos.current;
+      const lead = Math.tanh((g.a - g.b) / 40);
+      const k = 1 - Math.exp(-dt * 1.6);
+      p.ya += (0.6 - lead * 0.26 - p.ya) * k;
+      p.yb += (0.6 + lead * 0.26 - p.yb) * k;
+      p.road = (p.road + g.v * 9 * dt) % 64;
       tick((n) => (n + 1) % 1e6);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [running, lead, size.h]);
-
-  const progress = (d: number, color: string, label: string, mine: boolean) => (
-    <View style={st.progRow} pointerEvents="none">
-      <Text style={[st.progLbl, { color }]} numberOfLines={1}>{mine ? 'YOU' : label}</Text>
-      <View style={st.progTrack}><View style={[st.progFill, { width: `${Math.min(100, (d / ref_) * 100)}%`, backgroundColor: color }]} /></View>
-      <Text style={st.progM}>{Math.round(d)} m</Text>
-    </View>
-  );
-
-  const Car = ({ y, side, label }: { y: number; side: 0 | 1; label: string }) => (
-    <View style={[st.car, { top: y - 40 }]} pointerEvents="none">
-      <Text style={[st.carLabel, { color: side === 0 ? BLUE : AMBER }]} numberOfLines={1}>{label}</Text>
-      <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
-      <View style={[st.carGlow, { backgroundColor: (side === 0 ? BLUE : AMBER) + '44' }]} />
-    </View>
-  );
-
-  return (
-    <View style={st.trackWrap} onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })} pointerEvents="none">
-      <View style={st.track}>
-        {Array.from({ length: Math.ceil(size.h / 64) + 2 }, (_, i) => <View key={i} style={[st.dash, { top: i * 64 - 64 + road.current }]} />)}
-        <View style={[st.edge, { left: 0 }]} /><View style={[st.edge, { right: 0 }]} />
-        <View style={[st.lane, { left: 0 }]}><Car y={yA.current} side={0} label={hName} /></View>
-        <View style={[st.lane, { right: 0 }]}><Car y={yB.current} side={1} label={oName} /></View>
+  }, [running]);
+  const p = pos.current;
+  const car = (side: 0 | 1, y: number) => (
+    <View style={[st.lane, side === 0 ? { left: 0 } : { right: 0 }]}>
+      <View style={[st.car, { transform: [{ translateY: y * hgt - 40 }] }]}>
+        <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
+        <View style={[st.carGlow, { backgroundColor: (side === 0 ? BLUE : AMBER) + '55' }]} />
       </View>
-      <View style={st.prog} pointerEvents="none">
-        {progress(a, BLUE, hName, false)}
-        {progress(b, AMBER, oName, false)}
+    </View>
+  );
+  return (
+    <View style={st.trackWrap} onLayout={(e) => setHgt(e.nativeEvent.layout.height)} pointerEvents="none">
+      <View style={st.track}>
+        {Array.from({ length: Math.ceil(hgt / 64) + 2 }, (_, i) => <View key={i} style={[st.dash, { transform: [{ translateY: i * 64 - 64 + p.road }] }]} />)}
+        {car(0, p.ya)}
+        {car(1, p.yb)}
       </View>
     </View>
   );
@@ -548,7 +531,7 @@ const st = StyleSheet.create({
   stakeT: { color: '#FFD700', fontSize: 20, fontWeight: '900' },
   bar: { alignSelf: 'stretch', height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.1)', marginTop: 12, overflow: 'hidden' },
   barFill: { height: 4, backgroundColor: OR },
-  vs: { marginHorizontal: 10, marginTop: 70, padding: 8, borderRadius: 18, backgroundColor: 'rgba(12,12,20,0.82)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', zIndex: 15 },
+  vs: { marginHorizontal: 6, marginTop: 66, padding: 6, borderRadius: 18, backgroundColor: 'rgba(12,12,20,0.82)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', zIndex: 15 },
   vsSide: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   vsAv: { borderWidth: 2, borderRadius: 24, padding: 1 },
   vsName: { color: '#fff', fontSize: 11, fontWeight: '800' },
@@ -559,10 +542,10 @@ const st = StyleSheet.create({
   vsPot: { color: '#FFD700', fontSize: 10, fontWeight: '800' },
   supBar: { flexDirection: 'row', height: 4, borderRadius: 2, overflow: 'hidden', marginTop: 6 },
   arena: { flex: 1, marginTop: 6 },
-  track: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, marginHorizontal: '18%', backgroundColor: 'rgba(40,40,48,0.75)', borderLeftWidth: 3, borderRightWidth: 3, borderColor: '#fff', overflow: 'hidden' },
-  dash: { position: 'absolute', left: '50%', marginLeft: -2, width: 4, height: 30, backgroundColor: 'rgba(255,255,255,0.7)' },
+  track: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, marginHorizontal: '19%', backgroundColor: 'rgba(40,40,48,0.75)', borderLeftWidth: 3, borderRightWidth: 3, borderColor: '#fff', overflow: 'hidden' },
+  dash: { position: 'absolute', top: 0, left: '50%', marginLeft: -2, width: 4, height: 30, backgroundColor: 'rgba(255,255,255,0.7)' },
   lane: { position: 'absolute', top: 0, bottom: 0, width: '50%', alignItems: 'center' },
-  car: { position: 'absolute', alignItems: 'center', width: 80 },
+  car: { position: 'absolute', top: 0, alignItems: 'center', width: 80 },
   carLabel: { color: '#fff', fontSize: 9, fontWeight: '800', marginBottom: 2, maxWidth: 80 },
   carBody: { width: 34, height: 56, borderRadius: 10, alignItems: 'center', paddingTop: 10, borderWidth: 2, borderColor: 'rgba(0,0,0,0.3)' },
   carGlass: { width: 22, height: 14, borderRadius: 4, backgroundColor: '#bfe9ff' },
@@ -604,4 +587,22 @@ const st = StyleSheet.create({
   edge: { position: 'absolute', top: 0, bottom: 0, width: 4, backgroundColor: 'rgba(255,255,255,0.85)' },
   carImg: { width: 46, height: 66 },
   carGlow: { position: 'absolute', bottom: 2, width: 42, height: 10, borderRadius: 5 },
+  tile: { width: '31%', aspectRatio: 1, borderRadius: 12, borderWidth: 2, overflow: 'hidden', backgroundColor: '#111' },
+  tileEmpty: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#222' },
+  tileInit: { color: '#fff', fontSize: 34, fontWeight: '900' },
+  tileFoot: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 6, paddingVertical: 3, backgroundColor: 'rgba(0,0,0,0.55)' },
+  tileName: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  vsMid: { flex: 1, alignItems: 'center', gap: 2, paddingHorizontal: 4 },
+  vsScores: { flexDirection: 'row', justifyContent: 'space-between', alignSelf: 'stretch' },
+  pedals: { position: 'absolute', top: 48, width: '17%', alignItems: 'center', gap: 8, zIndex: 40 },
+  pedalOwner: { fontSize: 9, fontWeight: '900', maxWidth: '100%' },
+  pedal: { width: '100%', maxWidth: 62, height: 128, borderRadius: 16, borderWidth: 2, alignItems: 'center', justifyContent: 'space-between', paddingTop: 6, paddingBottom: 4, backgroundColor: 'rgba(0,0,0,0.55)', overflow: 'hidden' },
+  pedalIc: { fontSize: 16 },
+  pedalT: { color: '#fff', fontSize: 9, fontWeight: '900' },
+  pedalBar: { width: 12, height: 34, borderRadius: 6, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'flex-end', overflow: 'hidden' },
+  pedalFill: { width: '100%', borderRadius: 6 },
+  pedalSub: { color: 'rgba(255,255,255,0.85)', fontSize: 8, fontWeight: '800' },
+  pedalCost: { borderRadius: 99, paddingHorizontal: 6, paddingVertical: 2 },
+  pedalCostT: { color: '#000', fontSize: 10, fontWeight: '900' },
+  notices: { position: 'absolute', left: '19%', right: '19%', bottom: 270, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 14, backgroundColor: 'rgba(10,10,16,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', zIndex: 35 },
 });
