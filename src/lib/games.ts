@@ -185,7 +185,12 @@ export async function fetchGameActions(sessionId: string): Promise<ActionRow[]> 
 /** Moves of the running game (realtime + 2 s polling fallback), oldest first. */
 export function useGameActions(sessionId: string | null, active: boolean) {
   const [moves, setMoves] = useState<ActionRow[]>([]);
-  const load = useCallback(async () => { if (sessionId) setMoves(await fetchGameActions(sessionId).catch(() => [])); }, [sessionId]);
+  // Keep the same array when nothing changed, so the race integral is not rebuilt on every poll.
+  const load = useCallback(async () => {
+    if (!sessionId) return;
+    const rows = await fetchGameActions(sessionId).catch(() => null);
+    if (rows) setMoves((cur) => (cur.length === rows.length && cur[cur.length - 1]?.action_id === rows[rows.length - 1]?.action_id ? cur : rows));
+  }, [sessionId]);
   useEffect(() => {
     if (!sessionId) { setMoves([]); return; }
     void load();

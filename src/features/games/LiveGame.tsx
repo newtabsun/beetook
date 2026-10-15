@@ -16,8 +16,7 @@ import {
   respondInvite, settleGame, useGameActions, useGameSession, type Candidate, type GameSession,
 } from '../../lib/games';
 import { useRaceAudio } from './useRaceAudio';
-import { MOVE_COOLDOWN, MOVE_COST, STEP, baselineDistance, carState, capLeft, cooldownLeft, type MoveKind } from './carRace';
-import { ChatCard, escapeHtml } from '../live/ChatCard';
+import { MOVE_COST, STEP, baselineDistance, carState, type MoveKind } from './carRace';
 import { HostCamera } from '../live/HostCamera';
 import { bgSource } from '../live/liveBackgrounds';
 import { useLiveBg } from '../live/BgPicker';
@@ -278,49 +277,40 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
     running && !muted, LEVELS[level]);
   useEffect(() => { if (!running) audio.stop(); }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [busyKind, setBusyKind] = useState<string | null>(null);
-  const mineSide = side;
   const canPay = (cost: number) => coins === null || coins >= cost;
-  /** Both cars start identical, so a pedal is the only thing that changes a speed. */
   const gain = (kind: MoveKind) => kind === 'gas' ? `+${STEP.gas} m/s` : `−${STEP.brake} m/s`;
+  /** Unlimited pedals: no cooldown and no lock while a tap is in flight — every tap is its own
+   *  idempotent paid move. The only limit is the coin balance (checked again by the server). */
   const doMove = async (targetSide: 0 | 1, kind: MoveKind) => {
     if (!running) return;
     if (!canPay(MOVE_COST[kind])) { notify('Not enough coins', `A ${kind === 'gas' ? 'gas' : 'brake'} pedal costs 🪙 ${MOVE_COST[kind]}.`); return; }
-    if (capLeft(moves, targetSide, kind) <= 0) { notify('Speed limit reached', `That car already holds its maximum ${kind === 'gas' ? 'boost' : 'slow-down'}.`); return; }
-    setBusyKind(`${kind}${targetSide}`);
     try {
       const r = await gameMove(session.id, targetSide, kind);
       void refreshWallet();
-      if (r.coins === 0) notify('Balance empty', 'Recharge to continue supporting.');
-    } catch (e) { notify(kind === 'gas' ? 'Gas pedal failed' : 'Brake pedal failed', friendlyError(e)); } finally { setBusyKind(null); }
+      if (r.coins === 0) notify('Balance empty', 'Recharge to keep playing.');
+    } catch (e) { notify(kind === 'gas' ? 'Gas pedal failed' : 'Brake pedal failed', friendlyError(e)); }
   };
 
-  useEffect(() => {
-    const unknown = [...new Set(moves.map((m) => m.actor_id))].filter((u) => !people[u]);
-    if (unknown.length) void fetchMiniProfiles(unknown).then((m) => setPeople((cur) => ({ ...cur, ...m }))).catch(() => undefined);
-  }, [moves, people]);
-  // Action notices use the chat-card design but sit in their own box, outside the comment list.
-  const notices = moves.slice(-3).reverse().map((m) => ({
-    m,
-    p: m.actor_id === session.host_id ? h : m.actor_id === session.opponent_id ? o : people[m.actor_id],
-    text: `${m.kind === 'gas' ? '⛽ gas pedal · ' + gain('gas') : '🛑 brake pedal · ' + gain('brake')} on ${nameOf((m.side as 0 | 1) === 0 ? h : o)}'s car · 🪙 ${m.coins}`,
-  }));
+  // Game messages: plain text only (no name, avatar or label), shown one at a time by NoticeTicker.
+  const noticeItems = useMemo(() => moves.map((m) => ({
+    id: m.action_id,
+    at: Date.parse(m.created_at),
+    text: `${m.kind === 'gas' ? '⛽ Gas' : '🛑 Brake'} ${gain(m.kind)} · ${(m.side as 0 | 1) === 0 ? 'blue' : 'green'} car · 🪙 ${m.coins}`,
+  })), [moves]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const storedBg = useLiveBg();
   const bgImg = bgSource(bg ?? storedBg);
 
   /** One pedal column per player, outside the road on that player's side. */
   const pedalCol = (sd: 0 | 1) => {
-    const mineCol = isPlayer && mineSide === sd;
+    const mineCol = isPlayer && side === sd;
     const enabled = running && (!isPlayer || mineCol);
     const rival = (1 - sd) as 0 | 1;
     return (
       <View style={[st.pedals, sd === 0 ? { left: 4 } : { right: 4 }]} pointerEvents="box-none">
         <Text style={[st.pedalOwner, { color: sd === 0 ? BLUE : AMBER }]} numberOfLines={1}>{mineCol ? 'YOU' : nameOf(sd === 0 ? h : o)}</Text>
-        <Pedal kind="gas" color="#22c55e" enabled={enabled} sub={gain('gas')} cd={cooldownLeft(moves, me, 'gas', nowMs)}
-          busy={busyKind === `gas${sd}`} full={capLeft(moves, sd, 'gas') <= 0} onPress={() => void doMove(sd, 'gas')} />
-        <Pedal kind="brake" color="#FF3B30" enabled={enabled} sub={gain('brake')} cd={cooldownLeft(moves, me, 'brake', nowMs)}
-          busy={busyKind === `brake${rival}`} full={capLeft(moves, rival, 'brake') <= 0} onPress={() => void doMove(rival, 'brake')} />
+        <Pedal kind="gas" color="#22c55e" enabled={enabled} sub={gain('gas')} onPress={() => void doMove(sd, 'gas')} />
+        <Pedal kind="brake" color="#FF3B30" enabled={enabled} sub={gain('brake')} onPress={() => void doMove(rival, 'brake')} />
       </View>
     );
   };
@@ -333,7 +323,7 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
       <VsCard game={session} h={h} o={o} hs={a.d} os={b.d} me={me} left={session.status === 'active' ? (startsIn ? dur : left) : 0} />
 
       <View style={st.arena} pointerEvents="box-none">
-        <RaceTrack a={a.d} b={b.d} v={(a.v + b.v) / 2} running={running} />
+        <RaceTrack a={a.d} b={b.d} av={a.v} bv={b.v} ab={a.boost} bb={b.boost} running={running} />
 
         <View style={st.arenaTop} pointerEvents="box-none">
           <Pressable accessibilityLabel="Engine sound volume" onPress={() => setLevel((l) => (l + 1) % LEVELS.length)} style={st.volBtn}>
@@ -349,12 +339,7 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
         {startsIn > 0 && session.status === 'active' && <Countdown n={startsIn} />}
         {session.status === 'active' && pedalCol(0)}
         {session.status === 'active' && pedalCol(1)}
-
-        {running && notices.length > 0 && (
-          <View style={st.notices} pointerEvents="none" testID="game-notices">
-            {notices.map((n) => <ChatCard key={n.m.action_id} userId={n.m.actor_id} p={n.p} html={escapeHtml(n.text)} mine={n.m.actor_id === me} />)}
-          </View>
-        )}
+        {running && <NoticeTicker items={noticeItems} />}
       </View>
 
       {session.status === 'finished' && <ResultOverlay game={session} h={h} o={o} me={me} coins={coins} onClose={onDone} />}
@@ -362,20 +347,79 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
   );
 }
 
-/** Vertical pedal: fixed size, no press-scale or pulse, so nothing ever shakes. */
-function Pedal({ kind, color, enabled, sub, cd, busy, full, onPress }: { kind: MoveKind; color: string; enabled: boolean; sub: string; cd: number; busy: boolean; full: boolean; onPress: () => void }) {
-  const cooling = cd > 0;
-  const off = !enabled || cooling || busy || full;
-  const fill = cooling ? Math.max(0, Math.min(1, 1 - cd / MOVE_COOLDOWN[kind])) : 1;
+/** Vertical pedal: fixed size, no press-scale or pulse, so nothing ever shakes. Never locks. */
+function Pedal({ kind, color, enabled, sub, onPress }: { kind: MoveKind; color: string; enabled: boolean; sub: string; onPress: () => void }) {
   return (
-    <Pressable accessibilityLabel={`${kind === 'gas' ? 'Gas pedal' : 'Brake pedal'} · ${MOVE_COST[kind]} coins`} disabled={off} onPress={onPress}
-      style={({ pressed }) => [st.pedal, { borderColor: color, opacity: !enabled ? 0.35 : off ? 0.6 : 1 }, pressed && !off && { backgroundColor: color + '55' }]}>
+    <Pressable accessibilityLabel={`${kind === 'gas' ? 'Gas pedal' : 'Brake pedal'} · ${MOVE_COST[kind]} coins`} disabled={!enabled} onPress={onPress}
+      style={({ pressed }) => [st.pedal, { borderColor: color, opacity: enabled ? 1 : 0.35 }, pressed && enabled && { backgroundColor: color + '55' }]}>
       <Text style={st.pedalIc}>{kind === 'gas' ? '⛽' : '🛑'}</Text>
       <Text style={st.pedalT}>{kind === 'gas' ? 'GAS' : 'BRAKE'}</Text>
-      <View style={st.pedalBar}><View style={[st.pedalFill, { height: `${Math.round(fill * 100)}%`, backgroundColor: color }]} /></View>
-      <Text style={st.pedalSub}>{full ? 'MAX' : cooling ? `${(cd / 1000).toFixed(1)}s` : busy ? '…' : sub}</Text>
+      <View style={st.pedalBar}><View style={[st.pedalFill, { height: '100%', backgroundColor: color }]} /></View>
+      <Text style={st.pedalSub}>{sub}</Text>
       <View style={[st.pedalCost, { backgroundColor: color }]}><Text style={st.pedalCostT}>🪙 {MOVE_COST[kind]}</Text></View>
     </Pressable>
+  );
+}
+
+/** One message at a time (max 2 lines). Fades + slides in; stays 3 s only while nothing else is
+ *  waiting, otherwise leaves quickly for the next one. The queue is capped so it never piles up. */
+function NoticeTicker({ items }: { items: { id: string; at: number; text: string }[] }) {
+  const anim = useRef(new Animated.Value(0)).current;
+  const [cur, setCur] = useState<{ id: string; text: string } | null>(null);
+  const r = useRef({ seen: new Set<string>(), queue: [] as { id: string; text: string }[], showing: false, hiding: false, shownAt: 0, timer: null as ReturnType<typeof setTimeout> | null, mountAt: Date.now() });
+
+  const hide = useCallback(() => {
+    const s = r.current;
+    if (s.hiding) return;
+    s.hiding = true;
+    Animated.timing(anim, { toValue: 0, duration: s.queue.length ? 160 : 320, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(() => {
+      s.hiding = false;
+      const next = s.queue.shift();
+      if (next) show(next); else { s.showing = false; setCur(null); }
+    });
+  }, [anim]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const schedule = useCallback(() => {
+    const s = r.current;
+    if (!s.showing || s.hiding) return;
+    if (s.timer) clearTimeout(s.timer);
+    const hold = s.queue.length ? 700 : 3000;
+    s.timer = setTimeout(hide, Math.max(0, s.shownAt + 240 + hold - Date.now()));
+  }, [hide]);
+
+  const show = useCallback((n: { id: string; text: string }) => {
+    const s = r.current;
+    s.showing = true; s.shownAt = Date.now();
+    setCur(n);
+    anim.setValue(0);
+    Animated.timing(anim, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    schedule();
+  }, [anim, schedule]);
+
+  useEffect(() => {
+    const s = r.current;
+    let added = false;
+    for (const it of items) {
+      if (s.seen.has(it.id)) continue;
+      s.seen.add(it.id);
+      if (it.at < s.mountAt - 4000) continue; // history from before this screen opened
+      s.queue.push({ id: it.id, text: it.text }); added = true;
+    }
+    if (s.queue.length > 4) s.queue.splice(0, s.queue.length - 4);
+    if (!added) return;
+    if (!s.showing) { const n = s.queue.shift(); if (n) show(n); } else schedule();
+  }, [items, show, schedule]);
+
+  useEffect(() => () => { const t = r.current.timer; if (t) clearTimeout(t); }, []);
+
+  if (!cur) return null;
+  return (
+    <Animated.View pointerEvents="none" testID="game-notice" style={[st.ticker, {
+      opacity: anim,
+      transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
+    }]}>
+      <Text style={st.tickerT} numberOfLines={2}>{cur.text}</Text>
+    </Animated.View>
   );
 }
 
@@ -417,12 +461,17 @@ function VsCard({ game, h, o, hs, os, left, me }: { game: GameSession; h?: MiniP
 
 const CAR_PNG = [require('../../../assets/games/car-racing/car_1.png'), require('../../../assets/games/car-racing/car_2.png')];
 
-/** Vertical road; one rAF loop eases car positions toward targets (dt-based), so overtakes glide. */
-function RaceTrack({ a, b, v, running }: { a: number; b: number; v: number; running: boolean }) {
+type Puff = { id: number; life: number; max: number; dx: number; dy: number; vx: number; a: number };
+const PUFF_MAX = 16;
+
+/** Vertical road. One rAF loop eases car positions toward targets (dt-based) so overtakes glide, and
+ *  drives the exhaust: puffs spawn behind each car at a rate and strength that follow how hard that car
+ *  is accelerating, then drift back with the road, grow and fade — continuous motion, never shaking. */
+function RaceTrack({ a, b, av, bv, ab, bb, running }: { a: number; b: number; av: number; bv: number; ab: boolean; bb: boolean; running: boolean }) {
   const [hgt, setHgt] = useState(400);
-  const target = useRef({ a, b, v });
-  target.current = { a, b, v };
-  const pos = useRef({ ya: 0.6, yb: 0.6, road: 0 });
+  const target = useRef({ a, b, av, bv, ab, bb });
+  target.current = { a, b, av, bv, ab, bb };
+  const pos = useRef({ ya: 0.6, yb: 0.6, road: 0, ia: 0, ib: 0, acc: [0, 0], puffs: [[], []] as Puff[][], seq: 0 });
   const [, tick] = useState(0);
   useEffect(() => {
     if (!running) return;
@@ -434,7 +483,24 @@ function RaceTrack({ a, b, v, running }: { a: number; b: number; v: number; runn
       const k = 1 - Math.exp(-dt * 1.6);
       p.ya += (0.6 - lead * 0.26 - p.ya) * k;
       p.yb += (0.6 + lead * 0.26 - p.yb) * k;
-      p.road = (p.road + g.v * 9 * dt) % 64;
+      const roadV = ((g.av + g.bv) / 2) * 9;
+      p.road = (p.road + roadV * dt) % 64;
+      const ki = 1 - Math.exp(-dt * 3);
+      const want = (v: number, boost: boolean) => Math.min(1, Math.max(0, (v - 10) / 18) + (boost ? 0.45 : 0));
+      p.ia += (want(g.av, g.ab) - p.ia) * ki;
+      p.ib += (want(g.bv, g.bb) - p.ib) * ki;
+      ([0, 1] as const).forEach((sd) => {
+        const inten = sd === 0 ? p.ia : p.ib;
+        const list = p.puffs[sd];
+        for (const q of list) { q.life += dt; q.dy += (40 + roadV * 0.55) * dt; q.dx += q.vx * dt; }
+        p.puffs[sd] = list.filter((q) => q.life < q.max);
+        p.acc[sd] += dt * inten * 26;
+        while (p.acc[sd] >= 1) {
+          p.acc[sd] -= 1;
+          if (p.puffs[sd].length >= PUFF_MAX) break;
+          p.puffs[sd].push({ id: p.seq++, life: 0, max: 0.7 + Math.random() * 0.4, dx: (Math.random() - 0.5) * 8, dy: 0, vx: (Math.random() - 0.5) * 18, a: 0.25 + inten * 0.45 });
+        }
+      });
       tick((n) => (n + 1) % 1e6);
       raf = requestAnimationFrame(loop);
     };
@@ -442,14 +508,25 @@ function RaceTrack({ a, b, v, running }: { a: number; b: number; v: number; runn
     return () => cancelAnimationFrame(raf);
   }, [running]);
   const p = pos.current;
-  const car = (side: 0 | 1, y: number) => (
-    <View style={[st.lane, side === 0 ? { left: 0 } : { right: 0 }]}>
-      <View style={[st.car, { transform: [{ translateY: y * hgt - 40 }] }]}>
-        <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
-        <View style={[st.carGlow, { backgroundColor: (side === 0 ? BLUE : AMBER) + '55' }]} />
+  const car = (side: 0 | 1, y: number) => {
+    const inten = side === 0 ? p.ia : p.ib;
+    const rear = y * hgt + 24; // just behind the car's tail
+    return (
+      <View style={[st.lane, side === 0 ? { left: 0 } : { right: 0 }]}>
+        <View style={[st.wind, { opacity: inten * 0.5, height: 30 + inten * 60, transform: [{ translateY: rear - 4 }, { translateX: -12 }] }]} />
+        <View style={[st.wind, { opacity: inten * 0.5, height: 30 + inten * 60, transform: [{ translateY: rear - 4 }, { translateX: 12 }] }]} />
+        {p.puffs[side].map((q) => {
+          const f = q.life / q.max;
+          return <View key={q.id} style={[st.puff, { opacity: q.a * (1 - f), transform: [{ translateY: rear + q.dy }, { translateX: q.dx }, { scale: 0.45 + f * 1.7 }] }]} />;
+        })}
+        <View style={[st.flame, { opacity: Math.min(0.85, inten * 1.1), transform: [{ translateY: rear - 6 }, { scaleY: 0.6 + inten * 0.9 }] }]} />
+        <View style={[st.car, { transform: [{ translateY: y * hgt - 40 }] }]}>
+          <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
+          <View style={[st.carGlow, { backgroundColor: (side === 0 ? BLUE : AMBER) + '55' }]} />
+        </View>
       </View>
-    </View>
-  );
+    );
+  };
   return (
     <View style={st.trackWrap} onLayout={(e) => setHgt(e.nativeEvent.layout.height)} pointerEvents="none">
       <View style={st.track}>
@@ -587,6 +664,11 @@ const st = StyleSheet.create({
   edge: { position: 'absolute', top: 0, bottom: 0, width: 4, backgroundColor: 'rgba(255,255,255,0.85)' },
   carImg: { width: 46, height: 66 },
   carGlow: { position: 'absolute', bottom: 2, width: 42, height: 10, borderRadius: 5 },
+  puff: { position: 'absolute', top: 0, left: '50%', marginLeft: -9, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgb(214,220,230)' },
+  wind: { position: 'absolute', top: 0, left: '50%', marginLeft: -1, width: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.9)' },
+  flame: { position: 'absolute', top: 0, left: '50%', marginLeft: -7, width: 14, height: 16, borderRadius: 7, backgroundColor: 'rgba(120,200,255,0.9)' },
+  ticker: { position: 'absolute', left: '20%', right: '20%', bottom: 336, alignItems: 'center', zIndex: 35 },
+  tickerT: { color: '#fff', fontSize: 12, fontWeight: '700', textAlign: 'center', lineHeight: 16, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, overflow: 'hidden', backgroundColor: 'rgba(10,10,16,0.62)' },
   tile: { width: '31%', aspectRatio: 1, borderRadius: 12, borderWidth: 2, overflow: 'hidden', backgroundColor: '#111' },
   tileEmpty: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#222' },
   tileInit: { color: '#fff', fontSize: 34, fontWeight: '900' },
