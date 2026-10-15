@@ -17,6 +17,7 @@ import {
 } from '../../lib/games';
 import { useRaceAudio } from './useRaceAudio';
 import { MOVE_COST, STEP, baselineDistance, carState, type MoveKind } from './carRace';
+import { SmokePlume, createEmitter, createSmokePool, smokeDrive, smokeSize, stepSmoke } from './exhaustSmoke';
 import { HostCamera } from '../live/HostCamera';
 import { bgSource } from '../live/liveBackgrounds';
 import { useLiveBg } from '../live/BgPicker';
@@ -453,23 +454,24 @@ const CAR_PNG = [require('../../../assets/games/car-racing/car_1.png'), require(
  *  Car A at 0.5 − MAX_OFF·lead, car B at 0.5 + MAX_OFF·lead (fractions of the road height). */
 const MAX_OFF = 0.3;
 const ANIM_MS = 900;
-const PUFFS = 9;
-
-interface Fx { y: Animated.Value; fade: Animated.Value; scale: Animated.Value }
+const CAR_H = 66; // car image height in px: the plume is anchored at its rear bumper
 
 /** Vertical road. Positions, road flow, exhaust and body tilt are Animated values; one dt-based rAF
  *  loop only calls setValue. Sizes come from layout fractions, so every screen looks the same. */
 function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: number; av: number; bv: number; ab: boolean; bb: boolean; dur: number; running: boolean }) {
   const [hgt, setHgt] = useState(400);
+  const [wid, setWid] = useState(360);
+  const pools = useMemo(() => [createSmokePool(), createSmokePool()], []);
+  const emitters = useRef([createEmitter(), createEmitter()]).current;
+  const puffPx = smokeSize(wid);
+  const geo = useRef({ hgt, puffPx });
+  geo.current = { hgt, puffPx };
   const yA = useRef(new Animated.Value(0.5)).current;
   const yB = useRef(new Animated.Value(0.5)).current;
   const road = useRef(new Animated.Value(0)).current;
   const t0 = useRef(new Animated.Value(0)).current;
   const t1 = useRef(new Animated.Value(0)).current;
   const tilt = useMemo(() => [t0, t1], [t0, t1]);
-  const fx = useRef<Fx[][]>([0, 1].map(() => Array.from({ length: PUFFS }, () => ({
-    y: new Animated.Value(0), fade: new Animated.Value(0), scale: new Animated.Value(0.4),
-  })))).current;
 
   const scale = Math.max(60, 0.3 * baselineDistance(Math.max(dur, 1)));
   const lead = Math.tanh((a - b) / scale);
@@ -503,22 +505,20 @@ function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: numbe
         s.syB += (g.targetB - s.syB) * kp;
         tilt[0].setValue(Math.max(-1, Math.min(1, (s.ia - 0.5) * 1.4)));
         tilt[1].setValue(Math.max(-1, Math.min(1, (s.ib - 0.5) * 1.4)));
+        const { hgt: h, puffPx: size } = geo.current;
         for (const side of [0, 1] as const) {
-          const inten = side === 0 ? s.ia : s.ib;
-          const rear = (side === 0 ? s.syA : s.syB) + 0.045;
-          fx[side].forEach((f, i) => {
-            const ph = (s.t * (0.5 + inten * 1.4) + i / PUFFS) % 1; // puffs drift back with the road
-            f.y.setValue(rear + ph * 0.32);
-            f.fade.setValue(inten < 0.04 ? 0 : Math.pow(1 - ph, 1.7) * inten * 0.6);
-            f.scale.setValue(0.4 + ph * 1.8);
-          });
+          const em = emitters[side];
+          const drive = smokeDrive(em, side === 0 ? g.av : g.bv, side === 0 ? g.ab : g.bb, dt);
+          // Rear bumper in px: car box top is y·h − 40 and the image is CAR_H tall.
+          const rear = (side === 0 ? s.syA : s.syB) * h - 40 + CAR_H - 6;
+          stepSmoke(pools[side], em, dt * 1000, { drive, x: 0, y: rear, h, size });
         }
       }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [running, fx, road, tilt]);
+  }, [running, pools, emitters, road, tilt]);
 
   const ty = (v: Animated.Value) => v.interpolate({ inputRange: [-0.2, 1.2], outputRange: [-0.2 * hgt, 1.2 * hgt] });
   const rot = (v: Animated.Value) => v.interpolate({ inputRange: [-1, 0, 1], outputRange: ['1.2deg', '0deg', '-1.2deg'] });
@@ -526,9 +526,7 @@ function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: numbe
 
   const car = (side: 0 | 1, y: Animated.Value) => (
     <View style={[st.lane, side === 0 ? { left: 0 } : { right: 0 }]}>
-      {fx[side].map((f, i) => (
-        <Animated.View key={i} pointerEvents="none" style={[st.puff, { opacity: f.fade, transform: [{ translateY: ty(f.y) }, { scale: f.scale }] }]} />
-      ))}
+      <SmokePlume pool={pools[side]} size={puffPx} />
       <Animated.View style={[st.car, { transform: [{ translateY: Animated.add(ty(y), -40) }, { rotate: rot(tilt[side]) }] }]}>
         <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
       </Animated.View>
@@ -536,7 +534,7 @@ function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: numbe
   );
 
   return (
-    <View style={st.trackWrap} onLayout={(e) => setHgt(e.nativeEvent.layout.height)} pointerEvents="none">
+    <View style={st.trackWrap} onLayout={(e) => { const l = e.nativeEvent.layout; setHgt(l.height); setWid(l.width); }} pointerEvents="none">
       <View style={st.track}>
         <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateY: road }] }]}>
           {dashes.map((i) => <View key={i} style={[st.dash, { top: i * 64 - 128 }]} />)}
@@ -672,7 +670,6 @@ const st = StyleSheet.create({
   progM: { color: '#fff', fontSize: 9, fontWeight: '800', width: 44, textAlign: 'right' },
   edge: { position: 'absolute', top: 0, bottom: 0, width: 4, backgroundColor: 'rgba(255,255,255,0.85)' },
   carImg: { width: 46, height: 66 },
-  puff: { position: 'absolute', top: 0, left: '50%', marginLeft: -9, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgb(214,220,230)' },
   ticker: { position: 'absolute', left: '20%', right: '20%', bottom: 336, alignItems: 'center', zIndex: 35 },
   tickerT: { color: '#fff', fontSize: 12, fontWeight: '700', textAlign: 'center', lineHeight: 16, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, overflow: 'hidden', backgroundColor: 'rgba(10,10,16,0.62)' },
   tile: { width: '31%', aspectRatio: 1, borderRadius: 12, borderWidth: 2, overflow: 'hidden', backgroundColor: '#111' },
