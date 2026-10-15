@@ -260,8 +260,8 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
   const b = carState(moves, 1, startedAt, dur, nowMs, 'ui');
 
   // Engine sound from the user's recording. `side` = the car this device follows; viewers hear both equally.
-  const LEVELS = [0, 0.35, 0.7, 1] as const;
-  const [level, setLevel] = useState(2);
+  const LEVELS = [0, 0.5, 0.8, 1] as const;
+  const [level, setLevel] = useState(3);
   const muted = LEVELS[level] === 0;
   const audio = useRaceAudio({ 0: { v: a.v, boost: a.boost, brake: a.brake }, 1: { v: b.v, boost: b.boost, brake: b.brake } },
     running && !muted, LEVELS[level], side);
@@ -531,7 +531,6 @@ function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: numbe
       ))}
       <Animated.View style={[st.car, { transform: [{ translateY: Animated.add(ty(y), -40) }, { rotate: rot(tilt[side]) }] }]}>
         <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
-        <View style={[st.carGlow, { backgroundColor: (side === 0 ? BLUE : AMBER) + '55' }]} />
       </Animated.View>
     </View>
   );
@@ -634,7 +633,6 @@ const st = StyleSheet.create({
   dash: { position: 'absolute', top: 0, left: '50%', marginLeft: -2, width: 4, height: 30, backgroundColor: 'rgba(255,255,255,0.7)' },
   lane: { position: 'absolute', top: 0, bottom: 0, width: '50%', alignItems: 'center' },
   car: { position: 'absolute', top: 0, alignItems: 'center', width: 80 },
-  carLabel: { color: '#fff', fontSize: 9, fontWeight: '800', marginBottom: 2, maxWidth: 80 },
   carBody: { width: 34, height: 56, borderRadius: 10, alignItems: 'center', paddingTop: 10, borderWidth: 2, borderColor: 'rgba(0,0,0,0.3)' },
   carGlass: { width: 22, height: 14, borderRadius: 4, backgroundColor: '#bfe9ff' },
   count: { position: 'absolute', top: '25%', alignSelf: 'center', alignItems: 'center' },
@@ -674,7 +672,6 @@ const st = StyleSheet.create({
   progM: { color: '#fff', fontSize: 9, fontWeight: '800', width: 44, textAlign: 'right' },
   edge: { position: 'absolute', top: 0, bottom: 0, width: 4, backgroundColor: 'rgba(255,255,255,0.85)' },
   carImg: { width: 46, height: 66 },
-  carGlow: { position: 'absolute', bottom: 2, width: 42, height: 10, borderRadius: 5 },
   puff: { position: 'absolute', top: 0, left: '50%', marginLeft: -9, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgb(214,220,230)' },
   ticker: { position: 'absolute', left: '20%', right: '20%', bottom: 336, alignItems: 'center', zIndex: 35 },
   tickerT: { color: '#fff', fontSize: 12, fontWeight: '700', textAlign: 'center', lineHeight: 16, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, overflow: 'hidden', backgroundColor: 'rgba(10,10,16,0.62)' },
