@@ -253,37 +253,26 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
   const startedAt = session.started_at ? Date.parse(session.started_at) : null;
   const dur = session.duration_s;
 
-  // smooth 60 fps clock: distances come from paid moves + elapsed time, so every phone shows the same race
-  const clock = useRef(Date.now());
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (session.status !== 'active') return;
-    let raf = 0;
-    const loop = () => { clock.current = Date.now(); tick((n) => (n + 1) % 1e6); raf = requestAnimationFrame(loop); };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [session.status]);
-  const nowMs = running ? clock.current : startedAt ? startedAt + dur * 1000 : Date.now();
-  const a = carState(moves, 0, startedAt, dur, nowMs);
-  const b = carState(moves, 1, startedAt, dur, nowMs);
-  const ref = Math.max(baselineDistance(dur), a.d, b.d, 1);
+  // 5 Hz clock (useNow 200 ms): feeds numbers, notices and audio only. All on-screen motion runs on
+  // Animated values (native driver), so React never re-renders per frame.
+  const nowMs = running ? now : startedAt ? startedAt + dur * 1000 : Date.now();
+  const a = carState(moves, 0, startedAt, dur, nowMs, 'ui');
+  const b = carState(moves, 1, startedAt, dur, nowMs, 'ui');
 
-  // Engine sound only — one looping recording per car. The sample never restarts, so there is no
-  // note-stepping; pitch and volume are eased by the players inside useRaceAudio.
+  // Engine sound from the user's recording. `side` = the car this device follows; viewers hear both equally.
   const LEVELS = [0, 0.35, 0.7, 1] as const;
   const [level, setLevel] = useState(2);
   const muted = LEVELS[level] === 0;
   const audio = useRaceAudio({ 0: { v: a.v, boost: a.boost, brake: a.brake }, 1: { v: b.v, boost: b.boost, brake: b.brake } },
-    running && !muted, LEVELS[level]);
-  useEffect(() => { if (!running) audio.stop(); }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
+    running && !muted, LEVELS[level], side);
 
   const canPay = (cost: number) => coins === null || coins >= cost;
   const gain = (kind: MoveKind) => kind === 'gas' ? `+${STEP.gas} m/s` : `−${STEP.brake} m/s`;
-  /** Unlimited pedals: no cooldown and no lock while a tap is in flight — every tap is its own
-   *  idempotent paid move. The only limit is the coin balance (checked again by the server). */
+  /** Unlimited pedals: no cooldown, no lock; each tap is its own idempotent paid move. Balance is the only limit. */
   const doMove = async (targetSide: 0 | 1, kind: MoveKind) => {
     if (!running) return;
     if (!canPay(MOVE_COST[kind])) { notify('Not enough coins', `A ${kind === 'gas' ? 'gas' : 'brake'} pedal costs 🪙 ${MOVE_COST[kind]}.`); return; }
+    if (kind === 'gas') audio.rev(targetSide);
     try {
       const r = await gameMove(session.id, targetSide, kind);
       void refreshWallet();
@@ -291,7 +280,7 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
     } catch (e) { notify(kind === 'gas' ? 'Gas pedal failed' : 'Brake pedal failed', friendlyError(e)); }
   };
 
-  // Game messages: plain text only (no name, avatar or label), shown one at a time by NoticeTicker.
+  // Game messages: plain text only, one at a time in NoticeTicker.
   const noticeItems = useMemo(() => moves.map((m) => ({
     id: m.action_id,
     at: Date.parse(m.created_at),
@@ -323,7 +312,7 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
       <VsCard game={session} h={h} o={o} hs={a.d} os={b.d} me={me} left={session.status === 'active' ? (startsIn ? dur : left) : 0} />
 
       <View style={st.arena} pointerEvents="box-none">
-        <RaceTrack a={a.d} b={b.d} av={a.v} bv={b.v} ab={a.boost} bb={b.boost} running={running} />
+        <RaceTrack a={a.d} b={b.d} av={a.v} bv={b.v} ab={a.boost} bb={b.boost} dur={dur} running={running} />
 
         <View style={st.arenaTop} pointerEvents="box-none">
           <Pressable accessibilityLabel="Engine sound volume" onPress={() => setLevel((l) => (l + 1) % LEVELS.length)} style={st.volBtn}>
@@ -347,7 +336,7 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
   );
 }
 
-/** Vertical pedal: fixed size, no press-scale or pulse, so nothing ever shakes. Never locks. */
+/** Vertical pedal: fixed size, no press-scale or pulse. Never locks. */
 function Pedal({ kind, color, enabled, sub, onPress }: { kind: MoveKind; color: string; enabled: boolean; sub: string; onPress: () => void }) {
   return (
     <Pressable accessibilityLabel={`${kind === 'gas' ? 'Gas pedal' : 'Brake pedal'} · ${MOVE_COST[kind]} coins`} disabled={!enabled} onPress={onPress}
@@ -361,8 +350,7 @@ function Pedal({ kind, color, enabled, sub, onPress }: { kind: MoveKind; color: 
   );
 }
 
-/** One message at a time (max 2 lines). Fades + slides in; stays 3 s only while nothing else is
- *  waiting, otherwise leaves quickly for the next one. The queue is capped so it never piles up. */
+/** One message at a time (max 2 lines), fade + slide. Holds 3 s only when nothing waits; otherwise hands off fast. */
 function NoticeTicker({ items }: { items: { id: string; at: number; text: string }[] }) {
   const anim = useRef(new Animated.Value(0)).current;
   const [cur, setCur] = useState<{ id: string; text: string } | null>(null);
@@ -402,7 +390,7 @@ function NoticeTicker({ items }: { items: { id: string; at: number; text: string
     for (const it of items) {
       if (s.seen.has(it.id)) continue;
       s.seen.add(it.id);
-      if (it.at < s.mountAt - 4000) continue; // history from before this screen opened
+      if (it.at < s.mountAt - 4000) continue;
       s.queue.push({ id: it.id, text: it.text }); added = true;
     }
     if (s.queue.length > 4) s.queue.splice(0, s.queue.length - 4);
@@ -461,78 +449,101 @@ function VsCard({ game, h, o, hs, os, left, me }: { game: GameSession; h?: MiniP
 
 const CAR_PNG = [require('../../../assets/games/car-racing/car_1.png'), require('../../../assets/games/car-racing/car_2.png')];
 
-type Puff = { id: number; life: number; max: number; dx: number; dy: number; vx: number; a: number };
-const PUFF_MAX = 16;
+/** Placement from the distance gap only: lead = tanh(diff / scale), scale = 30 % of race length.
+ *  Car A at 0.5 − MAX_OFF·lead, car B at 0.5 + MAX_OFF·lead (fractions of the road height). */
+const MAX_OFF = 0.3;
+const ANIM_MS = 900;
+const PUFFS = 9;
 
-/** Vertical road. One rAF loop eases car positions toward targets (dt-based) so overtakes glide, and
- *  drives the exhaust: puffs spawn behind each car at a rate and strength that follow how hard that car
- *  is accelerating, then drift back with the road, grow and fade — continuous motion, never shaking. */
-function RaceTrack({ a, b, av, bv, ab, bb, running }: { a: number; b: number; av: number; bv: number; ab: boolean; bb: boolean; running: boolean }) {
+interface Fx { y: Animated.Value; fade: Animated.Value; scale: Animated.Value }
+
+/** Vertical road. Positions, road flow, exhaust and body tilt are Animated values; one dt-based rAF
+ *  loop only calls setValue. Sizes come from layout fractions, so every screen looks the same. */
+function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: number; av: number; bv: number; ab: boolean; bb: boolean; dur: number; running: boolean }) {
   const [hgt, setHgt] = useState(400);
-  const target = useRef({ a, b, av, bv, ab, bb });
-  target.current = { a, b, av, bv, ab, bb };
-  const pos = useRef({ ya: 0.6, yb: 0.6, road: 0, ia: 0, ib: 0, acc: [0, 0], puffs: [[], []] as Puff[][], seq: 0 });
-  const [, tick] = useState(0);
+  const yA = useRef(new Animated.Value(0.5)).current;
+  const yB = useRef(new Animated.Value(0.5)).current;
+  const road = useRef(new Animated.Value(0)).current;
+  const t0 = useRef(new Animated.Value(0)).current;
+  const t1 = useRef(new Animated.Value(0)).current;
+  const tilt = useMemo(() => [t0, t1], [t0, t1]);
+  const fx = useRef<Fx[][]>([0, 1].map(() => Array.from({ length: PUFFS }, () => ({
+    y: new Animated.Value(0), fade: new Animated.Value(0), scale: new Animated.Value(0.4),
+  })))).current;
+
+  const scale = Math.max(60, 0.3 * baselineDistance(Math.max(dur, 1)));
+  const lead = Math.tanh((a - b) / scale);
+  const targetA = 0.5 - MAX_OFF * lead;
+  const targetB = 0.5 + MAX_OFF * lead;
+
+  // Every update eases from the car's current position: gradual overtakes, never a jump.
+  useEffect(() => { Animated.timing(yA, { toValue: targetA, duration: ANIM_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [targetA, yA]);
+  useEffect(() => { Animated.timing(yB, { toValue: targetB, duration: ANIM_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [targetB, yB]);
+
+  const live = useRef({ av, bv, ab, bb, targetA, targetB });
+  live.current = { av, bv, ab, bb, targetA, targetB };
+  const sim = useRef({ ia: 0, ib: 0, syA: 0.5, syB: 0.5, off: 0, t: 0 });
+
   useEffect(() => {
-    if (!running) return;
+    if (!running) return undefined;
     let raf = 0; let last = 0;
     const loop = (t: number) => {
       const dt = last ? Math.min((t - last) / 1000, 0.05) : 0; last = t;
-      const g = target.current; const p = pos.current;
-      const lead = Math.tanh((g.a - g.b) / 40);
-      const k = 1 - Math.exp(-dt * 1.6);
-      p.ya += (0.6 - lead * 0.26 - p.ya) * k;
-      p.yb += (0.6 + lead * 0.26 - p.yb) * k;
-      const roadV = ((g.av + g.bv) / 2) * 9;
-      p.road = (p.road + roadV * dt) % 64;
-      const ki = 1 - Math.exp(-dt * 3);
-      const want = (v: number, boost: boolean) => Math.min(1, Math.max(0, (v - 10) / 18) + (boost ? 0.45 : 0));
-      p.ia += (want(g.av, g.ab) - p.ia) * ki;
-      p.ib += (want(g.bv, g.bb) - p.ib) * ki;
-      ([0, 1] as const).forEach((sd) => {
-        const inten = sd === 0 ? p.ia : p.ib;
-        const list = p.puffs[sd];
-        for (const q of list) { q.life += dt; q.dy += (40 + roadV * 0.55) * dt; q.dx += q.vx * dt; }
-        p.puffs[sd] = list.filter((q) => q.life < q.max);
-        p.acc[sd] += dt * inten * 26;
-        while (p.acc[sd] >= 1) {
-          p.acc[sd] -= 1;
-          if (p.puffs[sd].length >= PUFF_MAX) break;
-          p.puffs[sd].push({ id: p.seq++, life: 0, max: 0.7 + Math.random() * 0.4, dx: (Math.random() - 0.5) * 8, dy: 0, vx: (Math.random() - 0.5) * 18, a: 0.25 + inten * 0.45 });
+      if (dt > 0) {
+        const g = live.current; const s = sim.current;
+        s.t += dt;
+        s.off = (s.off + ((g.av + g.bv) / 2) * 9 * dt) % 64;
+        road.setValue(s.off);
+        const k = 1 - Math.exp(-dt * 3);
+        const want = (v: number, boost: boolean) => Math.min(1, Math.max(0, (v - 10) / 18) + (boost ? 0.45 : 0));
+        s.ia += (want(g.av, g.ab) - s.ia) * k;
+        s.ib += (want(g.bv, g.bb) - s.ib) * k;
+        const kp = 1 - Math.exp(-dt / (ANIM_MS / 1000 / 2));
+        s.syA += (g.targetA - s.syA) * kp;
+        s.syB += (g.targetB - s.syB) * kp;
+        tilt[0].setValue(Math.max(-1, Math.min(1, (s.ia - 0.5) * 1.4)));
+        tilt[1].setValue(Math.max(-1, Math.min(1, (s.ib - 0.5) * 1.4)));
+        for (const side of [0, 1] as const) {
+          const inten = side === 0 ? s.ia : s.ib;
+          const rear = (side === 0 ? s.syA : s.syB) + 0.045;
+          fx[side].forEach((f, i) => {
+            const ph = (s.t * (0.5 + inten * 1.4) + i / PUFFS) % 1; // puffs drift back with the road
+            f.y.setValue(rear + ph * 0.32);
+            f.fade.setValue(inten < 0.04 ? 0 : Math.pow(1 - ph, 1.7) * inten * 0.6);
+            f.scale.setValue(0.4 + ph * 1.8);
+          });
         }
-      });
-      tick((n) => (n + 1) % 1e6);
+      }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [running]);
-  const p = pos.current;
-  const car = (side: 0 | 1, y: number) => {
-    const inten = side === 0 ? p.ia : p.ib;
-    const rear = y * hgt + 24; // just behind the car's tail
-    return (
-      <View style={[st.lane, side === 0 ? { left: 0 } : { right: 0 }]}>
-        <View style={[st.wind, { opacity: inten * 0.5, height: 30 + inten * 60, transform: [{ translateY: rear - 4 }, { translateX: -12 }] }]} />
-        <View style={[st.wind, { opacity: inten * 0.5, height: 30 + inten * 60, transform: [{ translateY: rear - 4 }, { translateX: 12 }] }]} />
-        {p.puffs[side].map((q) => {
-          const f = q.life / q.max;
-          return <View key={q.id} style={[st.puff, { opacity: q.a * (1 - f), transform: [{ translateY: rear + q.dy }, { translateX: q.dx }, { scale: 0.45 + f * 1.7 }] }]} />;
-        })}
-        <View style={[st.flame, { opacity: Math.min(0.85, inten * 1.1), transform: [{ translateY: rear - 6 }, { scaleY: 0.6 + inten * 0.9 }] }]} />
-        <View style={[st.car, { transform: [{ translateY: y * hgt - 40 }] }]}>
-          <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
-          <View style={[st.carGlow, { backgroundColor: (side === 0 ? BLUE : AMBER) + '55' }]} />
-        </View>
-      </View>
-    );
-  };
+  }, [running, fx, road, tilt]);
+
+  const ty = (v: Animated.Value) => v.interpolate({ inputRange: [-0.2, 1.2], outputRange: [-0.2 * hgt, 1.2 * hgt] });
+  const rot = (v: Animated.Value) => v.interpolate({ inputRange: [-1, 0, 1], outputRange: ['1.2deg', '0deg', '-1.2deg'] });
+  const dashes = useMemo(() => Array.from({ length: Math.ceil(hgt / 64) + 3 }, (_, i) => i), [hgt]);
+
+  const car = (side: 0 | 1, y: Animated.Value) => (
+    <View style={[st.lane, side === 0 ? { left: 0 } : { right: 0 }]}>
+      {fx[side].map((f, i) => (
+        <Animated.View key={i} pointerEvents="none" style={[st.puff, { opacity: f.fade, transform: [{ translateY: ty(f.y) }, { scale: f.scale }] }]} />
+      ))}
+      <Animated.View style={[st.car, { transform: [{ translateY: Animated.add(ty(y), -40) }, { rotate: rot(tilt[side]) }] }]}>
+        <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
+        <View style={[st.carGlow, { backgroundColor: (side === 0 ? BLUE : AMBER) + '55' }]} />
+      </Animated.View>
+    </View>
+  );
+
   return (
     <View style={st.trackWrap} onLayout={(e) => setHgt(e.nativeEvent.layout.height)} pointerEvents="none">
       <View style={st.track}>
-        {Array.from({ length: Math.ceil(hgt / 64) + 2 }, (_, i) => <View key={i} style={[st.dash, { transform: [{ translateY: i * 64 - 64 + p.road }] }]} />)}
-        {car(0, p.ya)}
-        {car(1, p.yb)}
+        <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateY: road }] }]}>
+          {dashes.map((i) => <View key={i} style={[st.dash, { top: i * 64 - 128 }]} />)}
+        </Animated.View>
+        {car(0, yA)}
+        {car(1, yB)}
       </View>
     </View>
   );
@@ -665,8 +676,6 @@ const st = StyleSheet.create({
   carImg: { width: 46, height: 66 },
   carGlow: { position: 'absolute', bottom: 2, width: 42, height: 10, borderRadius: 5 },
   puff: { position: 'absolute', top: 0, left: '50%', marginLeft: -9, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgb(214,220,230)' },
-  wind: { position: 'absolute', top: 0, left: '50%', marginLeft: -1, width: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.9)' },
-  flame: { position: 'absolute', top: 0, left: '50%', marginLeft: -7, width: 14, height: 16, borderRadius: 7, backgroundColor: 'rgba(120,200,255,0.9)' },
   ticker: { position: 'absolute', left: '20%', right: '20%', bottom: 336, alignItems: 'center', zIndex: 35 },
   tickerT: { color: '#fff', fontSize: 12, fontWeight: '700', textAlign: 'center', lineHeight: 16, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, overflow: 'hidden', backgroundColor: 'rgba(10,10,16,0.62)' },
   tile: { width: '31%', aspectRatio: 1, borderRadius: 12, borderWidth: 2, overflow: 'hidden', backgroundColor: '#111' },

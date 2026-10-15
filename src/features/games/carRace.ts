@@ -43,12 +43,13 @@ function speedAt(steps: Step[], t: number) {
 const caches = new WeakMap<Move[], Map<string, Cache>>();
 
 /** Distance (m), speed (m/s) and whether a gas/brake ramp is still building, for one car. */
-export function carState(moves: Move[], side: number, startedAt: number | null, durationS: number, nowMs: number) {
+/** `tag` gives each caller its own integral cache (the frame loop and the 5 Hz UI clock run at different times). */
+export function carState(moves: Move[], side: number, startedAt: number | null, durationS: number, nowMs: number, tag = '') {
   if (!startedAt) return { d: 0, v: 0, boost: false, brake: false };
   const t = clamp((nowMs - startedAt) / 1000, 0, durationS);
   let bySide = caches.get(moves);
   if (!bySide) { bySide = new Map(); caches.set(moves, bySide); }
-  const key = `${side}:${startedAt}`;
+  const key = `${side}:${startedAt}:${tag}`;
   let c = bySide.get(key);
   if (!c) { const steps = stepsOf(moves, side, startedAt); c = { steps, k: 0, d: 0, vk: speedAt(steps, 0) }; bySide.set(key, c); }
   const kT = Math.floor(t / GRID);
