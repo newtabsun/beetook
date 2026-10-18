@@ -26,8 +26,9 @@ const TERMS = 'https://beetook.com/terms';
 const PRIVACY = 'https://beetook.com/privacy';
 const VIP_PRICE = 12500;
 const FAQS = [
-  ['How do I recharge my wallet?', 'Open Wallet from the profile menu, tap Recharge, pick an amount and confirm with telebirr, CBE Birr or a card.'],
-  ['When do withdrawals arrive?', 'Withdrawals are reviewed instantly and land in your mobile money or bank account within 24 hours.'],
+  ['How do I buy coins?', 'Open Wallet → Buy coins. In the Android app you pay with Google Play; on the web you can also use Chapa (telebirr, CBE Birr, M-Pesa, cards) or USDT on BEP20. Coins go to your Purchased balance.'],
+  ['What is the difference between Purchased and Earnings?', 'Purchased coins are bought and used for gifts, VIP, joining fees and game support. Earnings come from gifts, joining fees and game support you receive. Spending uses Purchased first, then Earnings. Only Earnings can be redeemed, and you can convert Earnings to Purchased for free.'],
+  ['How does Redeem work?', 'Wallet → Redeem, from your Earnings balance only: minimum 25,000 coins, 10% fee, up to 50,000 coins per day, paid to telebirr, CBE, BOA or USDT (BEP20). If a request is rejected or fails, the coins return to your Earnings.'],
   ['How do I make my account private?', 'Settings → Privacy → turn on Private account. Only approved followers will see your videos.'],
   ['How do I delete my account?', 'Settings → Danger zone → Remove account. Type DELETE to confirm.'],
 ];

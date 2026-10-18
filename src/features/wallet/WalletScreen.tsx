@@ -1,157 +1,291 @@
 import { friendlyError } from '../../lib/errors';
-// Wallet — mirrors web WalletView: balance, Recharge / Withdraw / Payment method, filtered transactions. Server-owned via RPC.
+// Wallet: Purchased + Earnings balances, Buy coins (per platform), Convert (Earnings → Purchased),
+// Redeem (Earnings only) and history. Every rule is enforced server-side; checks here are previews.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
-import { formatCoins, useWallet } from '../../lib/wallet';
-import { loadSettings, recharge, saveSettings, walletHistory, withdraw, type Settings, type Txn } from '../../lib/menu';
+import {
+  convertEarnings, createRedeem, formatCoins, loadWalletConfig, myRedeems, newIdempotencyKey, packCoins, REDEEM_METHODS,
+  redeemQuote, usedToday, useWallet, validateRedeem, walletHistory,
+  type CoinPack, type RedeemFields, type RedeemMethod, type RedeemRequest, type Txn, type WalletConfig,
+} from '../../lib/wallet';
+import {
+  buyGooglePlay, checkOrder, createOrder, myOrders, paymentStatus, providersForPlatform, startChapa, usdtInstructions,
+  type PaymentProviderId, type PaymentStatusMap, type PurchaseOrder, type PurchaseOutcome, type UsdtInstructions,
+} from '../../lib/payments';
 import { BottomSheet, Btn, Chip, Field, O, Page, u } from '../profile/menuUi';
 
-type Cur = 'ETB' | 'USD';
-type Method = { id: string; label: string; detail: string; cur: Cur; icon: IconName };
-export const METHODS: Method[] = [
-  { id: 'telebirr', label: 'telebirr', detail: 'Mobile money', cur: 'ETB', icon: 'phone' },
-  { id: 'cbe', label: 'CBE Birr', detail: 'Commercial Bank of Ethiopia', cur: 'ETB', icon: 'store' },
-  { id: 'card', label: 'Visa / Mastercard', detail: 'Debit or credit card', cur: 'ETB', icon: 'wallet' },
-  { id: 'paypal', label: 'PayPal', detail: 'Pay in USD', cur: 'USD', icon: 'globe' },
-  { id: 'usdt', label: 'USDT', detail: 'TRC-20 wallet', cur: 'USD', icon: 'coin' },
-];
-const ETB_PACKS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
-const USD_PACKS = [1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 250, 300, 500, 750, 1000];
-const RATE: Record<Cur, number> = { ETB: 10, USD: 1600 };
-const FILTERS = [['all', 'All'], ['recharge', 'Recharge'], ['withdraw', 'Withdraw'], ['boost', 'Boost video'], ['gift_sent', 'Send gift'], ['gift_received', 'Receive gift']] as const;
-const money = (c: Cur, n: number) => (c === 'USD' ? `$${n.toLocaleString('en-US')}` : `${n.toLocaleString('en-US')} ETB`);
+type Mode = null | 'buy' | 'convert' | 'redeem';
+const FILTERS = [['all', 'All'], ['purchased', 'Purchased'], ['earnings', 'Earnings'], ['recharge', 'Purchases'], ['redeem', 'Redeem'], ['convert', 'Convert'], ['gift_sent', 'Gifts sent'], ['gift_received', 'Gifts received']] as const;
+const BAL_LABEL = { purchased: 'Purchased', earnings: 'Earnings', mixed: 'Purchased + Earnings' } as const;
+const STATUS_COLOR: Record<string, string> = { pending: '#FFB020', processing: '#3FA9FF', paid: '#22C55E', rejected: '#FF3B30', failed: '#FF3B30' };
+const digits = (v: string) => v.replace(/\D/g, '');
+
+function priceLabel(provider: PaymentProviderId, p: CoinPack) {
+  if (provider === 'usdt_bep20') return `${p.priceUsdt} USDT`;
+  if (provider === 'google_play') return p.priceUsd ? `$${p.priceUsd}` : `${p.priceEtb} ETB`;
+  return `${(p.priceEtb ?? 0).toLocaleString('en-US')} ETB`;
+}
 
 export function WalletScreen({ onBack }: { onBack: () => void }) {
-  const { coins, refresh } = useWallet();
+  const { balances, refresh } = useWallet();
+  const [cfg, setCfg] = useState<WalletConfig | null>(null);
   const [txns, setTxns] = useState<Txn[] | null>(null);
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [mode, setMode] = useState<null | 'recharge' | 'withdraw' | 'methods'>(null);
+  const [redeems, setRedeems] = useState<RedeemRequest[]>([]);
+  const [orders, setOrders] = useState<PurchaseOrder[]>([]);
+  const [ready, setReady] = useState<PaymentStatusMap | null>(null);
+  const [mode, setMode] = useState<Mode>(null);
   const [filter, setFilter] = useState<string>('all');
-  const [cur, setCur] = useState<Cur>('ETB');
-  const [pack, setPack] = useState(0);
-  const [custom, setCustom] = useState('');
-  const [wCoins, setWCoins] = useState('');
-  const [account, setAccount] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    try { setTxns([...new Map((await walletHistory()).map((t) => [t.id, t])).values()]); } catch (e) { setTxns([]); notify('Could not load transactions', friendlyError(e)); }
+  const providers = providersForPlatform();
+  const [provider, setProvider] = useState<PaymentProviderId>(providers[0].id);
+  const [pack, setPack] = useState<string | null>(null);
+  const [usdt, setUsdt] = useState<{ order: PurchaseOrder; info: UsdtInstructions } | null>(null);
+  const [txHash, setTxHash] = useState('');
+  const [convertN, setConvertN] = useState('');
+  const [method, setMethod] = useState<RedeemMethod>('telebirr');
+  const [rCoins, setRCoins] = useState('');
+  const [fields, setFields] = useState<RedeemFields>({});
+  const [redeemKey, setRedeemKey] = useState(newIdempotencyKey);
+  const [confirm, setConfirm] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    const [h, r, o] = await Promise.allSettled([walletHistory(), myRedeems(), myOrders()]);
+    setTxns(h.status === 'fulfilled' ? h.value : []);
+    if (h.status === 'rejected') notify('Could not load transactions', friendlyError(h.reason));
+    if (r.status === 'fulfilled') setRedeems(r.value);
+    if (o.status === 'fulfilled') setOrders(o.value);
   }, []);
-  useEffect(() => { void load(); loadSettings().then(setSettings).catch(() => undefined); }, [load]);
+  useEffect(() => {
+    void loadAll();
+    loadWalletConfig().then(setCfg).catch((e) => notify('Could not load wallet settings', friendlyError(e)));
+    void paymentStatus().then(setReady);
+  }, [loadAll]);
 
-  const earnings = useMemo(() => (txns ?? []).filter((t) => t.category === 'gift_received').reduce((n, t) => n + Number(t.amount), 0), [txns]);
-  const visible = (txns ?? []).filter((t) => filter === 'all' || t.category === filter);
-  const packs = cur === 'USD' ? USD_PACKS : ETB_PACKS;
-  const amount = custom ? Number(custom) || 0 : packs[pack];
-  const curMethods = METHODS.filter((m) => m.cur === (mode === 'recharge' ? cur : 'ETB'));
-  const method = curMethods.find((m) => m.id === settings?.method) ?? curMethods[0];
-
-  const close = () => { setMode(null); setCustom(''); setCur('ETB'); setPack(0); setWCoins(''); setAccount(''); };
-  const setMethod = async (id: string, toast = true) => {
-    if (!settings) return;
-    const next = { ...settings, method: id };
-    setSettings(next);
-    try { await saveSettings(next); if (toast) notify(`${METHODS.find((m) => m.id === id)?.label} set as the default method`); } catch (e) { notify('Could not save', friendlyError(e)); }
+  const sync = () => Promise.all([refresh(), loadAll()]);
+  const close = () => {
+    setMode(null); setPack(null); setUsdt(null); setTxHash(''); setConvertN(''); setRCoins(''); setFields({}); setConfirm(false);
+    setRedeemKey(newIdempotencyKey());
   };
-  const run = async (fn: () => Promise<unknown>, ok: string) => {
+  const report = async (o: PurchaseOutcome) => {
+    if (o.status === 'paid') { notify(`${formatCoins(o.coins)} coins added to your Purchased balance`); await sync(); close(); }
+    else if (o.status === 'pending') { notify('Payment pending', o.message); await loadAll(); }
+    else if (o.status === 'not_configured') notify('Not configured yet', `${o.message}${o.missing?.length ? `\nMissing: ${o.missing.join(', ')}` : ''}`);
+    else if (o.status === 'unavailable') notify('Not available here', o.message);
+    else if (o.status === 'failed') notify('Payment failed', o.message);
+  };
+  const run = async (fn: () => Promise<void>) => {
     setBusy(true);
-    try { await fn(); await Promise.all([refresh(), load()]); close(); notify(ok); } catch (e) { notify('Error', friendlyError(e)); } finally { setBusy(false); }
-  };
-  const doRecharge = () => {
-    if (amount < packs[0]) return notify(`Minimum recharge is ${money(cur, packs[0])}`);
-    void run(() => recharge(cur, amount, method.label), `${formatCoins(amount * RATE[cur])} coins added`);
-  };
-  const doWithdraw = () => {
-    const n = Number(wCoins) || 0;
-    if (n < 1000) return notify('Minimum withdrawal is 1,000 coins (100 ETB)');
-    if (coins !== null && n > coins) return notify('Not enough coins');
-    if (account.trim().length < 4) return notify('Enter the account number');
-    void run(() => withdraw(n, method.label, account.trim()), 'Withdrawal requested — arriving within 24h');
+    try { await fn(); } catch (e) { notify('Error', friendlyError(e)); } finally { setBusy(false); }
   };
 
-  const MethodRow = ({ m, on, onPress }: { m: Method; on: boolean; onPress: () => void }) => (
-    <Pressable accessibilityLabel={m.label} onPress={onPress} style={[s.method, on && { borderColor: 'rgba(255,165,0,0.6)', backgroundColor: 'rgba(255,165,0,0.08)' }]}>
-      <View style={s.mIcon}><Icon name={m.icon} size={16} color={O} /></View>
-      <View style={{ flex: 1 }}><Text style={u.rowT}>{m.label}</Text><Text style={u.hint}>{m.detail}</Text></View>
+  // ---------- buy ----------
+  const packs = cfg?.coin_packs[provider] ?? [];
+  const providerReady = ready?.[provider];
+  const buy = () => run(async () => {
+    const p = packs.find((x) => x.productId === pack);
+    if (!p) return notify('Choose a coin pack');
+    if (providerReady && !providerReady.ready) return report({ status: 'not_configured', message: `${provider} payments are not configured yet`, missing: providerReady.missing });
+    const order = await createOrder(provider, p.productId, newIdempotencyKey());
+    if (provider === 'google_play') return report(await buyGooglePlay(p.productId, order.id));
+    if (provider === 'chapa') { const o = await startChapa(order.id); await loadAll(); return report(o); }
+    const info = await usdtInstructions(order.id);
+    if ('address' in info) { setUsdt({ order, info }); await loadAll(); } else await report(info);
+  });
+  const verifyUsdt = () => run(async () => {
+    if (!usdt) return;
+    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash.trim())) return notify('Enter the transaction hash (0x + 64 hex characters)');
+    await report(await checkOrder(usdt.order, txHash.trim()));
+  });
+
+  // ---------- convert ----------
+  const doConvert = () => run(async () => {
+    const n = Number(convertN) || 0;
+    if (n <= 0) return notify('Enter an amount to convert');
+    if (balances && n > balances.earnings) return notify('Not enough Earnings balance');
+    await convertEarnings(n); await sync(); close();
+    notify(`${formatCoins(n)} coins moved to your Purchased balance`);
+  });
+
+  // ---------- redeem ----------
+  const rN = Number(rCoins) || 0;
+  const tz = cfg?.redeem.timezone ?? 'Africa/Addis_Ababa';
+  const used = useMemo(() => usedToday(redeems, tz), [redeems, tz]);
+  const quote = cfg ? redeemQuote(cfg, method, rN) : null;
+  const redeemProblem = cfg ? validateRedeem(cfg, method, rN, fields, balances?.earnings ?? 0, used) : 'Loading…';
+  const doRedeem = () => run(async () => {
+    if (redeemProblem) return notify(redeemProblem);
+    const clean = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v ?? '').trim()]));
+    const r = await createRedeem(method, rN, clean, redeemKey);
+    await sync(); close();
+    notify(r.duplicate ? 'This redeem request was already submitted' : 'Redeem requested — coins are held until it is paid');
+  });
+
+  const visible = (txns ?? []).filter((t) => filter === 'all' || t.category === filter
+    || (filter === 'purchased' && t.purchased_delta !== 0) || (filter === 'earnings' && t.earnings_delta !== 0));
+  const pendingOrders = orders.filter((o) => o.status === 'pending' && o.provider !== 'google_play');
+
+  const Choice = ({ label, detail, on, onPress, icon }: { label: string; detail: string; on: boolean; onPress: () => void; icon: IconName }) => (
+    <Pressable accessibilityLabel={label} onPress={onPress} style={[s.method, on && s.methodOn]}>
+      <View style={s.mIcon}><Icon name={icon} size={16} color={O} /></View>
+      <View style={{ flex: 1 }}><Text style={u.rowT}>{label}</Text><Text style={u.hint}>{detail}</Text></View>
       <View style={[s.radio, on && { borderColor: O, backgroundColor: O }]} />
     </Pressable>
   );
 
-  const sheet = mode && (
-    <BottomSheet label={mode} onClose={close}>
-      {mode === 'methods' ? (
+  const buySheet = (
+    <>
+      <Text style={u.h3}>Buy coins</Text>
+      <Text style={u.sub}>Coins go to your Purchased balance after the payment is verified.</Text>
+      {usdt ? (
         <>
-          <Text style={u.h3}>Payment method</Text>
-          <Text style={u.sub}>Choose the default account used for recharge and withdrawal.</Text>
-          <View style={{ gap: 8, marginTop: 14 }}>{METHODS.map((m) => <MethodRow key={m.id} m={m} on={m.id === settings?.method} onPress={() => void setMethod(m.id)} />)}</View>
-        </>
-      ) : mode === 'withdraw' ? (
-        <>
-          <Text style={u.h3}>Withdraw</Text>
-          <Text style={u.sub}>Available: {formatCoins(coins ?? 0)} coins · 10 coins = 1 ETB. Paid out in ETB within 24h.</Text>
-          <Field label="Coins to withdraw" value={wCoins} keyboardType="numeric" placeholder="1000" onChangeText={(v) => setWCoins(v.replace(/\D/g, ''))} />
-          <Text style={s.conv}>{formatCoins(Number(wCoins) || 0)} coins → {money('ETB', (Number(wCoins) || 0) / 10)}</Text>
-          <Text style={[u.lbl, { marginTop: 12 }]}>Payout method</Text>
-          <View style={{ gap: 8 }}>{curMethods.map((m) => <MethodRow key={m.id} m={m} on={m.id === method.id} onPress={() => void setMethod(m.id, false)} />)}</View>
-          <Field label="Account / phone number" value={account} placeholder="0911223344" onChangeText={setAccount} />
-          <Btn label={busy ? 'Processing…' : 'Request withdrawal'} busy={busy} onPress={doWithdraw} />
+          <View style={s.box}>
+            <Text style={u.lbl}>Send exactly</Text>
+            <Text selectable style={s.big2}>{usdt.info.amount} USDT</Text>
+            <Text style={u.lbl}>Network</Text><Text style={u.rowT}>BEP20 (BNB Smart Chain) only</Text>
+            <Text style={[u.lbl, { marginTop: 8 }]}>To address</Text><Text selectable style={s.mono}>{usdt.info.address}</Text>
+            <Text style={[u.hint, { marginTop: 8 }]}>Other networks (TRC20, ERC20) will be lost. Coins: {formatCoins(usdt.order.coins)}.</Text>
+          </View>
+          <Field label="Transaction hash" value={txHash} autoCapitalize="none" placeholder="0x…" onChangeText={setTxHash} />
+          <Btn label={busy ? 'Checking…' : 'Verify payment'} busy={busy} onPress={() => void verifyUsdt()} />
         </>
       ) : (
         <>
-          <View style={s.tabs}>
-            {(['ETB', 'USD'] as Cur[]).map((c) => (
-              <Pressable key={c} accessibilityLabel={c} onPress={() => { setCur(c); setPack(0); setCustom(''); }} style={[s.tab, cur === c && { backgroundColor: O }]}>
-                <Text style={[s.tabT, cur === c && { color: '#000' }]}>{c === 'ETB' ? '🇪🇹 ETB' : '💵 USDT'}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <View style={s.packs}>
-            {packs.map((p, i) => {
-              const on = !custom && i === pack;
-              return (
-                <Pressable key={p} accessibilityLabel={`Pack ${p}`} onPress={() => { setPack(i); setCustom(''); }} style={[s.pack, on && { borderColor: O, backgroundColor: 'rgba(255,165,0,0.12)' }]}>
-                  <Text style={s.packP}>{cur === 'USD' ? `$${p}` : p.toLocaleString('en-US')}</Text>
-                  <Text style={s.packC}>{cur}</Text>
-                  <Text style={s.packK}>🪙 {formatCoins(p * RATE[cur])}</Text>
-                </Pressable>
-              );
+          <Text style={[u.lbl, { marginTop: 12 }]}>Payment method</Text>
+          <View style={{ gap: 8 }}>
+            {providers.map((p) => {
+              const r = ready?.[p.id];
+              const detail = !p.supported ? 'Available in the Android app' : r && !r.ready ? `${p.detail} · not configured yet` : p.detail;
+              return <Choice key={p.id} label={p.label} detail={detail} icon={p.id === 'usdt_bep20' ? 'coin' : p.id === 'chapa' ? 'phone' : 'store'} on={provider === p.id} onPress={() => { setProvider(p.id); setPack(null); }} />;
             })}
           </View>
-          <Field label={`Or enter an amount (${cur})`} value={custom} keyboardType="numeric" placeholder="0" onChangeText={(v) => setCustom(v.replace(/\D/g, ''))} />
-          <Text style={s.conv}>{money(cur, amount)} → {formatCoins(amount * RATE[cur])} coins</Text>
-          <Text style={[u.lbl, { marginTop: 12 }]}>Payment method</Text>
-          <View style={{ gap: 8 }}>{curMethods.map((m) => <MethodRow key={m.id} m={m} on={m.id === method.id} onPress={() => void setMethod(m.id, false)} />)}</View>
-          <Btn label={busy ? 'Processing…' : `Recharge ${money(cur, amount)}`} busy={busy} onPress={doRecharge} />
+          {!cfg ? <ActivityIndicator color={O} style={{ marginTop: 16 }} /> : (
+            <View style={s.packs}>
+              {packs.map((p) => (
+                <Pressable key={p.productId} accessibilityLabel={`Pack ${p.productId}`} onPress={() => setPack(p.productId)} style={[s.pack, pack === p.productId && s.packOn]}>
+                  <Text style={s.packK}>🪙 {formatCoins(packCoins(cfg, provider, p))}</Text>
+                  <Text style={s.packP}>{priceLabel(provider, p)}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+          {provider === 'usdt_bep20' && cfg && <Text style={s.conv}>Rate: 1 USDT = {formatCoins(cfg.rates.coins_per_usdt)} coins</Text>}
+          <Btn label={busy ? 'Processing…' : 'Continue'} busy={busy} onPress={() => void buy()} />
         </>
       )}
-    </BottomSheet>
+    </>
   );
+
+  const convertSheet = (
+    <>
+      <Text style={u.h3}>Convert to Purchased</Text>
+      <Text style={u.sub}>Free. Earnings → Purchased only; Purchased coins can never become Earnings or be redeemed.</Text>
+      <Text style={[u.hint, { marginTop: 10 }]}>Earnings balance: {formatCoins(balances?.earnings ?? 0)} coins</Text>
+      <Field label="Coins to convert" value={convertN} keyboardType="numeric" placeholder="0" onChangeText={(v) => setConvertN(digits(v))} />
+      <Pressable onPress={() => setConvertN(String(balances?.earnings ?? 0))}><Text style={[s.conv, { marginTop: 8 }]}>Use all Earnings</Text></Pressable>
+      <Btn label={busy ? 'Converting…' : 'Convert'} busy={busy} onPress={() => void doConvert()} />
+    </>
+  );
+
+  const set = (k: keyof RedeemFields) => (v: string) => { setFields((f) => ({ ...f, [k]: v })); setConfirm(false); };
+  const redeemSheet = cfg && (
+    <>
+      <Text style={u.h3}>Redeem</Text>
+      <Text style={u.sub}>
+        From Earnings only · min {formatCoins(cfg.redeem.min_coins)} · fee {cfg.redeem.fee_pct}% · max {formatCoins(cfg.redeem.daily_max_coins)} per day
+      </Text>
+      <Text style={[u.hint, { marginTop: 8 }]}>Earnings: {formatCoins(balances?.earnings ?? 0)} coins · used today: {formatCoins(used)}</Text>
+      <Text style={[u.lbl, { marginTop: 12 }]}>Payout method</Text>
+      <View style={{ gap: 8 }}>
+        {REDEEM_METHODS.map((m) => <Choice key={m.id} label={m.label} detail={m.detail} icon={m.id === 'usdt_bep20' ? 'coin' : m.id === 'telebirr' ? 'phone' : 'store'} on={method === m.id} onPress={() => { setMethod(m.id); setFields({}); setConfirm(false); }} />)}
+      </View>
+      {method === 'telebirr' && <>
+        <Field label="Name" value={fields.name ?? ''} placeholder="Account holder name" onChangeText={set('name')} />
+        <Field label="Phone number" value={fields.phone ?? ''} keyboardType="phone-pad" placeholder="0911223344" onChangeText={set('phone')} />
+      </>}
+      {(method === 'cbe' || method === 'boa') && <>
+        <Field label="Full name" value={fields.full_name ?? ''} placeholder="As on the bank account" onChangeText={set('full_name')} />
+        <Field label="Account number" value={fields.account_number ?? ''} keyboardType="numeric" placeholder="1000123456789" onChangeText={(v) => set('account_number')(digits(v))} />
+      </>}
+      {method === 'usdt_bep20' && (
+        <Field label="BEP20 address" value={fields.address ?? ''} autoCapitalize="none" placeholder="0x…" onChangeText={set('address')} />
+      )}
+      <Field label="Amount (coins)" value={rCoins} keyboardType="numeric" placeholder={String(cfg.redeem.min_coins)} onChangeText={(v) => { setRCoins(digits(v)); setConfirm(false); }} />
+      {quote && rN > 0 && (
+        <View style={s.box} testID="redeem-quote">
+          <Row l="Amount" r={`${formatCoins(quote.coins)} coins`} />
+          <Row l={`Fee (${cfg.redeem.fee_pct}%)`} r={`− ${formatCoins(quote.fee)} coins`} />
+          <Row l="You receive" r={`${formatCoins(quote.netCoins)} coins ≈ ${quote.netAmount.toLocaleString('en-US')} ${quote.currency}`} strong />
+          {method === 'usdt_bep20' && <Text style={u.hint}>Rate: 1 USDT = {formatCoins(cfg.rates.coins_per_usdt)} coins (same as buying)</Text>}
+        </View>
+      )}
+      {!!redeemProblem && rN > 0 && <Text style={s.err}>{redeemProblem}</Text>}
+      {confirm
+        ? <Btn label={busy ? 'Submitting…' : 'Confirm redeem'} busy={busy} onPress={() => void doRedeem()} />
+        : <Btn label="Review" onPress={() => (redeemProblem ? notify(redeemProblem) : setConfirm(true))} />}
+    </>
+  );
+
+  const sheet = mode && <BottomSheet label={mode} onClose={close}>{mode === 'buy' ? buySheet : mode === 'convert' ? convertSheet : redeemSheet ?? <ActivityIndicator color={O} />}</BottomSheet>;
 
   return (
     <Page title="Wallet" onBack={onBack} overlay={sheet}>
       <View style={s.card}>
-        <Text style={s.cap}>▣ AVAILABLE BALANCE</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
+        <Text style={s.cap}>▣ PURCHASED BALANCE</Text>
+        <View style={s.balRow}>
           <Icon name="coin" size={24} color={O} />
-          <Text testID="wallet-balance" style={s.big}>{coins === null ? '…' : formatCoins(coins)}</Text>
+          <Text testID="wallet-purchased" style={s.big}>{balances ? formatCoins(balances.purchased) : '…'}</Text>
           <Text style={s.unit}>coins</Text>
         </View>
+        <Text style={u.hint}>For gifts, VIP, joining fees and game support. Cannot be redeemed.</Text>
         <View style={s.earn}>
-          <Text style={u.hint}>↗ Total earnings</Text>
-          <Text style={u.rowT}>{formatCoins(earnings)} coins</Text>
+          <Text style={s.cap}>↗ EARNINGS BALANCE</Text>
+          <Text testID="wallet-earnings" style={[s.big, { fontSize: 22 }]}>{balances ? formatCoins(balances.earnings) : '…'} <Text style={s.unit}>coins</Text></Text>
+          <Text style={u.hint}>From gifts, joining fees and game support. Redeemable.</Text>
         </View>
+        <Text style={[u.hint, { marginTop: 10 }]}>Spending uses Purchased first, then Earnings.</Text>
       </View>
       <View style={s.quick}>
-        {([['plus', 'Recharge', 'recharge'], ['arrow', 'Withdraw', 'withdraw'], ['wallet', 'Payment method', 'methods']] as const).map(([ic, l, m], i) => (
+        {([['plus', 'Buy coins', 'buy'], ['arrow', 'Convert', 'convert'], ['wallet', 'Redeem', 'redeem']] as const).map(([ic, l, m], i) => (
           <Pressable key={l} accessibilityLabel={l} onPress={() => setMode(m)} style={[s.qa, i === 0 && { backgroundColor: O, borderColor: O }]}>
             <Icon name={ic} size={20} color={i === 0 ? '#000' : O} />
             <Text style={[s.qaT, i === 0 && { color: '#000' }]}>{l}</Text>
           </Pressable>
         ))}
       </View>
-      <View style={s.sec}><Text style={u.ght}>Transaction</Text><View style={s.line} /></View>
+      {Platform.OS !== 'android' && pendingOrders.length > 0 && (
+        <>
+          <View style={s.sec}><Text style={u.ght}>Pending payments</Text><View style={s.line} /></View>
+          {pendingOrders.map((o) => (
+            <View key={o.id} style={s.txn}>
+              <View style={{ flex: 1 }}><Text style={u.rowT}>{o.provider === 'chapa' ? 'Chapa' : 'USDT (BEP20)'} · {formatCoins(o.coins)} coins</Text><Text style={u.hint}>{o.amount} {o.currency === 'USD' ? 'USDT' : 'ETB'} · {new Date(o.created_at).toLocaleString()}</Text></View>
+              <Pressable accessibilityLabel="Check payment" onPress={() => void run(async () => {
+                if (o.provider === 'usdt_bep20') {
+                  const info = await usdtInstructions(o.id);
+                  if ('address' in info) { setProvider('usdt_bep20'); setUsdt({ order: o, info }); setMode('buy'); } else await report(info);
+                } else await report(await checkOrder(o));
+              })} style={s.small}><Text style={s.smallT}>Check payment</Text></Pressable>
+            </View>
+          ))}
+        </>
+      )}
+      {redeems.length > 0 && (
+        <>
+          <View style={s.sec}><Text style={u.ght}>Redeem history</Text><View style={s.line} /></View>
+          {redeems.slice(0, 10).map((r) => (
+            <View key={r.id} testID="redeem-row" style={s.txn}>
+              <View style={{ flex: 1 }}>
+                <Text style={u.rowT}>{REDEEM_METHODS.find((m) => m.id === r.method)?.label ?? r.method} · {formatCoins(r.coins)} coins</Text>
+                <Text style={u.hint}>Net {Number(r.net_amount).toLocaleString('en-US')} {r.currency} · fee {formatCoins(r.fee)} · {new Date(r.created_at).toLocaleDateString()}{r.note ? ` · ${r.note}` : ''}</Text>
+              </View>
+              <Text style={[s.badge, { color: STATUS_COLOR[r.status] ?? '#fff', borderColor: STATUS_COLOR[r.status] ?? '#fff' }]}>{r.status}</Text>
+            </View>
+          ))}
+        </>
+      )}
+      <View style={s.sec}><Text style={u.ght}>Transactions</Text><View style={s.line} /></View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
         {FILTERS.map(([id, l]) => <Chip key={id} label={l} on={filter === id} onPress={() => setFilter(id)} />)}
       </ScrollView>
@@ -162,10 +296,15 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
           <View style={[s.tIcon, { backgroundColor: t.kind === 'in' ? 'rgba(34,197,94,0.15)' : 'rgba(255,59,48,0.15)' }]}>
             <Text style={{ color: t.kind === 'in' ? '#22C55E' : '#FF3B30', fontWeight: '900' }}>{t.kind === 'in' ? '↙' : '↗'}</Text>
           </View>
-          <View style={{ flex: 1 }}><Text numberOfLines={1} style={u.rowT}>{t.title}</Text><Text numberOfLines={1} style={u.hint}>{t.sub}</Text></View>
+          <View style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={u.rowT}>{t.title}</Text>
+            <Text numberOfLines={1} style={u.hint}>{t.sub}</Text>
+            <Text style={s.balTag}>{t.category === 'convert' ? 'Earnings → Purchased' : t.balance === 'mixed'
+              ? `Purchased ${formatCoins(Math.abs(t.purchased_delta))} + Earnings ${formatCoins(Math.abs(t.earnings_delta))}` : BAL_LABEL[t.balance]}</Text>
+          </View>
           <View style={{ alignItems: 'flex-end' }}>
-            <Text style={{ color: t.kind === 'in' ? '#22C55E' : '#fff', fontWeight: '800' }}>{t.kind === 'in' ? '+' : '−'}{formatCoins(Number(t.amount))}</Text>
-            <Text style={s.tTime}>{t.status === 'pending' ? 'Pending' : t.status === 'failed' ? 'Failed' : new Date(t.created_at).toLocaleString()}</Text>
+            <Text style={{ color: t.kind === 'in' ? '#22C55E' : '#fff', fontWeight: '800' }}>{t.category === 'convert' ? '⇄' : t.kind === 'in' ? '+' : '−'}{formatCoins(Number(t.amount))}</Text>
+            <Text style={s.tTime}>{t.status === 'pending' ? 'Pending' : t.status === 'failed' ? 'Refunded' : new Date(t.created_at).toLocaleString()}</Text>
           </View>
         </View>
       ))}
@@ -173,12 +312,22 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   );
 }
 
+function Row({ l, r, strong }: { l: string; r: string; strong?: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8, paddingVertical: 2 }}>
+      <Text style={u.hint}>{l}</Text><Text style={[u.rowT, strong && { color: O }]}>{r}</Text>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   card: { borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,165,0,0.25)', backgroundColor: '#140E06', padding: 20 },
   cap: { color: O, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  balRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, marginBottom: 4 },
   big: { color: '#fff', fontSize: 30, fontWeight: '800' },
-  unit: { color: 'rgba(255,255,255,0.55)', fontWeight: '700' },
-  earn: { marginTop: 14, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.06)', padding: 10, gap: 2 },
+  big2: { color: O, fontSize: 22, fontWeight: '900', marginBottom: 6 },
+  unit: { color: 'rgba(255,255,255,0.55)', fontWeight: '700', fontSize: 14 },
+  earn: { marginTop: 14, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.06)', padding: 12, gap: 4 },
   quick: { flexDirection: 'row', gap: 8, marginTop: 16 },
   qa: { flex: 1, alignItems: 'center', gap: 6, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F' },
   qaT: { color: '#fff', fontSize: 11, fontWeight: '800', textAlign: 'center' },
@@ -187,16 +336,21 @@ const s = StyleSheet.create({
   txn: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F', marginBottom: 8 },
   tIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   tTime: { color: 'rgba(255,255,255,0.4)', fontSize: 10, fontWeight: '700' },
-  tabs: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  tab: { flex: 1, paddingVertical: 10, borderRadius: 12, alignItems: 'center' },
-  tabT: { color: 'rgba(255,255,255,0.6)', fontWeight: '800' },
+  balTag: { color: O, fontSize: 10, fontWeight: '700', marginTop: 2 },
+  badge: { fontSize: 10, fontWeight: '900', textTransform: 'uppercase', borderWidth: 1, borderRadius: 99, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },
   packs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  pack: { width: '23%', padding: 8, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F', alignItems: 'center' },
+  pack: { width: '31%', padding: 10, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F', alignItems: 'center', gap: 4 },
+  packOn: { borderColor: O, backgroundColor: 'rgba(255,165,0,0.12)' },
   packP: { color: '#fff', fontSize: 12, fontWeight: '800' },
-  packC: { color: 'rgba(255,255,255,0.45)', fontSize: 9, fontWeight: '700' },
-  packK: { color: O, fontSize: 10, fontWeight: '800', marginTop: 4 },
+  packK: { color: O, fontSize: 12, fontWeight: '900' },
   conv: { color: O, fontSize: 11, fontWeight: '700', marginTop: 6 },
+  err: { color: '#FF6B60', fontSize: 12, fontWeight: '700', marginTop: 8 },
+  box: { marginTop: 12, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,165,0,0.3)', backgroundColor: 'rgba(255,165,0,0.06)', padding: 12, gap: 2 },
+  mono: { color: '#fff', fontSize: 12, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   method: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F' },
+  methodOn: { borderColor: 'rgba(255,165,0,0.6)', backgroundColor: 'rgba(255,165,0,0.08)' },
   mIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)', alignItems: 'center', justifyContent: 'center' },
   radio: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: 'rgba(255,255,255,0.25)' },
+  small: { backgroundColor: O, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 7 },
+  smallT: { color: '#000', fontWeight: '900', fontSize: 11 },
 });

@@ -14,10 +14,7 @@ async function me(): Promise<string> {
   return data.user.id;
 }
 
-export type Txn = { id: string; kind: 'in' | 'out'; category: string; title: string; sub: string; amount: number; status: string; created_at: string };
-export const walletHistory = () => rpc<Txn[]>('wallet_history');
-export const recharge = (currency: 'ETB' | 'USD', amount: number, method: string) => rpc<number>('wallet_recharge', { p_currency: currency, p_amount: amount, p_method: method });
-export const withdraw = (coins: number, method: string, account: string) => rpc<number>('wallet_withdraw', { p_coins: coins, p_method: method, p_account: account });
+// Wallet balances, history, purchases and redeem live in ./wallet and ./payments.
 
 export type Vip = { coins: number; expires_at: string | null; auto_renew: boolean; renew: 'none' | 'renewed' | 'failed' };
 export const vipStatus = () => rpc<Vip>('vip_status');

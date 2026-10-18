@@ -428,7 +428,10 @@ export async function lastLiveSetup(): Promise<{ title: string; cover_url: strin
 }
 export async function endLiveRoom(id: string) { must(await supabase.from(T.live).update({ is_live: false }).eq('id', id)); }
 
-export async function getWallet(): Promise<number> { return Number(must(await supabase.rpc(RPC.wallet))); }
+export async function getWallet(): Promise<number> {
+  const w = must(await supabase.rpc(RPC.wallet)) as { purchased?: number; earnings?: number } | null;
+  return (Number(w?.purchased) || 0) + (Number(w?.earnings) || 0);
+}
 export async function placeRaceWager(pick: number, stake: number): Promise<{ winner: number; payout: number; coins: number }> {
   return must(await supabase.rpc(RPC.race, { p_pick: pick, p_stake: stake })) as { winner: number; payout: number; coins: number };
 }
