@@ -12,7 +12,10 @@ import { notify } from '../../lib/notify';
 import { Icon, type IconName } from '../../components/Icons';
 
 import { colors } from '../../theme';
+import { dedupe, hydrate, needsRefresh, peek, persist, PERSIST_LIMIT, put, STALE_MS } from '../../lib/swr';
+import { isAppActive, onAppActiveChange } from '../../lib/appActive';
 
+const LIVE_KEY = 'live:rooms';
 const CATEGORIES = ['All', 'Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
 const hostName = (r: LiveRoom) => r.host?.display_name || r.host?.username || 'Host';
 
@@ -150,7 +153,7 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
 
 export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFull?: (on: boolean) => void }) {
   const [open, setOpen] = useState<LiveRoom | null>(null);
-  const [rooms, setRooms] = useState<LiveRoom[] | null>(null);
+  const [rooms, setRooms] = useState<LiveRoom[] | null>(() => peek<LiveRoom[]>(LIVE_KEY) ?? null);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(!!autoCreate);
@@ -159,12 +162,27 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
   const featuredSize = listW;
   const tileSize = listW > 0 ? Math.floor((listW - 12) / 2) : 0;
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
-  const load = useCallback(async () => {
-    try { setRooms(await fetchLiveRooms('All')); setErr(''); } catch (e) { setErr(friendlyError(e)); }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
+  // Rooms are kept in memory and on disk: returning to the tab paints instantly and the server is asked
+  // again only when the list is older than STALE_MS.live (one shared request even if triggered twice).
+  const load = useCallback((force = false) => dedupe('live:rooms', async () => {
+    if (!force && !needsRefresh(LIVE_KEY, STALE_MS.live)) return;
+    try {
+      const next = await fetchLiveRooms('All', peek<LiveRoom[]>(LIVE_KEY));
+      setRooms(next); setErr(''); put(LIVE_KEY, next);
+      void persist(LIVE_KEY, next.slice(0, PERSIST_LIMIT.live));
+    } catch (e) { setErr(friendlyError(e)); }
+  }), []);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      if (!rooms) { const c = await hydrate<LiveRoom[]>(LIVE_KEY); if (alive && c) setRooms(c); }
+      if (alive && isAppActive()) await load();
+    })();
+    return () => { alive = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => onAppActiveChange((a) => { if (a && !open) void load(); }), [load, open]);
   useEffect(() => { onFull?.(!!open || creating); return () => onFull?.(false); }, [open, creating, onFull]);
-  if (open) return <LiveRoomView room={open} onClose={() => { setOpen(null); void load(); }} />;
+  if (open) return <LiveRoomView room={open} onClose={() => { setOpen(null); void load(true); }} />;
   if (creating) return <GoLiveCamera onClose={() => setCreating(false)} onCreated={(r) => { void initSeats(r.id).finally(() => { setCreating(false); setOpen(r); }); }} />;
   const list = (rooms ?? []).filter((r) => `${r.title} ${hostName(r)} ${r.host?.username ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
   const [featured, ...rest] = list;

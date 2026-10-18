@@ -52,14 +52,15 @@ async function attachAuthors<X extends { user_id: string }>(rows: X[]): Promise<
 
 export async function attachPostAuthors(rows: Post[]): Promise<Post[]> { return attachAuthors(rows); }
 
-/** Feed page (cursor = publish_at of last item). */
-export async function fetchFeed(before?: string): Promise<Post[]> {
+/** Feed page (cursor = publish_at of last item). With `after`, returns only posts newer than it. */
+export async function fetchFeed(before?: string, after?: string): Promise<Post[]> {
   const { data: { session } } = await supabase.auth.getSession();
   const me = session?.user.id;
   let q = supabase.from(T.posts).select('*').in('status', ['published', 'scheduled'])
     .lte('publish_at', new Date().toISOString()).order('publish_at', { ascending: false }).limit(PAGE)
     .or(`privacy.is.null,privacy.neq.only_me${me ? `,user_id.eq.${me}` : ''}`);
   if (before) q = q.lt('publish_at', before);
+  if (after) q = q.gt('publish_at', after);
   let rows = must(await q) as Post[];
   // "Friends/Followers" posts are shown only to the author's followers.
   const friendsOnly = [...new Set(rows.filter((r) => r.privacy === 'friends' && r.user_id !== me).map((r) => r.user_id))];
@@ -400,12 +401,16 @@ export async function updateProfile(patch: Partial<Omit<Profile, 'id'>>) {
   invalidate('me:profile');
 }
 
-export async function fetchLiveRooms(category: string): Promise<LiveRoom[]> {
+/** Live rooms. Hosts already known from `prev` are reused, so profiles are only fetched for new hosts. */
+export async function fetchLiveRooms(category: string, prev?: LiveRoom[]): Promise<LiveRoom[]> {
   let q = supabase.from(T.live).select('*').eq('is_live', true).order('created_at', { ascending: false }).limit(40);
   if (category !== 'All') q = q.eq('category', category);
-  const rows = must(await q) as (LiveRoom & { user_id?: string })[];
-  const withA = await attachAuthors(rows.map((r) => ({ ...r, user_id: r.host_id })));
-  return withA.map((r) => ({ ...r, host: r.author }));
+  const rows = must(await q) as LiveRoom[];
+  const hosts = new Map<string, LiveRoom['host']>((prev ?? []).filter((r) => r.host).map((r) => [r.host_id, r.host]));
+  const missing = rows.filter((r) => !hosts.has(r.host_id));
+  const withA = await attachAuthors(missing.map((r) => ({ ...r, user_id: r.host_id })));
+  withA.forEach((r) => hosts.set(r.host_id, r.author ?? null));
+  return rows.map((r) => ({ ...r, host: hosts.get(r.host_id) ?? null }));
 }
 export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen', bg: string | null = null, joinFee = 0): Promise<LiveRoom> {
   const me = await uid();

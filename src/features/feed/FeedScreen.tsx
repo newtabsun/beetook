@@ -20,6 +20,8 @@ import { isPlayed, setDownloadedOnly, useDownloadedOnly } from '../../lib/offlin
 import { Icon } from '../../components/Icons';
 import { MarketScreen } from '../social/MarketScreen';
 import { FullscreenPlayer } from './FullscreenPlayer';
+import { dedupe, hydrate, isInvalidated, needsRefresh, peek, persist, PERSIST_LIMIT, put, STALE_MS, touch } from '../../lib/swr';
+import { isAppActive, onAppActiveChange } from '../../lib/appActive';
 
 function CommentVip({ id }: { id: string }) { return useIsVip(id) ? <VipBadge /> : null; }
 
@@ -224,16 +226,26 @@ function WatchTracker({ id, active }: { id: string; active: boolean }) {
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 80, minimumViewTime: 120 };
 
+const FEED_KEY = 'feed:list';
+type FeedCache = { items: Post[]; more: boolean; activeId: string | null };
+
 export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser: (id: string) => void; onSound: (p: Post) => void; onDuet?: (p: Post) => void; visible?: boolean }) {
-  const [activeId, setActiveId] = useState<string | null>(null);
+  // Last session's list, position and paging state: shown instantly when the user comes back to Home.
+  const cached = useRef(peek<FeedCache>(FEED_KEY)).current;
+  const restoreId = useRef(cached?.activeId ?? null).current;
+  const [activeId, setActiveId] = useState<string | null>(cached?.activeId ?? null);
   const onViewable = useRef(({ viewableItems }: { viewableItems: { item: Post }[] }) => { if (viewableItems[0]) setActiveId(viewableItems[0].item.id); }).current;
   const [me, setMe] = useState<string>();
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
   const [h, setH] = useState(0);
-  const [items, setItems] = useState<Post[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<Post[]>(cached?.items ?? []);
+  const [loading, setLoading] = useState(!cached?.items.length);
   const [refreshing, setRefreshing] = useState(false);
-  const [more, setMore] = useState(true);
+  const [more, setMore] = useState(cached?.more ?? true);
+  const [incoming, setIncoming] = useState<Post[]>([]);
+  const listRef = useRef<FlatList<Post>>(null);
+  const itemsRef = useRef(items); itemsRef.current = items;
+  const incomingRef = useRef(incoming); incomingRef.current = incoming;
   const [err, setErr] = useState('');
   const [tab, setTab] = useState<FeedTab>('For You');
   const following = useFollowingIds();
@@ -256,17 +268,70 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
     ? shown.slice(cur + 1, cur + 1 + ahead).filter((x) => x.kind === 'video' && x.media_urls[0]).map((x) => (x.edit?.lowUrl && net.slow ? x.edit.lowUrl : x.media_urls[0]))
     : [];
 
-  const load = useCallback(async (reset: boolean) => {
+  const load = useCallback((reset: boolean) => dedupe(`feed:load:${reset ? 'reset' : 'more'}`, async () => {
     try {
-      const before = reset ? undefined : items[items.length - 1]?.publish_at;
-      const page = tab === 'For You' ? await fetchForYou(reset ? 0 : items.length, before) : await fetchFeed(before);
-      setItems((prev) => (reset ? page : [...prev, ...page.filter((x) => !prev.some((y) => y.id === x.id))]));
-      setMore(page.length > 0); setErr('');
+      const prev = itemsRef.current;
+      const before = reset ? undefined : prev[prev.length - 1]?.publish_at;
+      const page = tab === 'For You' ? await fetchForYou(reset ? 0 : prev.length, before) : await fetchFeed(before);
+      const next = reset ? page : [...prev, ...page.filter((x) => !prev.some((y) => y.id === x.id))];
+      setItems(next); setMore(page.length > 0); setErr('');
+      if (reset) {
+        setIncoming([]);
+        put<FeedCache>(FEED_KEY, { items: next, more: page.length > 0, activeId: null });
+        void persist<FeedCache>(FEED_KEY, { items: next.slice(0, PERSIST_LIMIT.feed), more: true, activeId: null });
+      }
     } catch (e) { setErr(friendlyError(e)); }
-  }, [items, tab]);
+  }), [tab]);
 
-  useEffect(() => { void load(true).finally(() => setLoading(false)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Quiet revalidate: asks only for posts newer than the newest one already known, never the full list. */
+  const checkNew = useCallback(() => dedupe('feed:new', async () => {
+    const newest = incomingRef.current[0]?.publish_at ?? itemsRef.current[0]?.publish_at;
+    if (!newest) return;
+    try {
+      const page = await fetchFeed(undefined, newest);
+      const known = new Set([...itemsRef.current, ...incomingRef.current].map((x) => x.id));
+      const add = page.filter((x) => !known.has(x.id));
+      if (add.length) setIncoming((prev) => [...add, ...prev]);
+      touch(FEED_KEY);
+    } catch { /* keep showing cached posts */ }
+  }), []);
 
+  const revalidate = useCallback(async () => {
+    if (isInvalidated(FEED_KEY)) await load(true);
+    else if (needsRefresh(FEED_KEY, STALE_MS.feed)) await checkNew();
+  }, [load, checkNew]);
+
+  // Mount: memory cache → persisted cache → network. Cached data is shown first; the network is only asked
+  // when the cache is missing, invalidated by the app itself, or older than STALE_MS.feed.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const c = cached ?? await hydrate<FeedCache>(FEED_KEY);
+      if (!alive) return;
+      if (!c?.items.length) { await load(true); if (alive) setLoading(false); return; }
+      if (!cached) { setItems(c.items); setMore(c.more); setLoading(false); }
+      if (isAppActive()) await revalidate();
+    })();
+    return () => { alive = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Back from background: one light revalidate, only if stale. Nothing runs while in the background.
+  useEffect(() => onAppActiveChange((a) => { if (a && net.online) void revalidate(); }), [revalidate, net.online]);
+
+  // Keep list + position in memory (without resetting its age) so returning to Home restores them.
+  useEffect(() => { if (items.length) put<FeedCache>(FEED_KEY, { items, more, activeId }, false); }, [items, more, activeId]);
+
+  const showIncoming = () => {
+    const add = incomingRef.current;
+    if (!add.length) return;
+    const ids = new Set(add.map((x) => x.id));
+    const next = [...add, ...itemsRef.current.filter((x) => !ids.has(x.id))];
+    setItems(next); setIncoming([]); setActiveId(add[0].id);
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    void persist<FeedCache>(FEED_KEY, { items: next.slice(0, PERSIST_LIMIT.feed), more: true, activeId: null });
+  };
+
+  // Pull-to-refresh is always a full reload.
   const refresh = async () => { setRefreshing(true); await Promise.all([load(true), loadFollowing(true)]); setRefreshing(false); };
 
   return (
@@ -275,7 +340,8 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
         : err && !items.length ? (
           <View style={s.center}><Text style={s.err}>{err}</Text><Pressable style={s.retry} onPress={() => { setLoading(true); void load(true).finally(() => setLoading(false)); }}><Text style={s.retryT}>Try again</Text></Pressable></View>
         ) : h > 0 && (
-          <FlatList data={shown} keyExtractor={(v) => v.id} pagingEnabled showsVerticalScrollIndicator={false}
+          <FlatList ref={listRef} data={shown} keyExtractor={(v) => v.id} pagingEnabled showsVerticalScrollIndicator={false}
+            initialScrollIndex={restoreId ? Math.max(0, shown.findIndex((x) => x.id === restoreId)) : 0}
             renderItem={({ item, index }) => <Card p={item} height={h} onUser={onUser} onSound={onSound} me={me} onDuet={onDuet} active={visible && tab !== 'Market' && (activeId ? activeId === item.id : index === 0)} />}
             extraData={`${activeId}-${visible}-${tab}`} onViewableItemsChanged={onViewable} viewabilityConfig={VIEWABILITY}
             getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
@@ -292,6 +358,12 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
         </View>
       )}
       {preload.map((u) => <VideoPreloader key={u} uri={u} />)}
+      {incoming.length > 0 && tab !== 'Market' && !downloadedOnly && (
+        <Pressable testID="new-posts" accessibilityLabel="Show new posts" onPress={showIncoming} style={s.newPill}>
+          <Icon name="video" size={14} color="#000" />
+          <Text style={s.newT}>{incoming.length} new {incoming.length === 1 ? 'post' : 'posts'}</Text>
+        </Pressable>
+      )}
       {downloadedOnly && (
         <Pressable testID="downloaded-only" onPress={() => setDownloadedOnly(false)} style={s.dlBar}>
           <Text style={s.dlT}>Showing videos saved on this phone ({shown.length}) · Tap to show all</Text>
@@ -317,6 +389,8 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
 }
 
 const s = StyleSheet.create({
+  newPill: { position: 'absolute', top: 64, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFA500', borderRadius: 99, paddingHorizontal: 14, paddingVertical: 7, zIndex: 41 },
+  newT: { color: '#000', fontWeight: '900', fontSize: 12 },
   dlBar: { position: 'absolute', top: 104, left: 12, right: 12, backgroundColor: 'rgba(63,169,255,0.92)', borderRadius: 12, padding: 8, zIndex: 40 },
   dlT: { color: '#fff', fontWeight: '800', fontSize: 12, textAlign: 'center' },
   duetT: { color: '#E9D5FF', fontWeight: '800', fontSize: 13, marginBottom: 2 },
