@@ -50,6 +50,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [fields, setFields] = useState<RedeemFields>({});
   const [redeemKey, setRedeemKey] = useState(newIdempotencyKey);
   const [custom, setCustom] = useState('');
+  const [step, setStep] = useState(0);
 
   const loadAll = useCallback(async () => {
     const [h, r, o] = await Promise.allSettled([walletHistory(), myRedeems(), myOrders()]);
@@ -66,7 +67,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
 
   const sync = () => Promise.all([refresh(), loadAll()]);
   const close = () => {
-    setMode(null); setPack(null); setUsdt(null); setTxHash(''); setConvertN(''); setRCoins(''); setFields({}); setCustom('');
+    setMode(null); setPack(null); setUsdt(null); setTxHash(''); setConvertN(''); setRCoins(''); setFields({}); setCustom(''); setStep(0);
     setRedeemKey(newIdempotencyKey());
   };
   const report = async (o: PurchaseOutcome) => {
@@ -144,31 +145,57 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     </Pressable>
   );
 
-  const buySheet = (
+  // ---------- step-by-step forms ----------
+  const go = (problem: string | null | undefined) => (problem ? notify(problem) : setStep((x) => x + 1));
+  const Nav = ({ next, label }: { next: () => void; label: string }) => (
+    <View style={s.nav}>
+      {step > 0 && (
+        <Pressable accessibilityLabel="Back" onPress={() => setStep((x) => Math.max(0, x - 1))} style={s.backBtn}>
+          <Text style={s.backT}>Back</Text>
+        </Pressable>
+      )}
+      <View style={{ flex: 1 }}><Btn label={label} busy={busy} onPress={next} /></View>
+    </View>
+  );
+
+  const buySteps = providers.length > 1 ? ['Payment method', 'Amount', 'Review'] : ['Amount', 'Review'];
+  const buyTotal = buySteps.length + (provider === 'usdt_bep20' ? 1 : 0);
+  const selPack = packs.find((x) => x.productId === pack);
+  const selCoins = cfg ? (selPack ? packCoins(cfg, provider, selPack) : custom && !customProblem ? coinsFor(cfg, provider, customN) : 0) : 0;
+  const selPrice = selPack ? priceLabel(provider, selPack) : `${Number(custom || 0).toLocaleString('en-US')} ${limit?.currency ?? ''}`;
+  const amountProblem = !selPack && !custom ? 'Choose a coin pack or enter an amount' : !selPack ? customProblem : null;
+  const providerLabel = providers.find((p) => p.id === provider)?.label ?? provider;
+
+  const buySheet = usdt ? (
     <>
-      <Text style={u.h3}>Buy coins</Text>
-      {usdt ? (
+      <StepHead title="Buy coins" label="Send USDT" at={buyTotal - 1} total={buyTotal} />
+      <View style={s.box}>
+        <Text style={u.lbl}>Send exactly</Text>
+        <Text selectable style={s.big2}>{usdt.info.amount} USDT</Text>
+        <Text style={u.lbl}>Network</Text><Text style={u.rowT}>BEP20 (BNB Smart Chain) only</Text>
+        <Text style={[u.lbl, { marginTop: 8 }]}>To address</Text><Text selectable style={s.mono}>{usdt.info.address}</Text>
+        <Text style={[u.hint, { marginTop: 8 }]}>Other networks (TRC20, ERC20) will be lost. Coins: {formatCoins(usdt.order.coins)}.</Text>
+      </View>
+      <Field label="Transaction hash" value={txHash} autoCapitalize="none" placeholder="0x…" onChangeText={setTxHash} />
+      <Btn label={busy ? 'Checking…' : 'Verify payment'} busy={busy} onPress={() => void verifyUsdt()} />
+    </>
+  ) : (
+    <>
+      <StepHead title="Buy coins" label={buySteps[step] ?? ''} at={step} total={buyTotal} />
+      {buySteps[step] === 'Payment method' && (
         <>
-          <View style={s.box}>
-            <Text style={u.lbl}>Send exactly</Text>
-            <Text selectable style={s.big2}>{usdt.info.amount} USDT</Text>
-            <Text style={u.lbl}>Network</Text><Text style={u.rowT}>BEP20 (BNB Smart Chain) only</Text>
-            <Text style={[u.lbl, { marginTop: 8 }]}>To address</Text><Text selectable style={s.mono}>{usdt.info.address}</Text>
-            <Text style={[u.hint, { marginTop: 8 }]}>Other networks (TRC20, ERC20) will be lost. Coins: {formatCoins(usdt.order.coins)}.</Text>
-          </View>
-          <Field label="Transaction hash" value={txHash} autoCapitalize="none" placeholder="0x…" onChangeText={setTxHash} />
-          <Btn label={busy ? 'Checking…' : 'Verify payment'} busy={busy} onPress={() => void verifyUsdt()} />
-        </>
-      ) : (
-        <>
-          <Text style={[u.lbl, { marginTop: 12 }]}>Payment method</Text>
-          <View style={{ gap: 8 }}>
+          <View style={{ gap: 8, marginTop: 8 }}>
             {providers.map((p) => {
               const r = ready?.[p.id];
               const detail = !p.supported ? 'Available in the Android app' : r && !r.ready ? `${p.detail} · not configured yet` : p.detail;
               return <Choice key={p.id} label={p.label} detail={detail} icon={p.id === 'usdt_bep20' ? 'coin' : p.id === 'chapa' ? 'phone' : 'store'} on={provider === p.id} onPress={() => { setProvider(p.id); setPack(null); setCustom(''); }} />;
             })}
           </View>
+          <Nav label="Next" next={() => go(null)} />
+        </>
+      )}
+      {buySteps[step] === 'Amount' && (
+        <>
           {!cfg ? <ActivityIndicator color={O} style={{ marginTop: 16 }} /> : (
             <View style={s.packs} testID="coin-packs">
               {packs.map((p) => (
@@ -192,56 +219,113 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
                 : <Text style={s.conv}>= {formatCoins(coinsFor(cfg, provider, customN))} coins</Text>)}
             </>
           )}
-          <Btn label={busy ? 'Processing…' : 'Buy'} busy={busy} onPress={() => void buy()} />
+          <Nav label="Next" next={() => go(amountProblem)} />
+        </>
+      )}
+      {buySteps[step] === 'Review' && (
+        <>
+          <View style={s.box}>
+            <Row l="Payment method" r={providerLabel} />
+            <Row l="Price" r={selPrice} />
+            <Row l="You get" r={`${formatCoins(selCoins)} coins`} strong />
+          </View>
+          <Nav label={busy ? 'Processing…' : 'Pay'} next={() => void buy()} />
         </>
       )}
     </>
   );
 
+  const convertNum = Number(convertN) || 0;
+  const convertProblem = convertNum <= 0 ? 'Enter an amount to convert' : balances && convertNum > balances.earnings ? 'Not enough Earnings balance' : null;
   const convertSheet = (
     <>
-      <Text style={u.h3}>Convert to Purchased</Text>
-      <Text style={[u.hint, { marginTop: 10 }]}>Earnings balance: {formatCoins(balances?.earnings ?? 0)} coins</Text>
-      <Field label="Coins to convert" value={convertN} keyboardType="numeric" placeholder="0" onChangeText={(v) => setConvertN(digits(v))} />
-      <Pressable onPress={() => setConvertN(String(balances?.earnings ?? 0))}><Text style={[s.conv, { marginTop: 8 }]}>Use all Earnings</Text></Pressable>
-      <Btn label={busy ? 'Converting…' : 'Convert'} busy={busy} onPress={() => void doConvert()} />
+      <StepHead title="Convert to Purchased" label={step === 0 ? 'Amount' : 'Review'} at={step} total={2} />
+      {step === 0 ? (
+        <>
+          <Text style={[u.hint, { marginTop: 10 }]}>Earnings balance: {formatCoins(balances?.earnings ?? 0)} coins</Text>
+          <Field label="Coins to convert" value={convertN} keyboardType="numeric" placeholder="0" error={!!convertN && !!convertProblem} onChangeText={(v) => setConvertN(digits(v))} />
+          <Pressable onPress={() => setConvertN(String(balances?.earnings ?? 0))}><Text style={[s.conv, { marginTop: 8 }]}>Use all Earnings</Text></Pressable>
+          <Nav label="Next" next={() => go(convertProblem)} />
+        </>
+      ) : (
+        <>
+          <View style={s.box}>
+            <Row l="From" r="Earnings" />
+            <Row l="To" r="Purchased" />
+            <Row l="Amount" r={`${formatCoins(convertNum)} coins`} strong />
+          </View>
+          <Nav label={busy ? 'Converting…' : 'Convert'} next={() => void doConvert()} />
+        </>
+      )}
     </>
   );
 
   const set = (k: keyof RedeemFields) => (v: string) => setFields((f) => ({ ...f, [k]: v }));
+  const REDEEM_STEPS = ['Payout method', 'Account details', 'Amount', 'Review'];
+  // Account-only check: amount rules are neutralised so only field errors remain.
+  const fieldProblem = cfg ? validateRedeem(cfg, method, cfg.redeem.min_coins, fields, Number.MAX_SAFE_INTEGER, 0) : 'Loading…';
+  const accountSummary = method === 'telebirr' ? `${fields.name ?? ''} · ${fields.phone ?? ''}`
+    : method === 'usdt_bep20' ? (fields.address ?? '') : `${fields.full_name ?? ''} · ${fields.account_number ?? ''}`;
   const redeemSheet = cfg && (
     <>
-      <Text style={u.h3}>Redeem</Text>
-      <Text style={u.sub}>
-        From Earnings only · min {formatCoins(cfg.redeem.min_coins)} · fee {cfg.redeem.fee_pct}% · max {formatCoins(cfg.redeem.daily_max_coins)} per day
-      </Text>
-      <Text style={[u.hint, { marginTop: 8 }]}>Earnings: {formatCoins(balances?.earnings ?? 0)} coins · used today: {formatCoins(used)}</Text>
-      <Text style={[u.lbl, { marginTop: 12 }]}>Payout method</Text>
-      <View style={{ gap: 8 }}>
-        {REDEEM_METHODS.map((m) => <Choice key={m.id} label={m.label} detail={m.detail} icon={m.id === 'usdt_bep20' ? 'coin' : m.id === 'telebirr' ? 'phone' : 'store'} on={method === m.id} onPress={() => { setMethod(m.id); setFields({}); }} />)}
-      </View>
-      {method === 'telebirr' && <>
-        <Field label="Name" value={fields.name ?? ''} placeholder="Account holder name" onChangeText={set('name')} />
-        <Field label="Phone number" value={fields.phone ?? ''} keyboardType="phone-pad" placeholder="0911223344" onChangeText={set('phone')} />
-      </>}
-      {(method === 'cbe' || method === 'boa') && <>
-        <Field label="Full name" value={fields.full_name ?? ''} placeholder="As on the bank account" onChangeText={set('full_name')} />
-        <Field label="Account number" value={fields.account_number ?? ''} keyboardType="numeric" placeholder="1000123456789" onChangeText={(v) => set('account_number')(digits(v))} />
-      </>}
-      {method === 'usdt_bep20' && (
-        <Field label="BEP20 address" value={fields.address ?? ''} autoCapitalize="none" placeholder="0x…" onChangeText={set('address')} />
+      <StepHead title="Redeem" label={REDEEM_STEPS[step] ?? ''} at={step} total={REDEEM_STEPS.length} />
+      {step === 0 && (
+        <>
+          <Text style={u.sub}>
+            From Earnings only · min {formatCoins(cfg.redeem.min_coins)} · fee {cfg.redeem.fee_pct}% · max {formatCoins(cfg.redeem.daily_max_coins)} per day
+          </Text>
+          <Text style={[u.hint, { marginTop: 8 }]}>Earnings: {formatCoins(balances?.earnings ?? 0)} coins · used today: {formatCoins(used)}</Text>
+          <Text style={[u.lbl, { marginTop: 12 }]}>Payout method</Text>
+          <View style={{ gap: 8 }}>
+            {REDEEM_METHODS.map((m) => <Choice key={m.id} label={m.label} detail={m.detail} icon={m.id === 'usdt_bep20' ? 'coin' : m.id === 'telebirr' ? 'phone' : 'store'} on={method === m.id} onPress={() => { setMethod(m.id); setFields({}); }} />)}
+          </View>
+          <Nav label="Next" next={() => go(null)} />
+        </>
       )}
-      <Field label="Amount (coins)" value={rCoins} keyboardType="numeric" placeholder={String(cfg.redeem.min_coins)} onChangeText={(v) => setRCoins(digits(v))} />
-      {quote && rN > 0 && (
-        <View style={s.box} testID="redeem-quote">
-          <Row l="Amount" r={`${formatCoins(quote.coins)} coins`} />
-          <Row l={`Fee (${cfg.redeem.fee_pct}%)`} r={`− ${formatCoins(quote.fee)} coins`} />
-          <Row l="You receive" r={`${formatCoins(quote.netCoins)} coins ≈ ${quote.netAmount.toLocaleString('en-US')} ${quote.currency}`} strong />
-          {method === 'usdt_bep20' && <Text style={u.hint}>Rate: 1 USDT = {formatCoins(cfg.rates.coins_per_usdt)} coins (same as buying)</Text>}
-        </View>
+      {step === 1 && (
+        <>
+          {method === 'telebirr' && <>
+            <Field label="Name" value={fields.name ?? ''} placeholder="Account holder name" onChangeText={set('name')} />
+            <Field label="Phone number" value={fields.phone ?? ''} keyboardType="phone-pad" placeholder="0911223344" onChangeText={set('phone')} />
+          </>}
+          {(method === 'cbe' || method === 'boa') && <>
+            <Field label="Full name" value={fields.full_name ?? ''} placeholder="As on the bank account" onChangeText={set('full_name')} />
+            <Field label="Account number" value={fields.account_number ?? ''} keyboardType="numeric" placeholder="1000123456789" onChangeText={(v) => set('account_number')(digits(v))} />
+          </>}
+          {method === 'usdt_bep20' && (
+            <Field label="BEP20 address" value={fields.address ?? ''} autoCapitalize="none" placeholder="0x…" onChangeText={set('address')} />
+          )}
+          <Nav label="Next" next={() => go(fieldProblem)} />
+        </>
       )}
-      {!!redeemProblem && rN > 0 && <Text style={s.err}>{redeemProblem}</Text>}
-      <Btn label={busy ? 'Submitting…' : 'Redeem'} busy={busy} onPress={() => void doRedeem()} />
+      {step === 2 && (
+        <>
+          <Text style={[u.hint, { marginTop: 8 }]}>Earnings: {formatCoins(balances?.earnings ?? 0)} coins · used today: {formatCoins(used)}</Text>
+          <Field label="Amount (coins)" value={rCoins} keyboardType="numeric" placeholder={String(cfg.redeem.min_coins)} error={rN > 0 && !!redeemProblem} onChangeText={(v) => setRCoins(digits(v))} />
+          {quote && rN > 0 && (
+            <View style={s.box} testID="redeem-quote">
+              <Row l="Amount" r={`${formatCoins(quote.coins)} coins`} />
+              <Row l={`Fee (${cfg.redeem.fee_pct}%)`} r={`− ${formatCoins(quote.fee)} coins`} />
+              <Row l="You receive" r={`${formatCoins(quote.netCoins)} coins ≈ ${quote.netAmount.toLocaleString('en-US')} ${quote.currency}`} strong />
+              {method === 'usdt_bep20' && <Text style={u.hint}>Rate: 1 USDT = {formatCoins(cfg.rates.coins_per_usdt)} coins (same as buying)</Text>}
+            </View>
+          )}
+          {!!redeemProblem && rN > 0 && <Text style={s.err}>{redeemProblem}</Text>}
+          <Nav label="Next" next={() => go(redeemProblem)} />
+        </>
+      )}
+      {step === 3 && quote && (
+        <>
+          <View style={s.box}>
+            <Row l="Payout method" r={REDEEM_METHODS.find((m) => m.id === method)?.label ?? method} />
+            <Row l="Account" r={accountSummary} />
+            <Row l="Amount" r={`${formatCoins(quote.coins)} coins`} />
+            <Row l={`Fee (${cfg.redeem.fee_pct}%)`} r={`− ${formatCoins(quote.fee)} coins`} />
+            <Row l="You receive" r={`${formatCoins(quote.netCoins)} coins ≈ ${quote.netAmount.toLocaleString('en-US')} ${quote.currency}`} strong />
+          </View>
+          <Nav label={busy ? 'Submitting…' : 'Redeem'} next={() => void doRedeem()} />
+        </>
+      )}
     </>
   );
 
@@ -326,6 +410,16 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   );
 }
 
+function StepHead({ title, label, at, total }: { title: string; label: string; at: number; total: number }) {
+  return (
+    <View style={{ marginBottom: 4 }}>
+      <Text style={u.h3}>{title}</Text>
+      <View style={s.bar}>{Array.from({ length: total }, (_, i) => <View key={i} style={[s.seg, i <= at && { backgroundColor: O }]} />)}</View>
+      <Text style={s.stepT}>Step {Math.min(at + 1, total)} of {total} · {label}</Text>
+    </View>
+  );
+}
+
 function Row({ l, r, strong }: { l: string; r: string; strong?: boolean }) {
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8, paddingVertical: 2 }}>
@@ -367,5 +461,11 @@ const s = StyleSheet.create({
   mIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)', alignItems: 'center', justifyContent: 'center' },
   radio: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: 'rgba(255,255,255,0.25)' },
   small: { backgroundColor: O, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 7 },
+  nav: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  backBtn: { height: 48, paddingHorizontal: 18, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center', marginTop: 16 },
+  backT: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  bar: { flexDirection: 'row', gap: 4, marginTop: 10 },
+  seg: { flex: 1, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.12)' },
+  stepT: { color: 'rgba(255,255,255,0.55)', fontSize: 11, fontWeight: '700', marginTop: 6 },
   smallT: { color: '#000', fontWeight: '900', fontSize: 11 },
 });
