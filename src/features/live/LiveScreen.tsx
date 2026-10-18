@@ -242,7 +242,7 @@ const s = StyleSheet.create({
   seat: { flex: 1, minHeight: 56, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center', gap: 2 },
   seatN: { color: 'rgba(255,255,255,0.6)', fontSize: 10, fontWeight: '700' },
   h2: { color: '#fff', fontSize: 24, fontWeight: '900' },
-  search: { height: 44, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(255,255,255,0.05)', color: '#fff', paddingHorizontal: 18, marginBottom: 20 },
+  search: { height: 44, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.08)', color: '#fff', paddingHorizontal: 18, marginBottom: 20 },
   tile: { overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#1a1a1a' },
   shade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.3)' },
   meta: { position: 'absolute', left: 16, right: 16, bottom: 16 },

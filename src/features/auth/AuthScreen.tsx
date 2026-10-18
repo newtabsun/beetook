@@ -220,7 +220,7 @@ const st = StyleSheet.create({
   labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   label: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '600' },
   forgot: { color: O, fontSize: 12, fontWeight: '700' },
-  input: { height: 44, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(255,255,255,0.05)', paddingLeft: 36, paddingRight: 12, color: '#fff', fontSize: 14 },
+  input: { height: 44, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)', paddingLeft: 36, paddingRight: 12, color: '#fff', fontSize: 14 },
   iconL: { position: 'absolute', left: 12, top: 14, zIndex: 1 },
   iconR: { position: 'absolute', right: 12, top: 14, zIndex: 1 },
   err: { color: '#F87171', fontSize: 12, fontWeight: '500', marginTop: 4 },

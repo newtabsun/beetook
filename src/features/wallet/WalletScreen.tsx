@@ -6,12 +6,12 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, V
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import {
-  convertEarnings, createRedeem, formatCoins, loadWalletConfig, myRedeems, newIdempotencyKey, packCoins, REDEEM_METHODS,
-  redeemQuote, usedToday, useWallet, validateRedeem, walletHistory,
+  coinsFor, convertEarnings, createRedeem, formatCoins, loadWalletConfig, myRedeems, newIdempotencyKey, packCoins, REDEEM_METHODS,
+  redeemQuote, usedToday, useWallet, validateCustom, validateRedeem, visiblePacks, walletHistory,
   type CoinPack, type RedeemFields, type RedeemMethod, type RedeemRequest, type Txn, type WalletConfig,
 } from '../../lib/wallet';
 import {
-  buyGooglePlay, checkOrder, createOrder, myOrders, paymentStatus, providersForPlatform, startChapa, usdtInstructions,
+  buyGooglePlay, buyGooglePlayCustom, checkOrder, createOrder, myOrders, paymentStatus, providersForPlatform, startChapa, usdtInstructions,
   type PaymentProviderId, type PaymentStatusMap, type PurchaseOrder, type PurchaseOutcome, type UsdtInstructions,
 } from '../../lib/payments';
 import { BottomSheet, Btn, Chip, Field, O, Page, u } from '../profile/menuUi';
@@ -24,9 +24,9 @@ const digits = (v: string) => v.replace(/\D/g, '');
 
 function priceLabel(provider: PaymentProviderId, p: CoinPack) {
   if (provider === 'usdt_bep20') return `${p.priceUsdt} USDT`;
-  if (provider === 'google_play') return p.priceUsd ? `$${p.priceUsd}` : `${p.priceEtb} ETB`;
   return `${(p.priceEtb ?? 0).toLocaleString('en-US')} ETB`;
 }
+const decimal = (v: string) => v.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
 
 export function WalletScreen({ onBack }: { onBack: () => void }) {
   const { balances, refresh } = useWallet();
@@ -49,7 +49,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [rCoins, setRCoins] = useState('');
   const [fields, setFields] = useState<RedeemFields>({});
   const [redeemKey, setRedeemKey] = useState(newIdempotencyKey);
-  const [confirm, setConfirm] = useState(false);
+  const [custom, setCustom] = useState('');
 
   const loadAll = useCallback(async () => {
     const [h, r, o] = await Promise.allSettled([walletHistory(), myRedeems(), myOrders()]);
@@ -66,7 +66,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
 
   const sync = () => Promise.all([refresh(), loadAll()]);
   const close = () => {
-    setMode(null); setPack(null); setUsdt(null); setTxHash(''); setConvertN(''); setRCoins(''); setFields({}); setConfirm(false);
+    setMode(null); setPack(null); setUsdt(null); setTxHash(''); setConvertN(''); setRCoins(''); setFields({}); setCustom('');
     setRedeemKey(newIdempotencyKey());
   };
   const report = async (o: PurchaseOutcome) => {
@@ -82,14 +82,23 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   };
 
   // ---------- buy ----------
-  const packs = cfg?.coin_packs[provider] ?? [];
+  const packs = cfg ? visiblePacks(cfg, provider) : [];
   const providerReady = ready?.[provider];
+  const customN = Number(custom) || 0;
+  const customProblem = cfg && custom ? validateCustom(cfg, provider, customN) : null;
+  const limit = cfg?.purchase_limits[provider];
   const buy = () => run(async () => {
     const p = packs.find((x) => x.productId === pack);
-    if (!p) return notify('Choose a coin pack');
+    if (!p && !custom) return notify('Choose a coin pack or enter an amount');
+    if (!p && customProblem) return notify(customProblem);
     if (providerReady && !providerReady.ready) return report({ status: 'not_configured', message: `${provider} payments are not configured yet`, missing: providerReady.missing });
-    const order = await createOrder(provider, p.productId, newIdempotencyKey());
-    if (provider === 'google_play') return report(await buyGooglePlay(p.productId, order.id));
+    if (!p && provider === 'google_play') {
+      const out = await buyGooglePlayCustom(customN, newIdempotencyKey);
+      if (out.status !== 'paid' && out.credited) await sync();
+      return report(out);
+    }
+    const order = p ? await createOrder(provider, p.productId, newIdempotencyKey()) : await createOrder(provider, 'custom', newIdempotencyKey(), customN);
+    if (provider === 'google_play' && p) return report(await buyGooglePlay(p.productId, order.id));
     if (provider === 'chapa') { const o = await startChapa(order.id); await loadAll(); return report(o); }
     const info = await usdtInstructions(order.id);
     if ('address' in info) { setUsdt({ order, info }); await loadAll(); } else await report(info);
@@ -138,7 +147,6 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const buySheet = (
     <>
       <Text style={u.h3}>Buy coins</Text>
-      <Text style={u.sub}>Coins go to your Purchased balance after the payment is verified.</Text>
       {usdt ? (
         <>
           <View style={s.box}>
@@ -158,21 +166,33 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
             {providers.map((p) => {
               const r = ready?.[p.id];
               const detail = !p.supported ? 'Available in the Android app' : r && !r.ready ? `${p.detail} · not configured yet` : p.detail;
-              return <Choice key={p.id} label={p.label} detail={detail} icon={p.id === 'usdt_bep20' ? 'coin' : p.id === 'chapa' ? 'phone' : 'store'} on={provider === p.id} onPress={() => { setProvider(p.id); setPack(null); }} />;
+              return <Choice key={p.id} label={p.label} detail={detail} icon={p.id === 'usdt_bep20' ? 'coin' : p.id === 'chapa' ? 'phone' : 'store'} on={provider === p.id} onPress={() => { setProvider(p.id); setPack(null); setCustom(''); }} />;
             })}
           </View>
           {!cfg ? <ActivityIndicator color={O} style={{ marginTop: 16 }} /> : (
-            <View style={s.packs}>
+            <View style={s.packs} testID="coin-packs">
               {packs.map((p) => (
-                <Pressable key={p.productId} accessibilityLabel={`Pack ${p.productId}`} onPress={() => setPack(p.productId)} style={[s.pack, pack === p.productId && s.packOn]}>
-                  <Text style={s.packK}>🪙 {formatCoins(packCoins(cfg, provider, p))}</Text>
-                  <Text style={s.packP}>{priceLabel(provider, p)}</Text>
+                <Pressable key={p.productId} accessibilityLabel={`Pack ${p.productId}`} onPress={() => { setPack(p.productId); setCustom(''); }} style={[s.pack, pack === p.productId && s.packOn]}>
+                  {p.recommended && <Text numberOfLines={1} style={s.rec}>Recommended</Text>}
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={s.packK}>🪙 {formatCoins(packCoins(cfg, provider, p))}</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={s.packP}>{priceLabel(provider, p)}</Text>
                 </Pressable>
               ))}
             </View>
           )}
-          {provider === 'usdt_bep20' && cfg && <Text style={s.conv}>Rate: 1 USDT = {formatCoins(cfg.rates.coins_per_usdt)} coins</Text>}
-          <Btn label={busy ? 'Processing…' : 'Continue'} busy={busy} onPress={() => void buy()} />
+          {cfg && limit && (
+            <>
+              <Field
+                label={`Custom amount (${limit.currency})`} value={custom} keyboardType="decimal-pad" error={!!customProblem}
+                placeholder={`${limit.min} – ${limit.max.toLocaleString('en-US')}`}
+                onChangeText={(v) => { setCustom(limit.currency === 'USDT' ? decimal(v) : digits(v)); setPack(null); }}
+              />
+              {!!custom && (customProblem
+                ? <Text style={s.err}>{customProblem}</Text>
+                : <Text style={s.conv}>= {formatCoins(coinsFor(cfg, provider, customN))} coins</Text>)}
+            </>
+          )}
+          <Btn label={busy ? 'Processing…' : 'Buy'} busy={busy} onPress={() => void buy()} />
         </>
       )}
     </>
@@ -181,7 +201,6 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const convertSheet = (
     <>
       <Text style={u.h3}>Convert to Purchased</Text>
-      <Text style={u.sub}>Free. Earnings → Purchased only; Purchased coins can never become Earnings or be redeemed.</Text>
       <Text style={[u.hint, { marginTop: 10 }]}>Earnings balance: {formatCoins(balances?.earnings ?? 0)} coins</Text>
       <Field label="Coins to convert" value={convertN} keyboardType="numeric" placeholder="0" onChangeText={(v) => setConvertN(digits(v))} />
       <Pressable onPress={() => setConvertN(String(balances?.earnings ?? 0))}><Text style={[s.conv, { marginTop: 8 }]}>Use all Earnings</Text></Pressable>
@@ -189,7 +208,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     </>
   );
 
-  const set = (k: keyof RedeemFields) => (v: string) => { setFields((f) => ({ ...f, [k]: v })); setConfirm(false); };
+  const set = (k: keyof RedeemFields) => (v: string) => setFields((f) => ({ ...f, [k]: v }));
   const redeemSheet = cfg && (
     <>
       <Text style={u.h3}>Redeem</Text>
@@ -199,7 +218,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
       <Text style={[u.hint, { marginTop: 8 }]}>Earnings: {formatCoins(balances?.earnings ?? 0)} coins · used today: {formatCoins(used)}</Text>
       <Text style={[u.lbl, { marginTop: 12 }]}>Payout method</Text>
       <View style={{ gap: 8 }}>
-        {REDEEM_METHODS.map((m) => <Choice key={m.id} label={m.label} detail={m.detail} icon={m.id === 'usdt_bep20' ? 'coin' : m.id === 'telebirr' ? 'phone' : 'store'} on={method === m.id} onPress={() => { setMethod(m.id); setFields({}); setConfirm(false); }} />)}
+        {REDEEM_METHODS.map((m) => <Choice key={m.id} label={m.label} detail={m.detail} icon={m.id === 'usdt_bep20' ? 'coin' : m.id === 'telebirr' ? 'phone' : 'store'} on={method === m.id} onPress={() => { setMethod(m.id); setFields({}); }} />)}
       </View>
       {method === 'telebirr' && <>
         <Field label="Name" value={fields.name ?? ''} placeholder="Account holder name" onChangeText={set('name')} />
@@ -212,7 +231,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
       {method === 'usdt_bep20' && (
         <Field label="BEP20 address" value={fields.address ?? ''} autoCapitalize="none" placeholder="0x…" onChangeText={set('address')} />
       )}
-      <Field label="Amount (coins)" value={rCoins} keyboardType="numeric" placeholder={String(cfg.redeem.min_coins)} onChangeText={(v) => { setRCoins(digits(v)); setConfirm(false); }} />
+      <Field label="Amount (coins)" value={rCoins} keyboardType="numeric" placeholder={String(cfg.redeem.min_coins)} onChangeText={(v) => setRCoins(digits(v))} />
       {quote && rN > 0 && (
         <View style={s.box} testID="redeem-quote">
           <Row l="Amount" r={`${formatCoins(quote.coins)} coins`} />
@@ -222,9 +241,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
         </View>
       )}
       {!!redeemProblem && rN > 0 && <Text style={s.err}>{redeemProblem}</Text>}
-      {confirm
-        ? <Btn label={busy ? 'Submitting…' : 'Confirm redeem'} busy={busy} onPress={() => void doRedeem()} />
-        : <Btn label="Review" onPress={() => (redeemProblem ? notify(redeemProblem) : setConfirm(true))} />}
+      <Btn label={busy ? 'Submitting…' : 'Redeem'} busy={busy} onPress={() => void doRedeem()} />
     </>
   );
 
@@ -239,13 +256,10 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
           <Text testID="wallet-purchased" style={s.big}>{balances ? formatCoins(balances.purchased) : '…'}</Text>
           <Text style={s.unit}>coins</Text>
         </View>
-        <Text style={u.hint}>For gifts, VIP, joining fees and game support. Cannot be redeemed.</Text>
         <View style={s.earn}>
           <Text style={s.cap}>↗ EARNINGS BALANCE</Text>
           <Text testID="wallet-earnings" style={[s.big, { fontSize: 22 }]}>{balances ? formatCoins(balances.earnings) : '…'} <Text style={s.unit}>coins</Text></Text>
-          <Text style={u.hint}>From gifts, joining fees and game support. Redeemable.</Text>
         </View>
-        <Text style={[u.hint, { marginTop: 10 }]}>Spending uses Purchased first, then Earnings.</Text>
       </View>
       <View style={s.quick}>
         {([['plus', 'Buy coins', 'buy'], ['arrow', 'Convert', 'convert'], ['wallet', 'Redeem', 'redeem']] as const).map(([ic, l, m], i) => (
@@ -338,11 +352,12 @@ const s = StyleSheet.create({
   tTime: { color: 'rgba(255,255,255,0.4)', fontSize: 10, fontWeight: '700' },
   balTag: { color: O, fontSize: 10, fontWeight: '700', marginTop: 2 },
   badge: { fontSize: 10, fontWeight: '900', textTransform: 'uppercase', borderWidth: 1, borderRadius: 99, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },
-  packs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  pack: { width: '31%', padding: 10, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F', alignItems: 'center', gap: 4 },
+  packs: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 6, marginTop: 14 },
+  pack: { width: '23.5%', minHeight: 62, paddingHorizontal: 3, paddingTop: 14, paddingBottom: 6, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F', alignItems: 'center', justifyContent: 'center', gap: 2 },
   packOn: { borderColor: O, backgroundColor: 'rgba(255,165,0,0.12)' },
-  packP: { color: '#fff', fontSize: 12, fontWeight: '800' },
-  packK: { color: O, fontSize: 12, fontWeight: '900' },
+  packP: { color: '#fff', fontSize: 10, fontWeight: '800', maxWidth: '100%' },
+  packK: { color: O, fontSize: 11, fontWeight: '900', maxWidth: '100%' },
+  rec: { position: 'absolute', top: 0, left: 0, right: 0, textAlign: 'center', backgroundColor: O, color: '#000', fontSize: 7, fontWeight: '900', paddingVertical: 1, borderTopLeftRadius: 9, borderTopRightRadius: 9, overflow: 'hidden' },
   conv: { color: O, fontSize: 11, fontWeight: '700', marginTop: 6 },
   err: { color: '#FF6B60', fontSize: 12, fontWeight: '700', marginTop: 8 },
   box: { marginTop: 12, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,165,0,0.3)', backgroundColor: 'rgba(255,165,0,0.06)', padding: 12, gap: 2 },

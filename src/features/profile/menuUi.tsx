@@ -1,7 +1,8 @@
 // Shared full-screen page chrome for Profile ☰ menu pages (mirrors web account views).
 import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, type TextInputProps } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
+import { AppInput } from '../../components/Input';
 
 export const O = '#FFA500';
 
@@ -75,11 +76,11 @@ export function Btn({ label, onPress, busy, danger, icon }: { label: string; onP
   );
 }
 
-export function Field(p: TextInputProps & { label?: string }) {
+export function Field(p: TextInputProps & { label?: string; error?: boolean }) {
   return (
     <View style={{ marginTop: 12 }}>
       {!!p.label && <Text style={u.lbl}>{p.label}</Text>}
-      <TextInput placeholderTextColor="rgba(255,255,255,0.35)" {...p} accessibilityLabel={p.label ?? p.placeholder} style={[u.input, p.style]} />
+      <AppInput {...p} accessibilityLabel={p.label ?? p.placeholder} style={[{ height: 44, paddingVertical: 0 }, p.style]} />
     </View>
   );
 }
@@ -114,7 +115,7 @@ export const u = StyleSheet.create({
   btn: { flexDirection: 'row', gap: 8, height: 48, borderRadius: 12, backgroundColor: O, alignItems: 'center', justifyContent: 'center', marginTop: 16 },
   btnT: { color: '#000', fontWeight: '800', fontSize: 14 },
   lbl: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '700', marginBottom: 6 },
-  input: { height: 44, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,165,0,0.45)', backgroundColor: 'rgba(255,255,255,0.04)', color: '#fff', paddingHorizontal: 12 },
+  input: { height: 44, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)', color: '#fff', paddingHorizontal: 12 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.06)' },
   chipT: { color: 'rgba(255,255,255,0.6)', fontSize: 11, fontWeight: '800', textTransform: 'capitalize' },
   card: { borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F', padding: 14 },

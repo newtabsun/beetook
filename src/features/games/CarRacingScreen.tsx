@@ -281,7 +281,7 @@ const st = StyleSheet.create({
   dur: { flex: 1, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#27272a', alignItems: 'center' },
   durOn: { borderColor: '#fbbf24', backgroundColor: 'rgba(245,158,11,0.2)' },
   durT: { color: '#a1a1aa', fontSize: 10, fontWeight: '800' },
-  input: { backgroundColor: '#18181b', borderWidth: 1, borderColor: '#3f3f46', borderRadius: 10, color: '#67e8f9', padding: 8, fontWeight: '800', textAlign: 'center' },
+  input: { backgroundColor: '#27272a', borderRadius: 10, color: '#67e8f9', padding: 8, fontWeight: '800', textAlign: 'center' },
   startBtn: { backgroundColor: '#2563eb', borderRadius: 16, paddingVertical: 12, alignItems: 'center' },
   startT: { color: '#fff', fontWeight: '900', fontSize: 13 },
   reward: { textAlign: 'center', color: '#fde047', fontSize: 22, fontWeight: '900' },

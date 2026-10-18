@@ -329,7 +329,7 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)' },
   rowT: { color: '#fff', fontSize: 14, fontWeight: '700' },
   rowH: { color: 'rgba(255,255,255,0.45)', fontSize: 11, fontWeight: '600' },
-  input: { backgroundColor: 'rgba(255,255,255,0.04)', color: '#fff', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: 'rgba(255,165,0,0.45)' },
+  input: { backgroundColor: 'rgba(255,255,255,0.06)', color: '#fff', borderRadius: 12, padding: 12 },
   primary: { flexDirection: 'row', gap: 6, backgroundColor: O, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
   primaryT: { color: '#000', fontWeight: '800' },
   outline: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', borderRadius: 12, padding: 12, alignItems: 'center' },

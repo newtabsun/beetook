@@ -112,7 +112,7 @@ const s = StyleSheet.create({
   toolOn: { backgroundColor: 'rgba(255,165,0,0.35)' },
   toolText: { color: '#fff', fontSize: 15 },
   swatch: { width: 24, height: 24, borderRadius: 12, borderWidth: 2 },
-  input: { minHeight: 160, borderRadius: radius.md, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)', padding: 12, fontSize: 14, textAlignVertical: 'top' },
+  input: { minHeight: 160, borderRadius: radius.md, backgroundColor: 'rgba(255,255,255,0.06)', padding: 12, fontSize: 14, textAlignVertical: 'top' },
   save: { marginTop: 12, backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: 11, alignItems: 'center' },
   saveText: { color: '#000', fontWeight: '700' },
   count: { color: 'rgba(255,255,255,0.5)', fontSize: 12, marginTop: 20, marginBottom: 8 },

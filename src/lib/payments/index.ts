@@ -69,10 +69,33 @@ export async function paymentStatus(): Promise<PaymentStatusMap> {
   } catch { return offMap(['edge function verify-purchase']); }
 }
 
-export async function createOrder(provider: PaymentProviderId, productId: string, key: string): Promise<PurchaseOrder> {
-  const { data, error } = await supabase.rpc(`${P}purchase_create`, { p_provider: provider, p_product_id: productId, p_idempotency: key });
+/** Pack order (`productId`) or custom order (`productId = 'custom'` + `amount` in ETB / USDT). */
+export async function createOrder(provider: PaymentProviderId, productId: string, key: string, amount?: number): Promise<PurchaseOrder> {
+  const { data, error } = await supabase.rpc(`${P}purchase_create`, {
+    p_provider: provider, p_product_id: productId, p_idempotency: key, p_amount: amount ?? null,
+  });
   if (error) throw new Error(error.message);
   return data as PurchaseOrder;
+}
+
+/** Google Play sells only configured SKUs, so a custom ETB amount is split server-side into configured packs. */
+export async function googlePlayPlan(etb: number): Promise<{ parts: string[]; amount: number; coins: number }> {
+  const { data, error } = await supabase.rpc(`${P}purchase_gp_plan`, { p_etb: etb });
+  if (error) throw new Error(error.message);
+  return data as { parts: string[]; amount: number; coins: number };
+}
+
+/** Buys each planned pack in turn; stops at the first purchase that is not completed. */
+export async function buyGooglePlayCustom(etb: number, key: () => string): Promise<PurchaseOutcome & { credited?: number }> {
+  const plan = await googlePlayPlan(etb);
+  let credited = 0;
+  for (const sku of plan.parts) {
+    const order = await createOrder('google_play', sku, key());
+    const out = await buyGooglePlay(sku, order.id);
+    if (out.status !== 'paid') return { ...out, credited };
+    credited += out.coins;
+  }
+  return { status: 'paid', coins: credited };
 }
 
 export async function myOrders(): Promise<PurchaseOrder[]> {

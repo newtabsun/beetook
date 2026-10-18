@@ -187,7 +187,7 @@ const b = StyleSheet.create({
   price: { color: O, fontSize: 11, fontWeight: '700' },
   custom: { marginTop: 8, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)' },
   customT: { color: '#fff', fontSize: 12, fontWeight: '800' },
-  input: { marginTop: 8, height: 40, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.4)', paddingHorizontal: 12, color: '#fff', fontSize: 14 },
+  input: { marginTop: 8, height: 40, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.08)', paddingHorizontal: 12, color: '#fff', fontSize: 14 },
   foot: { borderTopWidth: 1, borderColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24 },
   btn: { height: 44, borderRadius: 999, backgroundColor: O, alignItems: 'center', justifyContent: 'center' },
   btnT: { color: '#000', fontSize: 14, fontWeight: '800' },
