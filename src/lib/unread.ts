@@ -90,7 +90,8 @@ export function startUnread(userId: string): () => void {
   const onUpdate = () => { if (Date.now() > quietUntil) refreshUnreadSoon(1500); };
   const ch = supabase.channel(`unread-${userId}`)
     .on(...spec('INSERT', T.notifications, 'user_id'), (p: { new: Notification }) => {
-      if (!p.new.read) adjustUnread('alerts', 1);
+      // 'message' alerts mirror a message that is already counted in `messages`, so they do not add to the alerts badge.
+      if (!p.new.read && p.new.kind !== 'message') adjustUnread('alerts', 1);
       invalidate('inbox:activity');
       noteListeners.forEach((f) => f(p.new));
     })

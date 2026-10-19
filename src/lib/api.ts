@@ -613,7 +613,7 @@ export async function fetchUnreadCounts(): Promise<{ alerts: number; messages: n
     return { alerts: Number(d.alerts) || 0, messages: Number(d.messages) || 0 };
   }
   const [a, m] = await Promise.all([
-    supabase.from(T.notifications).select('id', { count: 'exact', head: true }).eq('user_id', me).eq('read', false),
+    supabase.from(T.notifications).select('id', { count: 'exact', head: true }).eq('user_id', me).eq('read', false).neq('kind', 'message'),
     supabase.from(T.messages).select('id', { count: 'exact', head: true }).eq('recipient_id', me).eq('read', false),
   ]);
   return { alerts: a.count ?? 0, messages: m.count ?? 0 };

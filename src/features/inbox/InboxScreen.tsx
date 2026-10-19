@@ -233,11 +233,12 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
   /** Marks one alert read at once (badge drops), batches the database write, and undoes the UI if it fails. */
   const readNote = (n: Notification) => {
     if (n.read) return;
+    const counted = n.kind !== 'message'; // message alerts are not part of the alerts badge
     commitNotes((p) => p.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
-    adjustUnread('alerts', -1);
+    if (counted) adjustUnread('alerts', -1);
     queueNotificationRead(n.id, () => {
       commitNotes((p) => p.map((x) => (x.id === n.id ? { ...x, read: false } : x)));
-      adjustUnread('alerts', 1);
+      if (counted) adjustUnread('alerts', 1);
     });
   };
   /** Row tap → the thing the alert is about; avatar/name tap → the person's profile. */

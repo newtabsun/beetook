@@ -18,10 +18,12 @@ CREATE INDEX IF NOT EXISTS app_9e1318caf6_msg_unread_idx
   ON public.app_9e1318caf6_messages (recipient_id, created_at DESC) WHERE read = false;
 
 -- 3. Unread counters, capped at 100 so the scan never walks a huge backlog (the app shows "99+").
+--    Alerts of kind 'message' (written by the messages trigger) are NOT counted: the same message is already counted
+--    in 'messages', so the tab-bar total would otherwise count every message twice.
 CREATE OR REPLACE FUNCTION public.app_9e1318caf6_unread_counts()
 RETURNS json LANGUAGE sql STABLE SET search_path = public AS $$
   SELECT json_build_object(
-    'alerts',   (SELECT count(*) FROM (SELECT 1 FROM app_9e1318caf6_notifications WHERE user_id = auth.uid() AND read = false LIMIT 100) a),
+    'alerts',   (SELECT count(*) FROM (SELECT 1 FROM app_9e1318caf6_notifications WHERE user_id = auth.uid() AND read = false AND kind <> 'message' LIMIT 100) a),
     'messages', (SELECT count(*) FROM (SELECT 1 FROM app_9e1318caf6_messages WHERE recipient_id = auth.uid() AND read = false LIMIT 100) m)
   );
 $$;
