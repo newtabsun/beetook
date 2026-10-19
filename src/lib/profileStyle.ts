@@ -2,6 +2,7 @@
 // Stored in `profiles.links` (jsonb, owner-only RLS already applied) under the `_profile` key,
 // so every viewer that can read a profile also gets its formatting.
 import type { Profile } from './api';
+import { handleHtml } from './username';
 
 export interface ActionButton { id: string; type: 'phone' | 'link'; title: string; value: string }
 export interface ProfileStyle { nameHtml: string; usernameHtml: string; bioHtml: string; bioMarquee: boolean; actionButtons: ActionButton[] }
@@ -19,7 +20,7 @@ export function readStyle(p: Profile): ProfileStyle {
   const base = defaultButtons();
   return {
     nameHtml: raw.nameHtml || p.display_name || p.username || '',
-    usernameHtml: raw.usernameHtml || p.username || '',
+    usernameHtml: handleHtml(raw.usernameHtml, p.username),
     bioHtml: raw.bioHtml ?? p.bio ?? '',
     bioMarquee: !!raw.bioMarquee,
     actionButtons: Array.isArray(raw.actionButtons) && raw.actionButtons.length === 3

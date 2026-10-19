@@ -1,3 +1,4 @@
+import { requireSignIn } from '../../lib/guest';
 import { friendlyError } from '../../lib/errors';
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useState } from 'react';
@@ -193,13 +194,13 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
         <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF3B30' }} />
         <Text style={s.h2}>Live <Text style={{ color: colors.primary }}>now</Text></Text>
         <View style={{ flex: 1 }} />
-        <Pressable onPress={() => setCreating(true)} style={[s.cat, s.goLive, { backgroundColor: '#FF3B30' }]}><Icon name="radio" size={14} /><Text style={s.catT}>Go Live</Text></Pressable>
+        <Pressable onPress={() => { if (requireSignIn()) setCreating(true); }} style={[s.cat, s.goLive, { backgroundColor: '#FF3B30' }]}><Icon name="radio" size={14} /><Text style={s.catT}>Go Live</Text></Pressable>
       </View>
       <TextInput value={q} onChangeText={setQ} placeholder="Search live rooms…" placeholderTextColor="rgba(255,255,255,0.35)" style={s.search} />
       {rooms === null && !err ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} /> : featured ? (
         <View onLayout={(e) => setListW(Math.floor(e.nativeEvent.layout.width))} style={{ width: '100%' }}>
           {listW > 0 && <>
-          <Pressable testID="live-featured" onPress={() => setOpen(featured)} style={[s.tile, { width: featuredSize, height: featuredSize, borderRadius: 24, marginBottom: 16 }]}>
+          <Pressable testID="live-featured" onPress={() => { if (requireSignIn()) setOpen(featured); }} style={[s.tile, { width: featuredSize, height: featuredSize, borderRadius: 24, marginBottom: 16 }]}>
             <Cover r={featured} /><View style={s.shade} />
             <Text style={s.live}>LIVE</Text>
             {!!featured.join_fee && <Text style={s.fee}>🪙 {featured.join_fee}</Text>}
@@ -207,7 +208,7 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
           </Pressable>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
             {rest.map((r) => (
-              <Pressable key={r.id} onPress={() => setOpen(r)} style={[s.tile, { width: tileSize, height: tileSize, borderRadius: 16 }]}>
+              <Pressable key={r.id} onPress={() => { if (requireSignIn()) setOpen(r); }} style={[s.tile, { width: tileSize, height: tileSize, borderRadius: 16 }]}>
                 <Cover r={r} /><View style={s.shade} />
                 <Text style={s.live}>LIVE</Text>
                 {!!r.join_fee && <Text style={s.fee}>🪙 {r.join_fee}</Text>}

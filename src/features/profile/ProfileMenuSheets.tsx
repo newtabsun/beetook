@@ -11,6 +11,7 @@ import { notify } from '../../lib/notify';
 import { setAutoSaverOnCellular, setDataSaver, useAutoSaverOnCellular, useDataSaver, useEffectiveDataSaver } from '../../lib/network';
 import { CACHE_LIMIT_BYTES, clearMediaCache, mediaCacheBytes } from '../../lib/offline';
 import { fetchMyPosts, fetchMyProfile, formatNum, updateProfile, type Post, type Profile } from '../../lib/api';
+import { handleOf, normalizeUsername, profileUrl } from '../../lib/username';
 import { supabase } from '../../lib/supabase';
 import { formatCoins } from '../../lib/wallet';
 import {
@@ -279,7 +280,7 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
         {blocked.length === 0 ? <Text style={[u.hint, { textAlign: 'center', paddingVertical: 36 }]}>You have not blocked anyone.</Text> : blocked.map((b) => (
           <View key={b.id} style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8 }]}>
             <View style={s.av}><Text style={{ color: O, fontWeight: '800' }}>{(b.display_name || b.username).charAt(0).toUpperCase()}</Text></View>
-            <View style={{ flex: 1 }}><Text style={u.rowT}>{b.display_name || b.username}</Text><Text style={u.hint}>@{b.username}</Text></View>
+            <View style={{ flex: 1 }}><Text style={u.rowT}>{b.display_name || b.username}</Text><Text style={u.hint}>{handleOf(b.username)}</Text></View>
             <Pressable accessibilityLabel={`Unblock ${b.username}`} style={s.outline} onPress={() => unblock(b.id).then(() => { setBlocked((l) => l.filter((x) => x.id !== b.id)); notify(`Unblocked ${b.display_name || b.username}`); }).catch(err)}>
               <Text style={{ color: O, fontSize: 11, fontWeight: '800' }}>Unblock</Text>
             </Pressable>
@@ -302,7 +303,7 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
     <Page title="Settings & privacy" onBack={onBack} overlay={sheet}>
       <View style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
         <View style={s.av}><Icon name="user" size={20} color={O} /></View>
-        <View style={{ flex: 1 }}><Text numberOfLines={1} style={u.rowT}>@{me?.username ?? '…'}</Text><Text style={u.hint}>joined {me ? new Date((me as { created_at?: string }).created_at ?? Date.now()).toLocaleDateString() : ''}</Text></View>
+        <View style={{ flex: 1 }}><Text numberOfLines={1} style={u.rowT}>{handleOf(me?.username) || '…'}</Text><Text style={u.hint}>joined {me ? new Date((me as { created_at?: string }).created_at ?? Date.now()).toLocaleDateString() : ''}</Text></View>
       </View>
       {!st ? <ActivityIndicator color={O} style={{ marginTop: 20 }} /> : (<>
         <Group icon="lock" title="Account">
@@ -416,16 +417,16 @@ function AboutPage({ onBack }: { onBack: () => void }) {
 function SharePage({ onBack }: { onBack: () => void }) {
   const me = useMe();
   const [svg, setSvg] = useState('');
-  const handle = me?.username ?? '';
-  const url = `https://beetook.com/@${handle}`;
+  const handle = normalizeUsername(me?.username);
+  const url = profileUrl(handle);
   useEffect(() => { if (handle) void QRCode.toString(url, { type: 'svg', margin: 0, color: { dark: '#0A0A0B', light: '#FFFFFF' } }).then(setSvg); }, [handle, url]);
   const copy = () => void Clipboard.setStringAsync(url).then(() => notify('Profile link copied 🔗'));
-  const share = () => { Share.share({ message: url, url, title: `@${handle} on Bee Took` }).catch(copy); };
+  const share = () => { Share.share({ message: url, url, title: `${handleOf(handle)} on Bee Took` }).catch(copy); };
   return (
     <Page title="Share profile" onBack={onBack}>
       <View style={{ alignItems: 'center' }}>
         <Text style={u.h3}>Share your profile</Text>
-        <Text style={u.sub}>Let friends scan or tap the link to find @{handle}.</Text>
+        <Text style={u.sub}>Let friends scan or tap the link to find {handleOf(handle)}.</Text>
         <View testID="share-qr" style={s.qr}>{svg ? <SvgXml xml={svg} width={148} height={148} /> : <ActivityIndicator color={O} />}</View>
       </View>
       <View style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16 }]}>
@@ -456,7 +457,7 @@ function RankPage({ onBack }: { onBack: () => void }) {
             <View style={[s.medal, i < 3 && { backgroundColor: MEDAL[i] }]}><Text style={{ color: i < 3 ? '#000' : O, fontWeight: '800' }}>{i + 1}</Text></View>
             <View style={{ flex: 1 }}>
               <Text numberOfLines={1} style={u.rowT}>{r.display_name || r.username}{mine ? <Text style={{ color: O, fontSize: 10 }}> (You)</Text> : null}{r.vip ? <Text style={s.vipB}>  👑 VIP</Text> : null}</Text>
-              <Text style={u.hint}>@{r.username}</Text>
+              <Text style={u.hint}>{handleOf(r.username)}</Text>
             </View>
             <Text style={{ color: '#FFD700', fontSize: 12, fontWeight: '800' }}>{formatCoins(Number(r.coins))} 🪙</Text>
           </View>

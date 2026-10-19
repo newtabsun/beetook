@@ -1,3 +1,4 @@
+import { handleOf } from '../../lib/username';
 import { friendlyError } from '../../lib/errors';
 // Full-screen camera-first create entry: tap = photo, hold = video, upload, Go Live, filters, theme slideshows.
 // WYSIWYG: what the preview shows (incl. front-camera mirroring) is exactly what gets saved.
@@ -212,7 +213,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
           </Pressable>
         ) : duet ? (
           <Pressable testID="camera-duet-chip" onPress={recording ? undefined : onClearDuet} style={s.soundChip}>
-            <Icon name="columns" size={13} color="#000" /><Text numberOfLines={1} style={s.soundChipT}>Duet with @{duet.username}</Text>{!recording && <Icon name="x" size={12} color="#000" />}
+            <Icon name="columns" size={13} color="#000" /><Text numberOfLines={1} style={s.soundChipT}>Duet with {handleOf(duet.username)}</Text>{!recording && <Icon name="x" size={12} color="#000" />}
           </Pressable>
         ) : null}
         <View style={{ width: 44 }} />

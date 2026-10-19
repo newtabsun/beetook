@@ -400,6 +400,15 @@ export async function updateProfile(patch: Partial<Omit<Profile, 'id'>>) {
   must(await supabase.from(T.profiles).upsert({ id: me, ...patch }));
   invalidate('me:profile');
 }
+/** Server-validated handle change (normalises, checks format, reserved words and uniqueness). Returns the saved handle. */
+export async function setUsername(username: string): Promise<string> {
+  const r = must(await supabase.rpc('app_9e1318caf6_set_username', { p_username: username })) as string;
+  invalidate('me:profile');
+  return r;
+}
+export async function usernameAvailable(username: string): Promise<boolean> {
+  return must(await supabase.rpc('app_9e1318caf6_username_available', { p_username: username })) as boolean;
+}
 
 /** Live rooms. Hosts already known from `prev` are reused, so profiles are only fetched for new hosts. */
 export async function fetchLiveRooms(category: string, prev?: LiveRoom[]): Promise<LiveRoom[]> {
@@ -435,7 +444,13 @@ export async function getWallet(): Promise<number> {
 export async function placeRaceWager(pick: number, stake: number): Promise<{ winner: number; payout: number; coins: number }> {
   return must(await supabase.rpc(RPC.race, { p_pick: pick, p_stake: stake })) as { winner: number; payout: number; coins: number };
 }
+import { handleHtml, normalizeUsername } from './username';
 export async function myId(): Promise<string> { return uid(); }
+/** Current user id, or '' for a guest (no session, never throws). */
+export async function myIdOrNull(): Promise<string> {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.user.id ?? '';
+}
 type Who = Pick<Profile, 'id' | 'username' | 'display_name'> & { avatar_url?: string | null; links?: Record<string, string> | null };
 const WHO_COLS = 'id,username,display_name,avatar_url,links';
 async function profilesById(ids: string[]): Promise<Map<string, Who>> {
@@ -457,7 +472,7 @@ function styleField(p: Styled, k: 'nameHtml' | 'usernameHtml'): string {
 /** Colored display name (user's own formatting) for any profile-like object. */
 export const nameHtmlOf = (p: Styled, fb = 'User') => styleField(p, 'nameHtml') || escHtml(p?.display_name || p?.username || fb);
 /** Colored username (without leading @). */
-export const usernameHtmlOf = (p: Styled, fb = 'user') => (styleField(p, 'usernameHtml') || escHtml(p?.username || fb)).replace(/^@+/, '');
+export const usernameHtmlOf = (p: Styled, fb = 'user') => handleHtml(styleField(p, 'usernameHtml'), p?.username ?? fb);
 async function hiddenIds(): Promise<Set<string>> {
   const { data, error } = await supabase.from(T.messageHides).select('message_id');
   if (error) return new Set(); // table missing until migration 013 is applied
@@ -513,9 +528,9 @@ export async function sendMessage(peer: string, body: string) {
   must(await supabase.from(T.messages).insert({ sender_id: me, recipient_id: peer, body: body.trim().slice(0, 1000) }));
 }
 export async function findUser(username: string): Promise<Who | null> {
-  const u = username.trim().replace(/^@/, '');
+  const u = normalizeUsername(username);
   if (!u) return null;
-  return must(await supabase.from(T.profiles).select(WHO_COLS).ilike('username', u).maybeSingle()) as Who | null;
+  return must(await supabase.from(T.profiles).select(WHO_COLS).eq('username', u).maybeSingle()) as Who | null;
 }
 
 export interface Notification { id: string; actor_id: string | null; kind: string; text: string; read: boolean; created_at: string; actor?: Who | null }
@@ -539,12 +554,10 @@ export interface Group {
 export interface GroupMessage { id: number; group_id: string; user_id: string; kind: GroupFeeKind; body: string; media: string | null; fee: number; created_at: string; author?: Post['author'] }
 export interface GroupEarning { id: number; from_user: string; kind: 'join' | GroupFeeKind; coins: number; created_at: string; from?: string }
 export async function fetchGroups(): Promise<Group[]> {
-  const me = await uid();
-  const [g, m] = await Promise.all([
-    supabase.from(T.groups).select('*').order('member_count', { ascending: false }).limit(100),
-    supabase.from(T.groupMembers).select('group_id').eq('user_id', me),
-  ]);
-  const mine = new Set((must(m) as { group_id: string }[]).map((x) => x.group_id));
+  const me = await myIdOrNull();
+  const g = await supabase.from(T.groups).select('*').order('member_count', { ascending: false }).limit(100);
+  const mine = new Set<string>();
+  if (me) (must(await supabase.from(T.groupMembers).select('group_id').eq('user_id', me)) as { group_id: string }[]).forEach((x) => mine.add(x.group_id));
   return (must(g) as Omit<Group, 'joined'>[]).map((x) => ({ ...x, joined: mine.has(x.id) }));
 }
 export interface GroupInput { title: string; description: string; photo: string; fees: GroupFees }

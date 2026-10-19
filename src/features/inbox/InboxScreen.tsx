@@ -1,3 +1,5 @@
+import { isGuest, requireSignIn } from '../../lib/guest';
+import { handleOf } from '../../lib/username';
 import { friendlyError } from '../../lib/errors';
 // Inbox: Messages + Activity tabs backed by Supabase (messages, notifications).
 import { VipAvatar, VipTag } from '../../components/Vip';
@@ -134,7 +136,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
         <Pressable accessibilityLabel="Back" onPress={onBack} hitSlop={10}><Icon name="back" size={22} /></Pressable>
         <Pressable onPress={() => onUser?.(peer.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
           <Avatar p={peer} />
-          <View style={{ flex: 1 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Name p={peer} /><VipTag id={peer.id} /></View>{!!peer.username && <Text style={s.muted}>@{peer.username}</Text>}</View>
+          <View style={{ flex: 1 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Name p={peer} /><VipTag id={peer.id} /></View>{!!peer.username && <Text style={s.muted}>{handleOf(peer.username)}</Text>}</View>
         </Pressable>
       </View>
       <State loading={msgs === null} error={error} empty={msgs?.length === 0 && 'Send a message to start the conversation.'} />
@@ -164,7 +166,7 @@ const preview = (raw: string) => {
 };
 
 export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }: { onUser?: (id: string) => void; initialPeer?: Peer | null; initialDraft?: string; onPeerClosed?: () => void } = {}) {
-  const [tab, setTab] = useState<Tab>('messages');
+  const [tab, setTab] = useState<Tab>(() => (isGuest() ? 'groups' : 'messages'));
   const [convos, setConvos] = useState<Conversation[] | null>(() => peek<Conversation[]>('inbox:messages') ?? null);
   const [notes, setNotes] = useState<Notification[] | null>(() => peek<Notification[]>('inbox:activity') ?? null);
   const [error, setError] = useState('');
@@ -174,6 +176,7 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
   // (messages also update through Realtime, which forces a refresh) — no spinner over known data.
   const load = useCallback(async (force = true) => {
     const key = `inbox:${tab}`;
+    if (isGuest()) return;
     if (!force && !needsRefresh(key, tab === 'messages' ? INBOX_TTL : ALERTS_TTL)) return;
     try {
       if (tab === 'messages') { const c = await fetchConversations(); setConvos(c); put(key, c); }
@@ -201,11 +204,11 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
     <View style={{ flex: 1, paddingTop: 12 }}>
       <View style={s.top}>
         <Text style={s.h2}>In<Text style={{ color: colors.primary }}>box</Text></Text>
-        <Pressable testID="mark-all-read" onPress={() => void markAll()}><Text style={s.mark}>Mark all read</Text></Pressable>
+        <Pressable testID="mark-all-read" onPress={() => { if (requireSignIn()) void markAll(); }}><Text style={s.mark}>Mark all read</Text></Pressable>
       </View>
       <View style={s.pills}>
         {TABS.map(([t, label]) => (
-          <Pressable key={t} onPress={() => setTab(t)} style={[s.pill, tab === t && { backgroundColor: colors.primary }]}>
+          <Pressable key={t} onPress={() => { if ((t === 'messages' || t === 'activity') && !requireSignIn('tab')) return; setTab(t); }} style={[s.pill, tab === t && { backgroundColor: colors.primary }]}>
             <Text style={[s.pillT, tab === t && { color: '#000', fontWeight: '900' }]}>{label}</Text>
           </Pressable>
         ))}
@@ -214,7 +217,7 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
         <>
           <State loading={convos === null} error={error} empty={convos?.length === 0 && 'No messages yet.'} />
           <FlatList showsVerticalScrollIndicator={false} data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (
-            <Pressable style={s.row} onPress={() => setOpen(item.peer)}>
+            <Pressable style={s.row} onPress={() => { if (requireSignIn()) setOpen(item.peer); }}>
               <Avatar p={item.peer} />
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Name p={item.peer} /><VipTag id={item.peer.id} /></View>

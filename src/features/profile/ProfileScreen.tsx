@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SocialIcon } from '../../components/SocialIcon';
 import { Icon, type IconName } from '../../components/Icons';
-import { PHOTO_MAX, fetchMyTab, fetchMyProfile, fetchReactedPosts, formatNum, subscribeTables, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
+import { PHOTO_MAX, fetchMyTab, fetchMyProfile, fetchReactedPosts, formatNum, setUsername as saveUsername, subscribeTables, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
+import { handleHtml, normalizeUsername, usernameError, usernameErrorFromServer } from '../../lib/username';
 import { colors } from '../../theme';
 import { getWallet } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
@@ -82,6 +83,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [draft, setDraft] = useState<Profile | null>(null);
   const [ds, setDs] = useState<ProfileStyle | null>(null);
   const [busy, setBusy] = useState(false);
+  const [usernameErr, setUsernameErr] = useState('');
   const [tab, setTab] = useState<PTab>('videos');
   const [posts, setPosts] = useState<Post[] | null>(() => peek<Post[]>(`${TAB_KEY}videos`) ?? null);
   const [playAt, setPlayAt] = useState<number | null>(null);
@@ -126,19 +128,26 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   };
   const save = async () => {
     if (!draft || !ds) return;
-    const username = richToPlain(ds.usernameHtml).replace(/^@+/, '').toLowerCase();
-    if (!/^[a-z0-9_.]{3,30}$/.test(username)) return notify('Username must be 3-30 characters (a-z, 0-9, _ .)');
+    // The handle is normalised (leading `@`, case, spaces) then validated here and again on the server.
+    const username = normalizeUsername(richToPlain(ds.usernameHtml));
+    const problem = usernameError(username);
+    if (problem) { setUsernameErr(problem); return; }
+    setUsernameErr('');
     const displayName = richToPlain(ds.nameHtml);
     const st: ProfileStyle = {
       ...ds,
       nameHtml: displayName ? ds.nameHtml : '',
+      usernameHtml: handleHtml(ds.usernameHtml, username),
       actionButtons: ds.actionButtons.map((b) => ({ ...b, title: richToPlain(b.title) ? b.title : '', value: b.value.trim() })),
     };
     setBusy(true);
     try {
-      const patch = { username, display_name: displayName || null, bio: richToPlain(ds.bioHtml).slice(0, 300), links: writeStyle(draft.links ?? {}, st), avatar_url: draft.avatar_url };
-      await updateProfile(patch); setP({ ...draft, ...patch }); put(PROFILE_KEY, { ...draft, ...patch }); setEditing(false);
-    } catch (e) { notify('Error', friendlyError(e).includes('duplicate') ? 'This username is taken' : friendlyError(e)); }
+      const patch = { display_name: displayName || null, bio: richToPlain(ds.bioHtml).slice(0, 300), links: writeStyle(draft.links ?? {}, st), avatar_url: draft.avatar_url };
+      const saved = username !== (draft.username ?? '') ? await saveUsername(username) : (draft.username ?? username);
+      await updateProfile(patch);
+      const merged = { ...draft, ...patch, username: saved };
+      setP(merged); put(PROFILE_KEY, merged); setDs({ ...st, usernameHtml: handleHtml(st.usernameHtml, saved) }); setEditing(false);
+    } catch (e) { setUsernameErr(usernameErrorFromServer((e as Error).message)); }
     setBusy(false);
   };
   const openEdit = () => { if (p) { setDraft({ ...p, links: { ...(p.links ?? {}) } }); setDs(readStyle(p)); setEditing(true); } };
@@ -252,7 +261,9 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
               <Text style={s.lbl}>Name</Text>
               <RichTextInput label="Name" value={ds.nameHtml} onChange={(h) => setDs({ ...ds, nameHtml: h })} placeholder="Your display name" />
               <Text style={s.lbl}>Username (@)</Text>
-              <RichTextInput label="Username" value={ds.usernameHtml} onChange={(h) => setDs({ ...ds, usernameHtml: h })} placeholder="username" />
+              <RichTextInput label="Username" value={ds.usernameHtml} onChange={(h) => { setUsernameErr(''); setDs({ ...ds, usernameHtml: h.replace(/^\s*@+/, '') }); }} placeholder="abebe" />
+              <Text style={s.help}>እንግሊዝኛ ፊደል (a–z)፣ ቁጥር፣ _ እና . ብቻ · 3–24 ፊደል · @ በራስ-ሰር ይጨመራል</Text>
+              {!!usernameErr && <Text style={{ color: '#F87171', fontSize: 12 }}>{usernameErr}</Text>}
               <Text style={s.lbl}>Bio</Text>
               <RichTextInput label="Bio" multiline value={ds.bioHtml} onChange={(h) => setDs({ ...ds, bioHtml: h })} placeholder="Tell people about yourself" />
               <Pressable accessibilityRole="switch" accessibilityState={{ checked: ds.bioMarquee }} style={[s.box, { flexDirection: 'row', alignItems: 'center' }]} onPress={() => setDs({ ...ds, bioMarquee: !ds.bioMarquee })}>

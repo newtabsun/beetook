@@ -1,3 +1,4 @@
+import { handleOf } from '../../lib/username';
 // Live game UI: host invite sheet, global incoming-invite modal, VS card + duel stage, support and results.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -123,7 +124,7 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
                         <Text style={st.name} numberOfLines={1}>{nameOf(c)}</Text>
                         {c.friend && <View style={[st.badge, { backgroundColor: 'rgba(255,165,0,0.2)' }]}><Text style={[st.badgeT, { color: OR }]}>FRIEND</Text></View>}
                       </View>
-                      <Text style={st.sub} numberOfLines={1}>@{c.username ?? 'user'}{c.public_id ? ` · ID ${c.public_id}` : ''}</Text>
+                      <Text style={st.sub} numberOfLines={1}>{handleOf(c.username ?? 'user')}{c.public_id ? ` · ID ${c.public_id}` : ''}</Text>
                     </View>
                     {c.live ? <View style={[st.badge, { backgroundColor: '#FF2D55' }]}><Text style={st.badgeT}>LIVE</Text></View>
                       : c.online ? <View style={[st.badge, { backgroundColor: '#16a34a' }]}><Text style={st.badgeT}>ONLINE</Text></View>
@@ -203,7 +204,7 @@ export function IncomingGameInvites({ userId }: { userId: string | null }) {
           <Text style={[st.h, { fontSize: 18, marginTop: 8 }]}>{gameName(inv.game)} challenge!</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 }}>
             <VipAvatar userId={inv.host_id} uri={host?.avatar_url} name={nameOf(host)} size={44} />
-            <View><Text style={st.name}>{nameOf(host)}</Text><Text style={st.sub}>@{host?.username ?? 'user'} invites you to play live</Text></View>
+            <View><Text style={st.name}>{nameOf(host)}</Text><Text style={st.sub}>{handleOf(host?.username ?? 'user')} invites you to play live</Text></View>
           </View>
           <View style={st.stakeBox}><Text style={st.stakeT}>🪙 {formatCoins(inv.stake)}</Text><Text style={st.sub}>stake each · winner gets 🪙 {formatCoins(inv.stake * 2)} · {mins(inv.duration_s)}</Text></View>
           <View style={st.bar}><View style={[st.barFill, { width: `${(left / 30) * 100}%` }]} /></View>

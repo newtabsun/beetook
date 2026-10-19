@@ -10,7 +10,7 @@ import { setLiveNavigator, startPresence } from './src/lib/presence';
 import { LiveRoomView } from './src/features/live/LiveRoom';
 import { IncomingGameInvites } from './src/features/games/LiveGame';
 import type { LiveRoom } from './src/lib/api';
-import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { FeedScreen } from './src/features/feed/FeedScreen';
 import { LiveScreen } from './src/features/live/LiveScreen';
@@ -26,6 +26,10 @@ import { GroupsScreen } from './src/features/social/GroupsScreen';
 import { MarketScreen } from './src/features/social/MarketScreen';
 import { UserProfileScreen } from './src/features/profile/UserProfileScreen';
 import { AuthScreen, useSession } from './src/features/auth/AuthScreen';
+import { GUEST_PROMPT, requireSignIn, setGuest, setSignInPrompt, useIsGuest, wantSignUp } from './src/lib/guest';
+import { showConfirm } from './src/components/DialogHost';
+import { usernameFromUrl } from './src/lib/username';
+import { findUser } from './src/lib/api';
 import { SoundScreen, stopSoundPreview, type PickedSound } from './src/features/sound/SoundScreen';
 import type { Post } from './src/lib/api';
 import { DownloadOverlay } from './src/lib/download';
@@ -76,6 +80,16 @@ function Main({ userId }: { userId: string }) {
   const session = useSession();
   const [liveRoom, setLiveRoom] = useState<LiveRoom | null>(null);
   useEffect(() => startPresence(userId), [userId]);
+  // https://beetook.com/abebe (or /@abebe) opens that profile.
+  useEffect(() => {
+    const open = (url: string | null) => {
+      const name = usernameFromUrl(url);
+      if (name) findUser(name).then((p) => { if (p) { setSub(null); setSound(null); setViewUser(p.id); } }).catch(() => undefined);
+    };
+    void Linking.getInitialURL().then(open);
+    const l = Linking.addEventListener('url', (e) => open(e.url));
+    return () => l.remove();
+  }, []);
   useEffect(() => setLiveNavigator(setLiveRoom), []);
   useEffect(() => setInboxNavigator((peer, draft) => {
     setChatReturn({ tab, sub }); setViewUser(null); setSound(null); setSub(null); setNotesOpen(false);
@@ -128,10 +142,36 @@ function Main({ userId }: { userId: string }) {
   );
 }
 
+/** Guest: local browsing only (no session, no database rows). Feed, live covers, group list and market list. */
+function GuestMain() {
+  const [tab, setTab] = useState<Tab>('home');
+  const lock = () => { requireSignIn('action'); };
+  const body = tab === 'live' ? <LiveScreen /> : tab === 'inbox' ? <InboxScreen /> : <FeedScreen visible onUser={lock} onSound={lock} onDuet={lock} />;
+  return (
+    <>
+      <View style={s.body}>{body}</View>
+      <BottomNav tab={tab} onTab={(t) => { if (t === 'post' || t === 'profile') { requireSignIn('tab'); return; } setTab(t); }} />
+    </>
+  );
+}
+
 export default function App() {
   const [splash, setSplash] = useState(true);
   const session = useSession();
+  const guest = useIsGuest();
   const done = useCallback(() => setSplash(false), []);
+  useEffect(() => { if (session.session) setGuest(false); }, [session.session]);
+  useEffect(() => {
+    let asking = false;
+    setSignInPrompt(() => {
+      if (asking) return;
+      asking = true;
+      void showConfirm({ title: GUEST_PROMPT.title, message: GUEST_PROMPT.message, ok: GUEST_PROMPT.confirm, cancel: GUEST_PROMPT.cancel })
+        .then((ok) => { if (ok) { wantSignUp(); setGuest(false); } })
+        .finally(() => { asking = false; });
+    });
+    return () => setSignInPrompt(null);
+  }, []);
   useEffect(() => { setStage(splash ? 'splash' : session.loading ? 'getSession…' : 'ready'); }, [splash, session.loading]);
 
   if (splash) return <View style={s.full}><StatusBar style="light" /><Splash onDone={done} /></View>;
@@ -149,7 +189,7 @@ export default function App() {
       <SafeAreaView style={s.root}>
         <StatusBar style="light" />
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        {session.session ? <Main key={session.session.user.id} userId={session.session.user.id} /> : <AuthScreen session={session} />}
+        {session.session ? <Main key={session.session.user.id} userId={session.session.user.id} /> : guest ? <GuestMain /> : <AuthScreen session={session} onGuest={() => setGuest(true)} />}
         </KeyboardAvoidingView>
         <DialogHost />
         <NetworkBanner />

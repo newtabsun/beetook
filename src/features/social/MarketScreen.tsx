@@ -1,3 +1,4 @@
+import { requireSignIn, useIsGuest } from '../../lib/guest';
 import { friendlyError } from '../../lib/errors';
 // Marketplace mirroring the web reference; listings, market balance and escrow orders are all backed by Supabase RPCs.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +10,7 @@ import { useActiveInterval } from '../../lib/appActive';
 const MARKET_FALLBACK_MS = 120_000;
 import { Icon } from '../../components/Icons';
 import {
-  amIAdmin, createMarketItem, deleteMarketItem, fetchMarket, fetchOrders, getMarketBalance, marketTransfer, myId, orderAction,
+  amIAdmin, createMarketItem, deleteMarketItem, fetchMarket, fetchOrders, getMarketBalance, marketTransfer, myIdOrNull, orderAction,
   requestPurchase, runMarketTimers, sellerRating, subscribeTables, type MarketItem, type Order, type OrderAction, type OrderStatus,
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
@@ -326,7 +327,7 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
                 <Icon name="phone" size={16} color={A} /><Text style={s.callT}>Call</Text>
               </Pressable>
             )}
-            <Pressable accessibilityLabel="Message seller in Inbox" style={[s.call, { flex: 1 }]} onPress={() => openInbox({ id: l.user_id, username: null, display_name: l.seller ?? null }, inquiry)}>
+            <Pressable accessibilityLabel="Message seller in Inbox" style={[s.call, { flex: 1 }]} onPress={() => { if (requireSignIn()) openInbox({ id: l.user_id, username: null, display_name: l.seller ?? null }, inquiry); }}>
               <Icon name="send" size={16} color={A} /><Text style={s.callT}>Inbox</Text>
             </Pressable>
           </View>
@@ -339,7 +340,7 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
         {topUp && <BalanceCard bal={bal} onChange={onBalance} />}
         {!!err && <Text style={s.err}>{err}</Text>}
         {!mine && !confirm && (
-          <Pressable style={[s.cta, l.status !== 'active' && { opacity: 0.45 }]} disabled={l.status !== 'active'} onPress={() => setConfirm(true)}>
+          <Pressable style={[s.cta, l.status !== 'active' && { opacity: 0.45 }]} disabled={l.status !== 'active'} onPress={() => { if (requireSignIn()) setConfirm(true); }}>
             <Text style={s.ctaT}>{l.status === 'active' ? 'Buy' : l.status === 'reserved' ? 'Reserved' : 'Sold'}</Text>
           </Pressable>
         )}
@@ -374,11 +375,12 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [bf, setBf] = useState<BuyFilter>('pending');
+  const guest = useIsGuest();
 
   const load = useCallback(async () => {
     try {
       await runMarketTimers().catch(() => undefined);
-      const [i, id, b, o, a] = await Promise.all([fetchMarket('All'), myId(), getMarketBalance().catch(() => null), fetchOrders().catch(() => []), amIAdmin().catch(() => false)]);
+      const [i, id, b, o, a] = await Promise.all([fetchMarket('All'), myIdOrNull(), getMarketBalance().catch(() => null), fetchOrders().catch(() => []), amIAdmin().catch(() => false)]);
       setItems(i); setMe(id); setBal(b); setOrders(o); setAdmin(a); setError('');
     } catch (e) { setError(friendlyError(e)); setItems([]); }
   }, []);
@@ -405,7 +407,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
         )}
         <Text numberOfLines={1} style={s.title}>{creating ? 'New product' : listing ? richToPlain(listing.title) : 'Marketplace'}</Text>
         {!creating && !listing && (
-          <Pressable accessibilityLabel="Sell" style={s.sell} onPress={() => setCreating(true)}>
+          <Pressable accessibilityLabel="Sell" style={s.sell} onPress={() => { if (requireSignIn()) setCreating(true); }}>
             <Icon name="plus" size={16} color="#000" strokeWidth={2.6} /><Text style={s.sellT}>Sell</Text>
           </Pressable>
         )}
@@ -425,10 +427,10 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
             </View>
           </View>,
           <View key="body" style={{ paddingHorizontal: 16, gap: 12 }}>
-            <BalanceCard bal={bal} onChange={() => void load()} />
+            {!guest && <BalanceCard bal={bal} onChange={() => void load()} />}
             <View style={s.seg}>
               {([['browse', 'All'], ['purchases', 'My purchases'], ['listings', 'My products']] as const).map(([k, l]) => (
-                <Pressable key={k} onPress={() => setTab(k)} style={[s.segI, tab === k && s.segOn]}><Text style={[s.segT, tab === k && { color: '#000' }]}>{l}</Text></Pressable>
+                <Pressable key={k} onPress={() => { if (k !== 'browse' && !requireSignIn('tab')) return; setTab(k); }} style={[s.segI, tab === k && s.segOn]}><Text style={[s.segT, tab === k && { color: '#000' }]}>{l}</Text></Pressable>
               ))}
             </View>
             {!!error && <Text style={s.err}>{error}</Text>}
@@ -437,7 +439,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
               <View style={s.grid}>
                 {filtered.length === 0 && <Text style={s.empty}>{q ? `No results for "${query}"` : 'No products yet'}</Text>}
                 {filtered.map((l) => (
-                  <Pressable key={l.id} style={s.card} onPress={() => setOpen(l.id)} accessibilityLabel={`Open ${richToPlain(l.title)}`}>
+                  <Pressable key={l.id} style={s.card} onPress={() => { if (requireSignIn()) setOpen(l.id); }} accessibilityLabel={`Open ${richToPlain(l.title)}`}>
                     <View style={s.thumb}>
                       {l.photos[0] ? <Image source={{ uri: l.photos[0] }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : <Icon name="store" size={34} color="rgba(255,165,0,0.6)" />}
                       {l.status === 'reserved' && <Text style={s.resv}>Reserved</Text>}

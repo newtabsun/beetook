@@ -1,3 +1,4 @@
+import { handleOf } from '../../lib/username';
 import { friendlyError } from '../../lib/errors';
 import { VipAvatar, VipBadge, VipTag, useIsVip } from '../../components/Vip';
 import { AppModal } from '../../components/AppModal';
@@ -22,6 +23,7 @@ import { MarketScreen } from '../social/MarketScreen';
 import { FullscreenPlayer } from './FullscreenPlayer';
 import { dedupe, hydrate, isInvalidated, needsRefresh, peek, persist, PERSIST_LIMIT, put, STALE_MS, touch } from '../../lib/swr';
 import { isAppActive, onAppActiveChange } from '../../lib/appActive';
+import { requireSignIn } from '../../lib/guest';
 
 function CommentVip({ id }: { id: string }) { return useIsVip(id) ? <VipBadge /> : null; }
 
@@ -115,7 +117,7 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
         ) : <>
         {replyTo && (
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingTop: 6 }}>
-            <Text style={s.cUser}>Replying to @{replyTo.author?.username ?? 'user'}</Text>
+            <Text style={s.cUser}>Replying to {handleOf(replyTo.author?.username ?? 'user')}</Text>
             <Pressable onPress={() => { setReplyTo(null); setHtml(''); setKey((k) => k + 1); }}><Text style={[s.cUser, { fontWeight: '800' }]}>Cancel</Text></Pressable>
           </View>
         )}
@@ -156,6 +158,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   const [width, setWidth] = useState(Dimensions.get('window').width);
 
   const react = async (kind: 'like' | 'save') => {
+    if (!requireSignIn()) return;
     const on = kind === 'like' ? !liked : !saved;
     const setOn = kind === 'like' ? setLiked : setSaved;
     const setN = kind === 'like' ? setLikes : setSaves;
@@ -168,6 +171,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   const [followedLocal, setFollowed] = useState(false);
   const followed = useIsFollowing(p.user_id) || followedLocal;
   const follow = async () => {
+    if (!requireSignIn()) return;
     setFollowed(true);
     try { await setFollow(p.user_id, true); } catch (e) { setFollowed(false); notify('Error', friendlyError(e)); }
   };
@@ -186,10 +190,10 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
           )}
         </View>
         <Rail label={formatNum(likes)} a11y="Like" onPress={() => void react('like')}><Icon name="heart" size={28} color={liked ? '#FF2D55' : '#fff'} fill={liked ? '#FF2D55' : 'none'} /></Rail>
-        <Rail label={formatNum(gifts)} a11y="Gift" testID="gift-rail" onPress={() => (mine ? notify("You can't send a gift to yourself") : setGiftOpen(true))}><Icon name="giftRound" size={28} color="#FF2D55" fill="rgba(255,45,85,0.18)" /></Rail>
-        <Rail label={formatNum(comments)} a11y="Comments" onPress={() => setOpen(true)}><Icon name="comment" size={28} fill="rgba(255,255,255,0.1)" /></Rail>
+        <Rail label={formatNum(gifts)} a11y="Gift" testID="gift-rail" onPress={() => { if (!requireSignIn()) return; if (mine) notify("You can't send a gift to yourself"); else setGiftOpen(true); }}><Icon name="giftRound" size={28} color="#FF2D55" fill="rgba(255,45,85,0.18)" /></Rail>
+        <Rail label={formatNum(comments)} a11y="Comments" onPress={() => { if (requireSignIn()) setOpen(true); }}><Icon name="comment" size={28} fill="rgba(255,255,255,0.1)" /></Rail>
         <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={28} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
-        <Rail label={formatNum(shares)} a11y="Share" onPress={() => setShareOpen(true)}><Icon name="share" size={28} strokeWidth={2.5} flip /></Rail>
+        <Rail label={formatNum(shares)} a11y="Share" onPress={() => { if (requireSignIn()) setShareOpen(true); }}><Icon name="share" size={28} strokeWidth={2.5} flip /></Rail>
         {mine && <Pressable accessibilityLabel="Video options" testID="owner-options" onPress={() => setOwner(true)} style={s.moreBtn}><Icon name="more" size={20} /></Pressable>}
         <Pressable accessibilityLabel="Open sound" onPress={() => onSound(p)} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
       </View>
@@ -197,7 +201,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.user} onPress={() => onUser(p.user_id)}>@<RichTextView html={usernameHtmlOf(p.author)} style={s.user} numberOfLines={1} /></Text><VipTag id={p.user_id} /></View>
         {p.edit?.duet && (
           <Text testID="duet-link" style={s.duetT} onPress={() => void fetchPostById(p.edit!.duet!.postId).then((o) => (o ? setOrig(o) : notify('The original video is no longer available'))).catch((e: Error) => notify('Error', friendlyError(e)))}>
-            Duet with @{p.edit.duet.username}
+            Duet with {handleOf(p.edit.duet.username)}
           </Text>
         )}
         <FeedCaption html={p.caption_html || p.caption} />
@@ -377,7 +381,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
         </View>
         <View style={s.tabs} pointerEvents="box-none">
           {TABS.map((x) => (
-            <Pressable key={x} accessibilityRole="tab" accessibilityState={{ selected: tab === x }} onPress={() => setTab(x)} style={[s.tab, tab === x && s.tabOn]}>
+            <Pressable key={x} accessibilityRole="tab" accessibilityState={{ selected: tab === x }} onPress={() => { if (x === 'Following' && !requireSignIn()) return; setTab(x); }} style={[s.tab, tab === x && s.tabOn]}>
               <Text numberOfLines={1} style={tab === x ? s.tabTOn : s.tabT}>{x}</Text>
             </Pressable>
           ))}

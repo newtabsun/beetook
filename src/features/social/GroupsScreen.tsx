@@ -1,3 +1,4 @@
+import { requireSignIn } from '../../lib/guest';
 import { friendlyError } from '../../lib/errors';
 // Groups parity with legacy web GroupsView: tabs, VIP create with photo/description/fees, paid join,
 // realtime chat with photo + voice media, owner earnings and settings. Fees are charged server-side.
@@ -7,7 +8,7 @@ import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, 
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, useAudioPlayer, useAudioRecorder } from 'expo-audio';
 import {
-  createGroup, fetchGroupEarnings, fetchGroupMessages, fetchGroups, myId, sendGroupMessage, setGroupComments, setGroupMembership,
+  createGroup, fetchGroupEarnings, fetchGroupMessages, fetchGroups, myIdOrNull, sendGroupMessage, setGroupComments, setGroupMembership,
   subscribeTables, updateGroup, type Group, type GroupEarning, type GroupFeeKind, type GroupFees, type GroupMessage,
   nameHtmlOf,
 } from '../../lib/api';
@@ -288,13 +289,14 @@ export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; i
   const [formKey, setFormKey] = useState(0);
 
   const load = useCallback(async () => {
-    try { const [g, id] = await Promise.all([fetchGroups(), myId()]); setList(g); setMe(id); setError(''); }
+    try { const [g, id] = await Promise.all([fetchGroups(), myIdOrNull()]); setList(g); setMe(id); setError(''); }
     catch (e) { setError(friendlyError(e)); setList((l) => l ?? []); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => subscribeTables('groups', [{ table: T.groups }, { table: T.groupMembers }], () => void load()), [load]);
 
   const toggleJoin = async (g: Group) => {
+    if (!requireSignIn()) return;
     setBusy(g.id); setError(''); setInfo('');
     try {
       const paid = await setGroupMembership(g.id, !g.joined);
@@ -314,7 +316,7 @@ export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; i
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
       <View style={s.seg}>
         {([['all', 'All groups'], ['mine', 'Your groups'], ['create', 'Create group']] as [Tab, string][]).map(([k, l]) => (
-          <Pressable key={k} onPress={() => setTab(k)} style={[s.segI, tab === k && { backgroundColor: A }]}><Text style={[s.segT, tab === k && { color: '#000' }]}>{l}</Text></Pressable>
+          <Pressable key={k} onPress={() => { if (k !== 'all' && !requireSignIn()) return; setTab(k); }} style={[s.segI, tab === k && { backgroundColor: A }]}><Text style={[s.segT, tab === k && { color: '#000' }]}>{l}</Text></Pressable>
         ))}
       </View>
       {!!error && <Text style={s.err}>{error}</Text>}
@@ -328,7 +330,7 @@ export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; i
           {list !== null && visible.length === 0 && <Text style={[s.muted, { textAlign: 'center', paddingVertical: 40, fontSize: 14 }]}>You have not joined or created any group yet.</Text>}
           {visible.map((g) => (
             <View key={g.id} style={s.row}>
-              <Pressable accessibilityLabel={`Open ${richToPlain(g.name)}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }} onPress={() => setOpenId(g.id)}>
+              <Pressable accessibilityLabel={`Open ${richToPlain(g.name)}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }} onPress={() => { if (requireSignIn()) setOpenId(g.id); }}>
                 <GroupAvatar photo={g.photo} title={richToPlain(g.name)} color={g.avatar_color} size={48} />
                 <View style={{ flex: 1 }}>
                   <RichTextView html={g.name} style={s.name} numberOfLines={1} />

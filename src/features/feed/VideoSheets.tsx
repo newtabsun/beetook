@@ -1,3 +1,4 @@
+import { handleOf } from '../../lib/username';
 import { friendlyError } from '../../lib/errors';
 // Port of web VideoCard share sheet + owner-only "Video options" sheet, wired to Supabase.
 import * as Clipboard from 'expo-clipboard';
@@ -89,7 +90,7 @@ export function ShareSheet({ post, onClose, onShared, onBoost, onDuet, onReport 
                     <Text style={s.fAvT}>{h[0]?.toUpperCase()}</Text>
                     {on && <View style={s.tick}><Icon name="check" size={10} color="#000" strokeWidth={3} /></View>}
                   </View>
-                  <Text style={s.fT} numberOfLines={1}>@{h}</Text>
+                  <Text style={s.fT} numberOfLines={1}>{handleOf(h)}</Text>
                 </Pressable>
               );
             })}

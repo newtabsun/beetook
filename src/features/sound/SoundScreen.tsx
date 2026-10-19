@@ -1,3 +1,4 @@
+import { handleOf } from '../../lib/username';
 import { friendlyError } from '../../lib/errors';
 // TikTok-style Sound page: header with preview, grid of every video using the sound, sticky "Use this sound".
 import { useAudible } from '../../lib/media';
@@ -111,7 +112,7 @@ export function SoundScreen({ post, onBack, onUser, onUse, onDuet }: { post: Pos
                   {sound.creator_user_id && (
                     <Pressable style={s.row} onPress={() => onUser(sound.creator_user_id!)}>
                       <VipAvatar userId={sound.creator_user_id} uri={sound.creator?.avatar_url} name={sound.creator?.username} size={22} />
-                      <Text style={s.muted}>@{sound.creator?.username ?? 'user'}</Text>
+                      <Text style={s.muted}>{handleOf(sound.creator?.username ?? 'user')}</Text>
                     </Pressable>
                   )}
                   <Text style={s.muted} testID="sound-count">{formatNum(total)} videos</Text>
