@@ -6,11 +6,11 @@ import type { LiveSticker } from '../../lib/api';
 export interface TextLook { name: string; box: ViewStyle; text: TextStyle }
 const base: ViewStyle = { paddingHorizontal: 14, paddingVertical: 6, shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 6, shadowOffset: { width: 0, height: 3 }, elevation: 4 };
 
-/** Neon label: dark base, bright glowing border and text in the same neon colour. */
+/** Neon label: dark base with a glowing border. The main text itself has no glow, so it stays sharp. */
 const neon = (name: string, bg: string, c: string, radius = 12): TextLook => ({
   name,
   box: { ...base, backgroundColor: bg, borderRadius: radius, borderWidth: 2, borderColor: c, shadowColor: c, shadowOpacity: 0.95, shadowRadius: 10, shadowOffset: { width: 0, height: 0 } },
-  text: { color: c, textShadowColor: c, textShadowRadius: 8, textShadowOffset: { width: 0, height: 0 } },
+  text: { color: c },
 });
 
 // Text colour is always the opposite of its label background (dark on light, light on dark) for a clear read.
@@ -35,9 +35,10 @@ const KEY = 'live_stickers_v1';
 export async function loadStickerKit(): Promise<LiveSticker[]> {
   try {
     const v = JSON.parse((await AsyncStorage.getItem(KEY)) ?? '[]') as LiveSticker[];
-    return Array.isArray(v) ? v.filter((s) => s && typeof s.x === 'number' && typeof s.y === 'number') : [];
+    return Array.isArray(v) ? v.filter((s) => s && typeof s.x === 'number' && typeof s.y === 'number').map((s) => ({ ...s, hidden: false })) : [];
   } catch { return []; }
 }
+/** The saved kit always keeps every sticker visible: hiding with × only applies to the live in progress. */
 export function saveStickerKit(list: LiveSticker[]) {
-  void AsyncStorage.setItem(KEY, JSON.stringify(list)).catch(() => undefined);
+  void AsyncStorage.setItem(KEY, JSON.stringify(list.map((s) => ({ ...s, hidden: false })))).catch(() => undefined);
 }

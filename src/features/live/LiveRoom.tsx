@@ -381,6 +381,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     setRoom({ stickers: next });
   };
   const commitSticker = (st: LiveSticker) => changeStickers((state?.stickers ?? []).map((q) => (q.id === st.id ? st : q)));
+  // × on the live screen: only hides the sticker here; it stays in Live settings and in the saved kit.
+  const hideSticker = (id: number) => changeStickers((state?.stickers ?? []).map((q) => (q.id === id ? { ...q, hidden: true } : q)));
 
   const onSeatTap = (idx: number) => {
     const x = seats.find((q) => q.idx === idx); if (!x) return;
@@ -609,7 +611,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike}>
         {hearts.map((h) => <Text key={h.id} style={[s.heart, { left: h.x - 12, top: h.y - 12 }]}>❤️</Text>)}
       </Pressable>
-      <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} />
+      <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />
 
       {/* top bar */}
       <View style={s.top}>

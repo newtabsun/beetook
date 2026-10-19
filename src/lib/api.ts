@@ -825,8 +825,9 @@ export interface LiveRoomState {
   allow_comments: boolean; allow_gifts: boolean; auto_accept: boolean; fs_split: boolean; paused: boolean;
   peak_viewers: number; is_live: boolean; bg?: string | null; stickers: LiveSticker[];
 }
-/** One text sticker and/or one image sticker. x/y are % of the screen, s is the pinch scale. Old text-only rows stay valid. */
-export interface LiveSticker { id: number; kind?: 'text' | 'image'; text: string; bg?: number; url?: string; x: number; y: number; s?: number }
+/** One text sticker and/or one image sticker. x/y are % of the screen, s is the pinch scale.
+ *  `hidden` means the host took it off the live screen but it stays saved in Live settings. Old text-only rows stay valid. */
+export interface LiveSticker { id: number; kind?: 'text' | 'image'; text: string; bg?: number; url?: string; x: number; y: number; s?: number; hidden?: boolean }
 export type MiniProfile = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'> & { links?: Record<string, string> | null };
 export async function fetchRoomState(roomId: string): Promise<LiveRoomState> {
   return must(await supabase.from(T.live).select('*').eq('id', roomId).single()) as LiveRoomState;

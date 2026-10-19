@@ -23,7 +23,7 @@ export function StickerEditor({ stickers, onChange, onClose }: { stickers: LiveS
 
   const saveText = () => {
     if (!trimmed) return;
-    const next: LiveSticker = text ? { ...text, kind: 'text', text: trimmed, bg: look } : { id: Date.now(), kind: 'text', text: trimmed, bg: look, x: 25, y: 38, s: 1 };
+    const next: LiveSticker = text ? { ...text, kind: 'text', text: trimmed, bg: look, hidden: false } : { id: Date.now(), kind: 'text', text: trimmed, bg: look, x: 25, y: 38, s: 1 };
     onChange(text ? stickers.map((q) => (q.id === text.id ? next : q)) : [...stickers, next]);
     onClose();
   };
@@ -36,13 +36,15 @@ export function StickerEditor({ stickers, onChange, onClose }: { stickers: LiveS
       const a = r.assets[0];
       setBusy(true);
       const url = await uploadStickerImage(a.uri, a.mimeType, a.name);
-      const next: LiveSticker = image ? { ...image, kind: 'image', url, text: '' } : { id: Date.now() + 1, kind: 'image', text: '', url, x: 30, y: 22, s: 1 };
+      const next: LiveSticker = image ? { ...image, kind: 'image', url, text: '', hidden: false } : { id: Date.now() + 1, kind: 'image', text: '', url, x: 30, y: 22, s: 1 };
       onChange(image ? stickers.map((q) => (q.id === image.id ? next : q)) : [...stickers, next]);
       onClose();
     } catch (e) { notify('Could not use this image', friendlyError(e)); }
     setBusy(false);
   };
   const removeImage = () => { if (image) onChange(stickers.filter((q) => q.id !== image.id)); };
+  /** A sticker the host took off the screen with × is still saved here; this puts it back on the live. */
+  const showAgain = (id: number) => { onChange(stickers.map((q) => (q.id === id ? { ...q, hidden: false } : q))); onClose(); };
 
   return (
     <AppModal onRequestClose={onClose} animationType="fade">
@@ -69,10 +71,11 @@ export function StickerEditor({ stickers, onChange, onClose }: { stickers: LiveS
             </ScrollView>
             <View style={s.row}>
               <Pressable disabled={!trimmed} onPress={saveText} style={[s.btn, { backgroundColor: OR, opacity: trimmed ? 1 : 0.4 }]}><Text style={[s.btnT, { color: '#000' }]}>{text ? 'Update text' : 'Add text'}</Text></Pressable>
-              {text && <Pressable onPress={removeText} style={[s.btn, s.btnGhost]}><Text numberOfLines={1} style={s.btnT}>Remove</Text></Pressable>}
+              {text && <Pressable accessibilityLabel="Remove text sticker" onPress={removeText} style={[s.btn, s.btnDanger]}><Text numberOfLines={1} style={s.btnT}>Remove</Text></Pressable>}
             </View>
+            {text?.hidden && <Pressable onPress={() => showAgain(text.id)} style={[s.btn, s.btnGhost, { alignSelf: 'stretch', marginTop: 8 }]}><Text numberOfLines={1} style={s.btnT}>Show on live screen</Text></Pressable>}
 
-            <Text style={[s.label, { marginTop: 16 }]}>Image sticker · PNG, GIF or any photo</Text>
+            <Text style={[s.label, { marginTop: 16 }]}>Image sticker</Text>
             <View style={s.row}>
               <View style={s.thumb}>
                 {image?.url ? <Image source={{ uri: image.url }} style={{ width: '100%', height: '100%' }} resizeMode="contain" /> : <Text style={s.hint}>None</Text>}
@@ -80,8 +83,9 @@ export function StickerEditor({ stickers, onChange, onClose }: { stickers: LiveS
               <Pressable disabled={busy} onPress={() => void pickImage()} style={[s.btn, { backgroundColor: OR, opacity: busy ? 0.6 : 1 }]}>
                 {busy ? <ActivityIndicator color="#000" /> : <Text style={[s.btnT, { color: '#000' }]}>{image ? 'Replace image' : 'Choose from files'}</Text>}
               </Pressable>
-              {image && !busy && <Pressable onPress={removeImage} style={[s.btn, s.btnGhost]}><Text numberOfLines={1} style={s.btnT}>Remove</Text></Pressable>}
+              {image && !busy && <Pressable accessibilityLabel="Remove image sticker" onPress={removeImage} style={[s.btn, s.btnDanger]}><Text numberOfLines={1} style={s.btnT}>Remove</Text></Pressable>}
             </View>
+            {image?.hidden && <Pressable onPress={() => showAgain(image.id)} style={[s.btn, s.btnGhost, { alignSelf: 'stretch', marginTop: 8 }]}><Text numberOfLines={1} style={s.btnT}>Show on live screen</Text></Pressable>}
           </ScrollView>
         </View>
       </View>
@@ -106,6 +110,7 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   btn: { flex: 1, minWidth: 0, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   btnGhost: { flex: 0, flexShrink: 0, minWidth: 92, backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 14 },
+  btnDanger: { flex: 0, flexShrink: 0, minWidth: 92, backgroundColor: '#FF3B30', paddingHorizontal: 14 },
   btnT: { color: '#fff', fontWeight: '900', fontSize: 13 },
   thumb: { width: 64, height: 64, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
 });
