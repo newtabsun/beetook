@@ -34,11 +34,30 @@ BEGIN
   PERFORM app_9e1318caf6_mkt_refund(oid, 'Refunded by agreement');
   SELECT * INTO w FROM app_9e1318caf6_wallets WHERE user_id = a;
   SELECT balance INTO mb FROM app_9e1318caf6_market_balances WHERE user_id = a;
-  SELECT count(*) INTO n FROM app_9e1318caf6_wallet_txns WHERE user_id = a AND title = 'Marketplace return fee' AND amount = 50 AND created_at >= now();
-  ok := ok || format('M3_refund_minus_5pct p=%s e=%s m=%s fee_rows=%s %s; ', w.purchased_balance, w.earnings_balance, mb, n,
+  SELECT count(*) INTO n FROM app_9e1318caf6_wallet_txns WHERE user_id = a AND title = 'Marketplace refund' AND gross = 1000 AND platform_fee = 50 AND amount = 950 AND created_at >= now();
+  ok := ok || format('M3_refund_minus_5pct p=%s e=%s m=%s refund_rows=%s %s; ', w.purchased_balance, w.earnings_balance, mb, n,
     CASE WHEN w.purchased_balance = 3950 AND w.earnings_balance = 10000 AND mb = 1000 AND n = 1
           AND (SELECT refund_fee FROM app_9e1318caf6_market_orders WHERE id = oid) = 50
           AND (SELECT status FROM app_9e1318caf6_market_orders WHERE id = oid) = 'cancelled' THEN 'PASS' ELSE 'FAIL' END);
+
+  -- M5. Market → Purchased: 1000 → 950 to Purchased, 50 platform fee recorded
+  PERFORM app_9e1318caf6_mkt_transfer('out', 1000);
+  SELECT * INTO w FROM app_9e1318caf6_wallets WHERE user_id = a;
+  SELECT balance INTO mb FROM app_9e1318caf6_market_balances WHERE user_id = a;
+  SELECT count(*) INTO n FROM app_9e1318caf6_platform_revenue WHERE kind = 'market_to_purchased' AND payer_id = a AND gross = 1000 AND platform_fee = 50 AND created_at >= now();
+  ok := ok || format('M5_out_5pct p=%s m=%s rev=%s %s; ', w.purchased_balance, mb, n,
+    CASE WHEN w.purchased_balance = 4900 AND w.earnings_balance = 10000 AND mb = 0 AND n = 1 THEN 'PASS' ELSE 'FAIL' END);
+
+  -- M6. sale release: seller gets 100% of price into Earnings (no 30% cut)
+  UPDATE app_9e1318caf6_market_balances SET balance = 500 WHERE user_id = a;
+  SELECT earnings_balance INTO mb FROM app_9e1318caf6_wallets WHERE user_id = b;
+  INSERT INTO app_9e1318caf6_market_items(user_id, title, category, price_etb, status) VALUES (b, 'Sale item', 'General', 50, 'reserved') RETURNING id INTO it;
+  INSERT INTO app_9e1318caf6_market_orders(item_id, item_title, buyer_id, seller_id, price, status, history)
+    VALUES (it, 'Sale item', a, b, 500, 'shipped', '[]'::jsonb) RETURNING id INTO oid;
+  PERFORM app_9e1318caf6_mkt_release(oid, 'Received');
+  ok := ok || format('M6_sale_100pct delta=%s %s; ', (SELECT earnings_balance FROM app_9e1318caf6_wallets WHERE user_id = b) - mb,
+    CASE WHEN (SELECT earnings_balance FROM app_9e1318caf6_wallets WHERE user_id = b) - mb = 500
+          AND (SELECT balance FROM app_9e1318caf6_market_balances WHERE user_id = a) = 0 THEN 'PASS' ELSE 'FAIL' END);
 
   -- M4. clients cannot call refund/release or the Purchased-only helper directly
   ok := ok || format('M4_internal_only %s; ', CASE WHEN NOT has_function_privilege('authenticated', 'app_9e1318caf6_mkt_refund(uuid,text)', 'EXECUTE')

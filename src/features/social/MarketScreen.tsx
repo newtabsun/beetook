@@ -206,8 +206,13 @@ function BalanceCard({ bal, onChange }: { bal: { balance: number; locked: number
           <Pressable disabled={busy} onPress={() => void submit()} style={[s.smallBtn, { backgroundColor: A }]}><Text style={s.ctaT}>{dir === 'in' ? 'Move to Market' : 'Move to Main'}</Text></Pressable>
         </View>
       )}
+      {dir === 'out' && (
+        <Text style={s.hint}>
+          5% fee when moving to Purchased{Number(amount) > 0 ? ` · you receive ${(Number(amount) - Math.ceil(Number(amount) * 0.05)).toLocaleString('en-US')} coins` : ''}
+        </Text>
+      )}
       {!!err && <Text style={s.err}>{err}</Text>}
-      <Text style={s.hint}>For marketplace purchases only</Text>
+      <Text style={s.hint}>For marketplace purchases only · sellers get 100%</Text>
     </View>
   );
 }
