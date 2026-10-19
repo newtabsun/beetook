@@ -17,10 +17,18 @@ import {
 import { BottomSheet, Btn, Chip, Field, O, Page, u } from '../profile/menuUi';
 
 type Mode = null | 'buy' | 'convert' | 'redeem';
-const FILTERS = [['all', 'All'], ['purchased', 'Purchased'], ['earnings', 'Earnings'], ['recharge', 'Purchases'], ['redeem', 'Redeem'], ['convert', 'Convert'], ['gift_sent', 'Gifts sent'], ['gift_received', 'Gifts received']] as const;
+const FILTERS = [
+  ['all', 'All'], ['balance_purchased', 'Purchased'], ['balance_earnings', 'Earnings'], ['purchase', 'Coin purchases'],
+  ['gift_sent', 'Gifts sent'], ['gift_received', 'Gifts received'],
+  ['live_join_paid', 'Live joining fees paid'], ['live_join_income', 'Live joining income'],
+  ['group_join_paid', 'Group joining fees paid'], ['group_join_income', 'Group joining income'],
+  ['group_msg_paid', 'Group message fees'], ['group_msg_income', 'Group message income'],
+  ['game', 'Games'], ['boost', 'Boosts'], ['vip', 'VIP'], ['market', 'Marketplace'], ['convert', 'Convert'], ['redeem', 'Redeem'],
+] as const;
 const BAL_LABEL = { purchased: 'Purchased', earnings: 'Earnings', mixed: 'Purchased + Earnings' } as const;
-const STATUS_COLOR: Record<string, string> = { pending: '#FFB020', processing: '#3FA9FF', paid: '#22C55E', rejected: '#FF3B30', failed: '#FF3B30' };
 const digits = (v: string) => v.replace(/\D/g, '');
+/** Row title including the other person, e.g. "Gift sent → Abebe" / "Gift received · from Sara". */
+const txnTitle = (t: Txn) => (t.party ? `${t.title} ${t.kind === 'out' ? '→' : '· from'} ${t.party}` : t.title);
 
 function priceLabel(provider: PaymentProviderId, p: CoinPack) {
   if (provider === 'usdt_bep20') return `${p.priceUsdt} USDT`;
@@ -53,17 +61,17 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [step, setStep] = useState(0);
 
   const loadAll = useCallback(async () => {
-    const [h, r, o] = await Promise.allSettled([walletHistory(), myRedeems(), myOrders()]);
+    const [h, r, o] = await Promise.allSettled([walletHistory(filter), myRedeems(), myOrders()]);
     setTxns(h.status === 'fulfilled' ? h.value : []);
     if (h.status === 'rejected') notify('Could not load transactions', friendlyError(h.reason));
     if (r.status === 'fulfilled') setRedeems(r.value);
     if (o.status === 'fulfilled') setOrders(o.value);
-  }, []);
+  }, [filter]);
+  useEffect(() => { void loadAll(); }, [loadAll]);
   useEffect(() => {
-    void loadAll();
     loadWalletConfig().then(setCfg).catch((e) => notify('Could not load wallet settings', friendlyError(e)));
     void paymentStatus().then(setReady);
-  }, [loadAll]);
+  }, []);
 
   const sync = () => Promise.all([refresh(), loadAll()]);
   const close = () => {
@@ -133,8 +141,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     notify(r.duplicate ? 'This redeem request was already submitted' : 'Redeem requested — coins are held until it is paid');
   });
 
-  const visible = (txns ?? []).filter((t) => filter === 'all' || t.category === filter
-    || (filter === 'purchased' && t.purchased_delta !== 0) || (filter === 'earnings' && t.earnings_delta !== 0));
+  const visible = txns ?? [];
   const pendingOrders = orders.filter((o) => o.status === 'pending' && o.provider !== 'google_play');
 
   const Choice = ({ label, detail, on, onPress, icon }: { label: string; detail: string; on: boolean; onPress: () => void; icon: IconName }) => (
@@ -272,7 +279,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
       {step === 0 && (
         <>
           <Text style={u.sub}>
-            From Earnings only · min {formatCoins(cfg.redeem.min_coins)} · fee {cfg.redeem.fee_pct}% · max {formatCoins(cfg.redeem.daily_max_coins)} per day
+            From Earnings only · min {formatCoins(cfg.redeem.min_coins)}
           </Text>
           <Text style={[u.hint, { marginTop: 8 }]}>Earnings: {formatCoins(balances?.earnings ?? 0)} coins · used today: {formatCoins(used)}</Text>
           <Text style={[u.lbl, { marginTop: 12 }]}>Payout method</Text>
@@ -369,23 +376,9 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
           ))}
         </>
       )}
-      {redeems.length > 0 && (
-        <>
-          <View style={s.sec}><Text style={u.ght}>Redeem history</Text><View style={s.line} /></View>
-          {redeems.slice(0, 10).map((r) => (
-            <View key={r.id} testID="redeem-row" style={s.txn}>
-              <View style={{ flex: 1 }}>
-                <Text style={u.rowT}>{REDEEM_METHODS.find((m) => m.id === r.method)?.label ?? r.method} · {formatCoins(r.coins)} coins</Text>
-                <Text style={u.hint}>Net {Number(r.net_amount).toLocaleString('en-US')} {r.currency} · fee {formatCoins(r.fee)} · {new Date(r.created_at).toLocaleDateString()}{r.note ? ` · ${r.note}` : ''}</Text>
-              </View>
-              <Text style={[s.badge, { color: STATUS_COLOR[r.status] ?? '#fff', borderColor: STATUS_COLOR[r.status] ?? '#fff' }]}>{r.status}</Text>
-            </View>
-          ))}
-        </>
-      )}
       <View style={s.sec}><Text style={u.ght}>Transactions</Text><View style={s.line} /></View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
-        {FILTERS.map(([id, l]) => <Chip key={id} label={l} on={filter === id} onPress={() => setFilter(id)} />)}
+        {FILTERS.map(([id, l]) => <Chip key={id} label={l} on={filter === id} onPress={() => { if (id !== filter) { setTxns(null); setFilter(id); } }} />)}
       </ScrollView>
       {txns === null ? <ActivityIndicator color={O} /> : visible.length === 0 ? (
         <Text style={[u.hint, { textAlign: 'center', paddingVertical: 40 }]}>No transactions in this filter yet.</Text>
@@ -395,7 +388,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
             <Text style={{ color: t.kind === 'in' ? '#22C55E' : '#FF3B30', fontWeight: '900' }}>{t.kind === 'in' ? '↙' : '↗'}</Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text numberOfLines={1} style={u.rowT}>{t.title}</Text>
+            <Text numberOfLines={1} style={u.rowT}>{txnTitle(t)}</Text>
             <Text numberOfLines={1} style={u.hint}>{t.sub}</Text>
             <Text style={s.balTag}>{t.category === 'convert' ? 'Earnings → Purchased' : t.balance === 'mixed'
               ? `Purchased ${formatCoins(Math.abs(t.purchased_delta))} + Earnings ${formatCoins(Math.abs(t.earnings_delta))}` : BAL_LABEL[t.balance]}</Text>
@@ -445,7 +438,6 @@ const s = StyleSheet.create({
   tIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   tTime: { color: 'rgba(255,255,255,0.4)', fontSize: 10, fontWeight: '700' },
   balTag: { color: O, fontSize: 10, fontWeight: '700', marginTop: 2 },
-  badge: { fontSize: 10, fontWeight: '900', textTransform: 'uppercase', borderWidth: 1, borderRadius: 99, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },
   packs: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 6, marginTop: 14 },
   pack: { width: '23.5%', minHeight: 62, paddingHorizontal: 3, paddingTop: 14, paddingBottom: 6, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: '#0D0D0F', alignItems: 'center', justifyContent: 'center', gap: 2 },
   packOn: { borderColor: O, backgroundColor: 'rgba(255,165,0,0.12)' },

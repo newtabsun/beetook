@@ -133,9 +133,14 @@ export const newIdempotencyKey = () => `${Date.now().toString(36)}-${Math.random
 export type Txn = {
   id: string; kind: 'in' | 'out'; category: string; title: string; sub: string; amount: number; status: string;
   created_at: string; purchased_delta: number; earnings_delta: number; balance: BalanceKind;
+  /** Precise type used by the filters (e.g. gift_sent, live_join_paid, group_join_income, game). */
+  tx_kind: string;
+  /** Other person in the transaction (gift recipient/sender, live host/viewer, group owner/member). */
+  party: string | null;
 };
-export async function walletHistory(): Promise<Txn[]> {
-  const rows = await rpc<Txn[]>('wallet_history');
+/** History filtered server-side by type; `all` returns every type. Rows are unique by id. */
+export async function walletHistory(kind = 'all'): Promise<Txn[]> {
+  const rows = await rpc<Txn[]>('wallet_history', { p_kind: kind });
   return [...new Map((rows ?? []).map((t) => [t.id, t])).values()];
 }
 
