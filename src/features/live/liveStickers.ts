@@ -6,12 +6,25 @@ import type { LiveSticker } from '../../lib/api';
 export interface TextLook { name: string; box: ViewStyle; text: TextStyle }
 const base: ViewStyle = { paddingHorizontal: 14, paddingVertical: 6, shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 6, shadowOffset: { width: 0, height: 3 }, elevation: 4 };
 
+/** Neon label: dark base, bright glowing border and text in the same neon colour. */
+const neon = (name: string, bg: string, c: string, radius = 12): TextLook => ({
+  name,
+  box: { ...base, backgroundColor: bg, borderRadius: radius, borderWidth: 2, borderColor: c, shadowColor: c, shadowOpacity: 0.95, shadowRadius: 10, shadowOffset: { width: 0, height: 0 } },
+  text: { color: c, textShadowColor: c, textShadowRadius: 8, textShadowOffset: { width: 0, height: 0 } },
+});
+
+// Text colour is always the opposite of its label background (dark on light, light on dark) for a clear read.
 export const TEXT_LOOKS: TextLook[] = [
-  { name: 'Sunset', box: { ...base, backgroundColor: '#FF7A18', borderRadius: 14, borderWidth: 2, borderColor: '#FFD08A' }, text: { color: '#fff' } },
-  { name: 'Candy', box: { ...base, backgroundColor: '#FF2D87', borderRadius: 999, paddingHorizontal: 20, borderWidth: 2, borderColor: '#fff' }, text: { color: '#fff' } },
-  { name: 'Ocean', box: { ...base, backgroundColor: '#0EA5E9', borderRadius: 6, borderBottomWidth: 5, borderBottomColor: '#075985' }, text: { color: '#fff' } },
+  { name: 'Sunset', box: { ...base, backgroundColor: '#FFB347', borderRadius: 14, borderWidth: 2, borderColor: '#B34700' }, text: { color: '#2B1000' } },
+  { name: 'Candy', box: { ...base, backgroundColor: '#FFD6EA', borderRadius: 999, paddingHorizontal: 20, borderWidth: 2, borderColor: '#B0125F' }, text: { color: '#7A0040' } },
+  { name: 'Ocean', box: { ...base, backgroundColor: '#CFF1FF', borderRadius: 6, borderBottomWidth: 5, borderBottomColor: '#075985' }, text: { color: '#04304D' } },
   { name: 'Gold', box: { ...base, backgroundColor: '#FFD400', borderRadius: 10, borderWidth: 3, borderColor: '#111' }, text: { color: '#111' } },
   { name: 'Night', box: { ...base, backgroundColor: 'rgba(10,10,20,0.92)', borderRadius: 12, borderWidth: 2, borderColor: '#FFA500' }, text: { color: '#FFA500' } },
+  neon('Neon Pink', '#14001C', '#FF2BD6'),
+  neon('Neon Green', '#021A0B', '#39FF14', 999),
+  neon('Neon Cyan', '#00141C', '#00F0FF'),
+  neon('Neon Yellow', '#1A1700', '#FFF200', 8),
+  neon('Neon Violet', '#0B0020', '#B26BFF', 999),
 ];
 
 export const isImageSticker = (s: LiveSticker) => s.kind === 'image';

@@ -69,7 +69,7 @@ export function StickerEditor({ stickers, onChange, onClose }: { stickers: LiveS
             </ScrollView>
             <View style={s.row}>
               <Pressable disabled={!trimmed} onPress={saveText} style={[s.btn, { backgroundColor: OR, opacity: trimmed ? 1 : 0.4 }]}><Text style={[s.btnT, { color: '#000' }]}>{text ? 'Update text' : 'Add text'}</Text></Pressable>
-              {text && <Pressable onPress={removeText} style={[s.btn, s.btnGhost]}><Text style={s.btnT}>Remove</Text></Pressable>}
+              {text && <Pressable onPress={removeText} style={[s.btn, s.btnGhost]}><Text numberOfLines={1} style={s.btnT}>Remove</Text></Pressable>}
             </View>
 
             <Text style={[s.label, { marginTop: 16 }]}>Image sticker · PNG, GIF or any photo</Text>
@@ -80,9 +80,8 @@ export function StickerEditor({ stickers, onChange, onClose }: { stickers: LiveS
               <Pressable disabled={busy} onPress={() => void pickImage()} style={[s.btn, { backgroundColor: OR, opacity: busy ? 0.6 : 1 }]}>
                 {busy ? <ActivityIndicator color="#000" /> : <Text style={[s.btnT, { color: '#000' }]}>{image ? 'Replace image' : 'Choose from files'}</Text>}
               </Pressable>
-              {image && !busy && <Pressable onPress={removeImage} style={[s.btn, s.btnGhost]}><Text style={s.btnT}>Remove</Text></Pressable>}
+              {image && !busy && <Pressable onPress={removeImage} style={[s.btn, s.btnGhost]}><Text numberOfLines={1} style={s.btnT}>Remove</Text></Pressable>}
             </View>
-            <Text style={s.hint2}>After adding, drag with one finger and pinch with two fingers to move or resize. Your stickers are saved for your next lives.</Text>
           </ScrollView>
         </View>
       </View>
@@ -92,22 +91,21 @@ export function StickerEditor({ stickers, onChange, onClose }: { stickers: LiveS
 
 const s = StyleSheet.create({
   wrap: { flex: 1, justifyContent: 'flex-start', paddingTop: 48, paddingHorizontal: 12, paddingBottom: 8 },
-  card: { flexShrink: 1, backgroundColor: '#141416', borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', padding: 14 },
+  card: { flexShrink: 1, backgroundColor: '#141416', borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', padding: 14, overflow: 'hidden' },
   head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   h: { color: '#fff', fontSize: 16, fontWeight: '900' },
   x: { color: 'rgba(255,255,255,0.6)', fontSize: 16, paddingHorizontal: 6 },
   label: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '800', marginBottom: 6 },
   preview: { minHeight: 64, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', alignItems: 'center', justifyContent: 'center', marginBottom: 8, padding: 8 },
   hint: { color: 'rgba(255,255,255,0.4)', fontSize: 12 },
-  hint2: { color: 'rgba(255,255,255,0.45)', fontSize: 11, marginTop: 10 },
   input: { backgroundColor: 'rgba(255,255,255,0.08)', color: '#fff', borderRadius: 12, paddingHorizontal: 12, height: 44, fontSize: 15 },
   looks: { gap: 8, paddingVertical: 10 },
   look: { borderRadius: 14, borderWidth: 2, borderColor: 'transparent', padding: 4, backgroundColor: 'rgba(255,255,255,0.05)' },
   lookOn: { borderColor: OR },
   lookT: { fontSize: 16, fontWeight: '900' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  btn: { flex: 1, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
-  btnGhost: { flex: 0, backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 16 },
+  btn: { flex: 1, minWidth: 0, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  btnGhost: { flex: 0, flexShrink: 0, minWidth: 92, backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 14 },
   btnT: { color: '#fff', fontWeight: '900', fontSize: 13 },
   thumb: { width: 64, height: 64, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
 });
