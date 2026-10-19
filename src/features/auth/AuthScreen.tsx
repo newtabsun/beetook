@@ -168,7 +168,7 @@ export function AuthScreen({ onBack, session, onGuest }: { onBack?: () => void; 
       ) : (
         <View style={{ gap: 16 }}>
           {mode === 'register' && (<>
-            <Field label="Name" icon={<UserIcon />} placeholder="ስምዎ (አማርኛ ይቻላል)" value={form.name} onChange={set('name')} error={errors.name} />
+            <Field label="Name" icon={<UserIcon />} placeholder="your name" value={form.name} onChange={set('name')} error={errors.name} />
             <Field label="Phone number" icon={<PhoneIcon />} placeholder="+251 9…" kb="phone-pad" value={form.phone} onChange={set('phone')} error={errors.phone} />
             <Field label="Email" icon={<MailIcon />} placeholder="you@example.com" kb="email-address" value={form.email} onChange={set('email')} error={errors.email} />
           </>)}
@@ -183,9 +183,6 @@ export function AuthScreen({ onBack, session, onGuest }: { onBack?: () => void; 
           )}
           {mode === 'register' && (
             <Field label="Confirm password" icon={<LockIcon />} placeholder="Repeat your password" secure={!showPass} value={form.confirm} onChange={set('confirm')} error={errors.confirm} />
-          )}
-          {mode === 'register' && (
-            <Text style={[st.hint, { color: 'rgba(255,255,255,0.45)' }]}>Name በማንኛውም ቋንቋ (አማርኛ ጨምሮ) ይፃፉ። @username በራስ-ሰር ይሰጣል (ለምሳሌ user10000051)፤ በኋላ Profile → Edit ላይ መቀየር ይችላሉ።</Text>
           )}
           {errors.form ? <Text style={st.err}>{errors.form}</Text> : null}
           {info ? <Text style={[st.err, { color: '#22C55E' }]}>{info}</Text> : null}
@@ -220,7 +217,6 @@ const st = StyleSheet.create({
   iconL: { position: 'absolute', left: 12, top: 14, zIndex: 1 },
   iconR: { position: 'absolute', right: 12, top: 14, zIndex: 1 },
   err: { color: '#F87171', fontSize: 12, fontWeight: '500', marginTop: 4 },
-  hint: { fontSize: 11, lineHeight: 17 },
   primary: { height: 44, borderRadius: 12, backgroundColor: O, alignItems: 'center', justifyContent: 'center' },
   primaryT: { color: '#000', fontSize: 14, fontWeight: '800' },
   outline: { marginTop: 16, height: 40, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
