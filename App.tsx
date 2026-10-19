@@ -6,6 +6,7 @@ import { Splash } from './src/components/Splash';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { setInboxNavigator } from './src/lib/inboxNav';
+import { startUnread } from './src/lib/unread';
 import { setLiveNavigator, startPresence } from './src/lib/presence';
 import { LiveRoomView } from './src/features/live/LiveRoom';
 import { IncomingGameInvites } from './src/features/games/LiveGame';
@@ -80,6 +81,7 @@ function Main({ userId }: { userId: string }) {
   const session = useSession();
   const [liveRoom, setLiveRoom] = useState<LiveRoom | null>(null);
   useEffect(() => startPresence(userId), [userId]);
+  useEffect(() => startUnread(userId), [userId]);
   // https://beetook.com/abebe (or /@abebe) opens that profile.
   useEffect(() => {
     const open = (url: string | null) => {

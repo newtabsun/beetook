@@ -530,7 +530,7 @@ export interface Conversation { peer: Who; last: Message; unread: number }
 export async function fetchConversations(): Promise<Conversation[]> {
   const me = await uid();
   const hidden = await hiddenIds();
-  const msgs = (must(await supabase.from(T.messages).select('*').order('created_at', { ascending: false }).limit(300)) as Message[]).filter((m) => !hidden.has(String(m.id)));
+  const msgs = (must(await supabase.from(T.messages).select('id,sender_id,recipient_id,body,read,created_at').order('created_at', { ascending: false }).limit(300)) as Message[]).filter((m) => !hidden.has(String(m.id)));
   const byPeer = new Map<string, { last: Message; unread: number }>();
   for (const m of msgs) {
     const peer = m.sender_id === me ? m.recipient_id : m.sender_id;
@@ -543,7 +543,7 @@ export async function fetchConversations(): Promise<Conversation[]> {
 }
 export async function fetchThread(peer: string): Promise<Message[]> {
   const me = await uid();
-  const rows = must(await supabase.from(T.messages).select('*')
+  const rows = must(await supabase.from(T.messages).select('id,sender_id,recipient_id,body,read,created_at')
     .or(`and(sender_id.eq.${me},recipient_id.eq.${peer}),and(sender_id.eq.${peer},recipient_id.eq.${me})`)
     .order('created_at', { ascending: true }).limit(200)) as Message[];
   await supabase.from(T.messages).update({ read: true }).eq('sender_id', peer).eq('recipient_id', me).eq('read', false);
@@ -560,16 +560,72 @@ export async function findUser(username: string): Promise<Who | null> {
   return must(await supabase.from(T.profiles).select(WHO_COLS).eq('username', u).maybeSingle()) as Who | null;
 }
 
-export interface Notification { id: string; actor_id: string | null; kind: string; text: string; read: boolean; created_at: string; actor?: Who | null }
-export async function fetchNotifications(): Promise<Notification[]> {
-  await uid();
-  const rows = must(await supabase.from(T.notifications).select('*').order('created_at', { ascending: false }).limit(50)) as Notification[];
-  const people = await profilesById([...new Set(rows.map((r) => r.actor_id).filter(Boolean) as string[])]);
-  return rows.map((r) => ({ ...r, actor: r.actor_id ? people.get(r.actor_id) ?? null : null }));
+export interface Notification {
+  id: string; actor_id: string | null; kind: string; text: string; read: boolean; created_at: string;
+  ref_type?: string | null; ref_id?: string | null; actor?: Who | null;
 }
-export async function markNotificationsRead() {
+export const NOTES_PAGE = 25;
+export type NoteCursor = { created_at: string; id: string };
+const NOTE_COLS = 'id,actor_id,kind,text,read,created_at';
+let noteRefCols = true; // turns false when migration 037 (ref_type/ref_id) is not applied yet
+const actorCache = new Map<string, Who>();
+async function noteActors(rows: Notification[]): Promise<Notification[]> {
+  const miss = [...new Set(rows.map((r) => r.actor_id).filter((x): x is string => !!x && !actorCache.has(x)))];
+  if (miss.length) (await profilesById(miss)).forEach((v, k) => actorCache.set(k, v));
+  return rows.map((r) => ({ ...r, actor: r.actor_id ? actorCache.get(r.actor_id) ?? null : null }));
+}
+/** One page of alerts, newest first (created_at DESC, id DESC); `cursor` = the last item already shown. */
+export async function fetchNotificationsPage(cursor?: NoteCursor): Promise<Notification[]> {
   const me = await uid();
+  const run = (cols: string) => {
+    let q = supabase.from(T.notifications).select(cols).eq('user_id', me)
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(NOTES_PAGE);
+    if (cursor) q = q.or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`);
+    return q;
+  };
+  let res = await run(noteRefCols ? `${NOTE_COLS},ref_type,ref_id` : NOTE_COLS);
+  if (res.error && noteRefCols && /ref_type|ref_id/.test(res.error.message)) { noteRefCols = false; res = await run(NOTE_COLS); }
+  return noteActors(must(res) as unknown as Notification[]);
+}
+export async function attachNoteActor(row: Notification): Promise<Notification> {
+  return (await noteActors([row]))[0];
+}
+const noteOrder = (a: Notification, b: Notification) =>
+  a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+/** Merges pages / realtime rows: dedupe by id (incoming wins), newest first. */
+export function mergeNotifications(prev: Notification[], incoming: Notification[]): Notification[] {
+  const m = new Map(prev.map((n) => [n.id, n]));
+  incoming.forEach((n) => m.set(n.id, { ...m.get(n.id), ...n }));
+  return [...m.values()].sort(noteOrder);
+}
+/** Marks only the listed, still-unread alerts as read (one UPDATE). */
+export async function markNotificationsRead(ids: string[]) {
+  if (!ids.length) return;
+  const me = await uid();
+  must(await supabase.from(T.notifications).update({ read: true }).eq('user_id', me).in('id', ids).eq('read', false));
+}
+/** Capped unread counters (RPC; head-count fallback until migration 037 is applied). */
+export async function fetchUnreadCounts(): Promise<{ alerts: number; messages: number }> {
+  const me = await uid();
+  const r = await supabase.rpc(RPC.unread);
+  if (!r.error && r.data) {
+    const d = r.data as { alerts?: number; messages?: number };
+    return { alerts: Number(d.alerts) || 0, messages: Number(d.messages) || 0 };
+  }
+  const [a, m] = await Promise.all([
+    supabase.from(T.notifications).select('id', { count: 'exact', head: true }).eq('user_id', me).eq('read', false),
+    supabase.from(T.messages).select('id', { count: 'exact', head: true }).eq('recipient_id', me).eq('read', false),
+  ]);
+  return { alerts: a.count ?? 0, messages: m.count ?? 0 };
+}
+/** Marks every alert and message of the current user read in ONE call (set-based, idempotent). */
+export async function markAllRead(): Promise<void> {
+  const me = await uid();
+  const r = await supabase.rpc(RPC.markAll);
+  if (!r.error) return;
+  if (!/function|schema cache|PGRST202/i.test(r.error.message)) throw new Error(r.error.message);
   must(await supabase.from(T.notifications).update({ read: true }).eq('user_id', me).eq('read', false));
+  must(await supabase.from(T.messages).update({ read: true }).eq('recipient_id', me).eq('read', false));
 }
 
 export type GroupFeeKind = 'text' | 'photo' | 'voice';

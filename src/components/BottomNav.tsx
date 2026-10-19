@@ -1,5 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Polygon, Circle } from 'react-native-svg';
+import { useUnread } from '../lib/unread';
+import { Badge } from './Badge';
 
 export type Tab = 'home' | 'live' | 'post' | 'inbox' | 'profile';
 const ACCENT = '#FFA500';
@@ -23,6 +25,7 @@ const ITEMS: { id: Tab; label: string }[] = [
 ];
 
 export function BottomNav({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
+  const unread = useUnread();
   return (
     <View style={s.bar}>
       {ITEMS.map((it) => {
@@ -39,7 +42,10 @@ export function BottomNav({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void })
         const active = tab === it.id;
         return (
           <Pressable key={it.id} accessibilityLabel={it.label} onPress={() => onTab(it.id)} style={s.item}>
-            <Icon id={it.id} color={active ? ACCENT : MUTED} />
+            <View>
+              <Icon id={it.id} color={active ? ACCENT : MUTED} />
+              {it.id === 'inbox' && <Badge count={unread.alerts + unread.messages} style={s.navBadge} />}
+            </View>
             <Text style={[s.label, active && s.active]}>{it.label}</Text>
           </Pressable>
         );
@@ -53,4 +59,5 @@ const s = StyleSheet.create({
   item: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 2 },
   label: { fontSize: 10, fontWeight: '500', color: 'rgba(255,255,255,0.5)' },
   active: { color: ACCENT, fontWeight: '700' },
+  navBadge: { position: 'absolute', top: -5, right: -12, borderWidth: 1.5, borderColor: '#000' },
 });

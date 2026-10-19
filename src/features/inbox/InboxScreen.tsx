@@ -3,11 +3,11 @@ import { handleOf } from '../../lib/username';
 import { friendlyError } from '../../lib/errors';
 // Inbox: Messages + Activity tabs backed by Supabase (messages, notifications).
 import { VipAvatar, VipTag } from '../../components/Vip';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  deleteMessageForEveryone, deleteMessageForMe, fetchConversations, fetchLiveRoomById, fetchNotifications, fetchPostById, fetchThread,
-  groupExists, markNotificationsRead, myId, sendMessage, subscribeTables, whoName, whoNameHtml,
+  NOTES_PAGE, attachNoteActor, deleteMessageForEveryone, deleteMessageForMe, fetchConversations, fetchLiveRoomById, fetchNotificationsPage, fetchPostById, fetchThread,
+  groupExists, markAllRead, mergeNotifications, myId, sendMessage, subscribeTables, whoName, whoNameHtml,
   type Conversation, type LiveRoom, type Message, type Notification, type Post,
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
@@ -20,6 +20,11 @@ import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 import { useActiveInterval } from '../../lib/appActive';
 
 import { invalidate, needsRefresh, peek, put } from '../../lib/swr';
+import { Badge } from '../../components/Badge';
+import { notify } from '../../lib/notify';
+import {
+  adjustUnread, getUnread, markLocalWrite, onNotificationInserted, queueNotificationRead, refreshUnreadSoon, setUnread, useUnread,
+} from '../../lib/unread';
 
 /** New messages arrive through Realtime; this slow poll only repairs a silently dropped subscription. */
 const THREAD_FALLBACK_MS = 120_000;
@@ -107,7 +112,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
   const [menu, setMenu] = useState<Message | null>(null);
   const [shared, setShared] = useState<Shared | null>(null);
   const load = useCallback(async () => {
-    try { const [m, id] = await Promise.all([fetchThread(peer.id), myId()]); setMsgs(m); setMe(id); put(`thread:${peer.id}`, m); put('me:id', id); setError(''); }
+    try { const [m, id] = await Promise.all([fetchThread(peer.id), myId()]); setMsgs(m); setMe(id); put(`thread:${peer.id}`, m); put('me:id', id); setError(''); refreshUnreadSoon(1200); }
     catch (e) { setError(friendlyError(e)); setMsgs((x) => x ?? []); }
   }, [peer.id]);
   useEffect(() => { void load(); }, [load]);
@@ -169,6 +174,16 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
   const [tab, setTab] = useState<Tab>(() => (isGuest() ? 'groups' : 'messages'));
   const [convos, setConvos] = useState<Conversation[] | null>(() => peek<Conversation[]>('inbox:messages') ?? null);
   const [notes, setNotes] = useState<Notification[] | null>(() => peek<Notification[]>('inbox:activity') ?? null);
+  const [hasMore, setHasMore] = useState(true);
+  const [shared, setShared] = useState<Shared | null>(null);
+  const unread = useUnread();
+  const moreBusy = useRef(false);
+  /** Alerts live in the swr cache (single source); state only mirrors it for rendering. `false` keeps the cache age. */
+  const commitNotes = useCallback((fn: (p: Notification[]) => Notification[]) => {
+    const next = fn(peek<Notification[]>('inbox:activity') ?? []);
+    put('inbox:activity', next, false);
+    setNotes(next);
+  }, []);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<Peer | null>(initialPeer ?? null);
 
@@ -181,8 +196,11 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
     try {
       if (tab === 'messages') { const c = await fetchConversations(); setConvos(c); put(key, c); }
       else {
-        const n = await fetchNotifications(); setNotes(n); put(key, n);
-        if (n.some((x) => !x.read)) await markNotificationsRead();
+        // First page only (25, newest first). Older pages load on scroll; rows already shown are merged by id.
+        const page = await fetchNotificationsPage();
+        setHasMore(page.length >= NOTES_PAGE);
+        const m = mergeNotifications(peek<Notification[]>(key) ?? [], page);
+        setNotes(m); put(key, m);
       }
       setError('');
     } catch (e) {
@@ -192,13 +210,65 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
   }, [tab]);
   useEffect(() => { if (!open) void load(false); }, [load, open]);
   useEffect(() => (open || tab !== 'messages' ? undefined : subscribeTables('inbox', [{ table: T.messages }, { table: T.messageHides }, { table: T.profiles }], () => void load())), [open, tab, load]);
+  // A new alert (from the single per-user realtime channel in lib/unread) is put at the top of the list, deduped by id.
+  useEffect(() => onNotificationInserted((row) => {
+    if (!peek<Notification[]>('inbox:activity')) return;
+    void attachNoteActor(row).then((n) => commitNotes((p) => mergeNotifications(p, [n]))).catch(() => undefined);
+  }), [commitNotes]);
+  const loadMore = useCallback(async () => {
+    if (moreBusy.current || !hasMore) return;
+    const last = peek<Notification[]>('inbox:activity')?.at(-1);
+    if (!last) return;
+    moreBusy.current = true;
+    try {
+      const page = await fetchNotificationsPage({ created_at: last.created_at, id: last.id });
+      setHasMore(page.length >= NOTES_PAGE);
+      commitNotes((p) => mergeNotifications(p, page));
+    } catch (e) { setError(friendlyError(e)); } finally { moreBusy.current = false; }
+  }, [hasMore, commitNotes]);
 
   if (open) return <Thread peer={open} onBack={() => { invalidate('inbox:messages'); setOpen(null); onPeerClosed?.(); }} onUser={onUser} draft={open.id === initialPeer?.id ? initialDraft : undefined} />;
+  if (shared) return <SharedView item={shared} onClose={() => setShared(null)} onUser={onUser} />;
+
+  /** Marks one alert read at once (badge drops), batches the database write, and undoes the UI if it fails. */
+  const readNote = (n: Notification) => {
+    if (n.read) return;
+    commitNotes((p) => p.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+    adjustUnread('alerts', -1);
+    queueNotificationRead(n.id, () => {
+      commitNotes((p) => p.map((x) => (x.id === n.id ? { ...x, read: false } : x)));
+      adjustUnread('alerts', 1);
+    });
+  };
+  /** Row tap → the thing the alert is about; avatar/name tap → the person's profile. */
+  const openNote = (n: Notification, via: 'row' | 'actor') => {
+    readNote(n);
+    const rt = (n.ref_type ?? '').toLowerCase();
+    const rid = n.ref_id ?? '';
+    if (via === 'row' && rid) {
+      if (rt === 'post' || rt === 'video') { setShared({ kind: 'video', id: rid }); return; }
+      if (rt === 'live') { setShared({ kind: 'live', id: rid }); return; }
+      if (rt === 'group') { setShared({ kind: 'group', id: rid }); return; }
+      if ((rt === 'user' || rt === 'profile') && onUser) { onUser(rid); return; }
+    }
+    if (via === 'row' && /message|dm|chat/i.test(n.kind) && n.actor) { setOpen(n.actor); return; }
+    if (n.actor_id && onUser) { onUser(n.actor_id); return; }
+    notify('Not available', 'This item was removed or is no longer available.');
+  };
   const markAll = async () => {
-    try {
-      await markNotificationsRead();
-      setNotes((n) => { const x = n?.map((y) => ({ ...y, read: true })) ?? n; if (x) put('inbox:activity', x); return x; });
-    } catch (e) { setError(friendlyError(e)); }
+    const prevNotes = peek<Notification[]>('inbox:activity');
+    const prevConvos = convos;
+    const prevCounts = getUnread();
+    if (prevNotes) commitNotes((p) => p.map((x) => (x.read ? x : { ...x, read: true })));
+    setConvos((c) => { const x = c?.map((y) => (y.unread ? { ...y, unread: 0 } : y)) ?? c; if (x) put('inbox:messages', x, false); return x; });
+    setUnread({ alerts: 0, messages: 0 });
+    markLocalWrite();
+    try { await markAllRead(); }
+    catch (e) {
+      if (prevNotes) { put('inbox:activity', prevNotes, false); setNotes(prevNotes); }
+      setConvos(prevConvos); setUnread(prevCounts);
+      notify('Could not mark all as read', friendlyError(e));
+    }
   };
   return (
     <View style={{ flex: 1, paddingTop: 12 }}>
@@ -210,6 +280,8 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
         {TABS.map(([t, label]) => (
           <Pressable key={t} onPress={() => { if ((t === 'messages' || t === 'activity') && !requireSignIn('tab')) return; setTab(t); }} style={[s.pill, tab === t && { backgroundColor: colors.primary }]}>
             <Text style={[s.pillT, tab === t && { color: '#000', fontWeight: '900' }]}>{label}</Text>
+            {t === 'messages' && <Badge count={unread.messages} style={s.pillBadge} />}
+            {t === 'activity' && <Badge count={unread.alerts} style={s.pillBadge} />}
           </Pressable>
         ))}
       </View>
@@ -217,7 +289,14 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
         <>
           <State loading={convos === null} error={error} empty={convos?.length === 0 && 'No messages yet.'} />
           <FlatList showsVerticalScrollIndicator={false} data={convos ?? []} keyExtractor={(c) => c.peer.id} renderItem={({ item }) => (
-            <Pressable style={s.row} onPress={() => { if (requireSignIn()) setOpen(item.peer); }}>
+            <Pressable style={s.row} onPress={() => {
+              if (!requireSignIn()) return;
+              if (item.unread > 0) {
+                adjustUnread('messages', -item.unread); markLocalWrite();
+                setConvos((c) => c?.map((y) => (y.peer.id === item.peer.id ? { ...y, unread: 0 } : y)) ?? c);
+              }
+              setOpen(item.peer);
+            }}>
               <Avatar p={item.peer} />
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Name p={item.peer} /><VipTag id={item.peer.id} /></View>
@@ -225,7 +304,7 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
               </View>
               <View style={{ alignItems: 'flex-end', gap: 4 }}>
                 <Text style={s.muted}>{ago(item.last.created_at)}</Text>
-                {item.unread > 0 && <Text style={s.badge}>{item.unread}</Text>}
+                <Badge count={item.unread} />
               </View>
             </Pressable>
           )} />
@@ -233,13 +312,19 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
       ) : (
         <>
           <State loading={notes === null} error={error} empty={notes?.length === 0 && 'No activity yet.'} />
-          <FlatList showsVerticalScrollIndicator={false} data={notes ?? []} keyExtractor={(n) => n.id} renderItem={({ item }) => (
-            <View style={[s.row, !item.read && { backgroundColor: 'rgba(255,165,0,0.07)' }]}>
-              <Avatar p={item.actor} />
-              <Text style={{ flex: 1, color: '#fff' }}><RichTextView html={whoNameHtml(item.actor)} style={{ fontWeight: '800', color: '#fff' }} /> {item.text}</Text>
-              <Text style={s.muted}>{ago(item.created_at)}</Text>
-            </View>
-          )} />
+          <FlatList showsVerticalScrollIndicator={false} data={notes ?? []} keyExtractor={(n) => n.id}
+            onEndReached={() => void loadMore()} onEndReachedThreshold={0.4} initialNumToRender={15} windowSize={7}
+            ListFooterComponent={notes && notes.length > 0 && hasMore ? <ActivityIndicator color={colors.primary} style={{ marginVertical: 16 }} /> : null}
+            renderItem={({ item }) => (
+              <Pressable accessibilityLabel={item.read ? 'Alert' : 'Unread alert'} onPress={() => openNote(item, 'row')} style={[s.row, !item.read && s.unreadRow]}>
+                <Pressable accessibilityLabel="Open profile" hitSlop={6} onPress={() => openNote(item, 'actor')}><Avatar p={item.actor} /></Pressable>
+                <Text style={{ flex: 1, color: '#fff' }}><Text onPress={() => openNote(item, 'actor')}><RichTextView html={whoNameHtml(item.actor)} style={{ fontWeight: '800', color: '#fff' }} /></Text> {item.text}</Text>
+                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                  <Text style={s.muted}>{ago(item.created_at)}</Text>
+                  {!item.read && <View style={s.dot} />}
+                </View>
+              </Pressable>
+            )} />
         </>
       )}
     </View>
@@ -251,7 +336,10 @@ const s = StyleSheet.create({
   h2: { color: '#fff', fontSize: 24, fontWeight: '900' },
   mark: { color: colors.primary, fontSize: 12, fontWeight: '800' },
   pills: { flexDirection: 'row', gap: 4, padding: 4, marginHorizontal: 16, marginBottom: 16, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.1)' },
-  pill: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 99 },
+  pill: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 5, paddingVertical: 8, borderRadius: 99 },
+  pillBadge: { minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 4 },
+  unreadRow: { backgroundColor: 'rgba(255,165,0,0.09)' },
+  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#FF3B30' },
   pillT: { color: 'rgba(255,255,255,0.6)', fontSize: 12, fontWeight: '700' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
   name: { color: '#fff', fontWeight: '800', flexShrink: 1 },
