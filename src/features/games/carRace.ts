@@ -20,17 +20,15 @@ export interface Move {
 }
 
 interface Step { kind: MoveKind; ti: number; signed: number; tau: number }
-interface Cache { steps: Step[]; k: number; d: number; vk: number }
+/** Per-car integral cache. It survives changes of the move list: a new move only invalidates the grid
+ *  checkpoints from its own start time onward, so nothing is ever rebuilt from t = 0 and a burst of
+ *  supporter moves cannot stall the frame. `dk[k]` / `vk[k]` = distance / speed at k · GRID seconds. */
+interface Cache { startedAt: number; moves: Move[] | null; known: Set<string>; steps: Step[]; dk: number[]; vk: number[] }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-function stepsOf(moves: Move[], side: number, startedAt: number): Step[] {
-  return moves.filter((m) => m.side === side).map((m) => ({
-    kind: m.kind,
-    ti: Math.max(0, (Date.parse(m.created_at) - startedAt) / 1000),
-    signed: m.kind === 'gas' ? STEP.gas : -STEP.brake,
-    tau: RAMP[m.kind],
-  }));
+function stepOf(m: Move, startedAt: number): Step {
+  return { kind: m.kind, ti: Math.max(0, (Date.parse(m.created_at) - startedAt) / 1000), signed: m.kind === 'gas' ? STEP.gas : -STEP.brake, tau: RAMP[m.kind] };
 }
 
 function speedAt(steps: Step[], t: number) {
@@ -39,27 +37,50 @@ function speedAt(steps: Step[], t: number) {
   return Math.max(MIN_SPEED, v);
 }
 
-// The integral is extended frame by frame; it is rebuilt only when the move list itself changes.
-const caches = new WeakMap<Move[], Map<string, Cache>>();
+const caches = new Map<string, Cache>();
 
-/** Distance (m), speed (m/s) and whether a gas/brake ramp is still building, for one car. */
-/** `tag` gives each caller its own integral cache (the frame loop and the 5 Hz UI clock run at different times). */
+function cacheFor(moves: Move[], side: number, startedAt: number, tag: string): Cache {
+  const key = `${side}:${startedAt}:${tag}`;
+  let c = caches.get(key);
+  if (!c) {
+    for (const [k, v] of caches) if (v.startedAt !== startedAt) caches.delete(k); // a new game: drop the old ones
+    c = { startedAt, moves: null, known: new Set(), steps: [], dk: [0], vk: [speedAt([], 0)] };
+    caches.set(key, c);
+  }
+  if (c.moves !== moves) {
+    c.moves = moves;
+    let earliest = Infinity;
+    for (const m of moves) {
+      if (m.side !== side || c.known.has(m.action_id)) continue;
+      c.known.add(m.action_id);
+      const s = stepOf(m, startedAt);
+      c.steps.push(s);
+      if (s.ti < earliest) earliest = s.ti;
+    }
+    if (earliest < Infinity) {
+      // Checkpoint k0 only depends on steps that started at or before k0 · GRID, so it stays valid.
+      const k0 = Math.floor(earliest / GRID);
+      if (k0 + 1 < c.dk.length) { c.dk.length = k0 + 1; c.vk.length = k0 + 1; }
+    }
+  }
+  return c;
+}
+
+/** Distance (m), speed (m/s) and whether a gas/brake ramp is still building, for one car.
+ *  `tag` gives each caller its own cache (the frame loop and the 5 Hz UI clock run at different times). */
 export function carState(moves: Move[], side: number, startedAt: number | null, durationS: number, nowMs: number, tag = '') {
   if (!startedAt) return { d: 0, v: 0, boost: false, brake: false };
   const t = clamp((nowMs - startedAt) / 1000, 0, durationS);
-  let bySide = caches.get(moves);
-  if (!bySide) { bySide = new Map(); caches.set(moves, bySide); }
-  const key = `${side}:${startedAt}:${tag}`;
-  let c = bySide.get(key);
-  if (!c) { const steps = stepsOf(moves, side, startedAt); c = { steps, k: 0, d: 0, vk: speedAt(steps, 0) }; bySide.set(key, c); }
+  const c = cacheFor(moves, side, startedAt, tag);
   const kT = Math.floor(t / GRID);
-  if (kT < c.k) { c.k = 0; c.d = 0; c.vk = speedAt(c.steps, 0); }
-  while (c.k < kT) {
-    const v1 = speedAt(c.steps, (c.k + 1) * GRID);
-    c.d += (GRID * (c.vk + v1)) / 2; c.vk = v1; c.k += 1;
+  while (c.dk.length - 1 < kT) {
+    const k = c.dk.length - 1;
+    const v1 = speedAt(c.steps, (k + 1) * GRID);
+    c.dk.push(c.dk[k] + (GRID * (c.vk[k] + v1)) / 2);
+    c.vk.push(v1);
   }
   const v = speedAt(c.steps, t);
-  const d = c.d + ((t - c.k * GRID) * (c.vk + v)) / 2;
+  const d = c.dk[kT] + ((t - kT * GRID) * (c.vk[kT] + v)) / 2;
   let boost = false; let brake = false;
   for (const s of c.steps) {
     const dt = t - s.ti;

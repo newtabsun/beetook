@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase, T } from './supabase';
 import { useActiveInterval } from './appActive';
+import { observeServerTime } from './serverClock';
 import { fetchMiniProfiles, subscribeTables, type MiniProfile } from './api';
 import { moveId, type Move, type MoveKind } from '../features/games/carRace';
 
@@ -137,6 +138,7 @@ export function useGameSession(id: string | null) {
     if (!id) { setG(null); return undefined; }
     void load();
     return subscribeTables(`game-${id}`, [{ table: GAME_TABLE, filter: `id=eq.${id}` }], (row) => {
+      observeServerTime(row.updated_at, true);
       if (row.id) setG((cur) => { const n = toNum(row as unknown as GameSession); return sameJson(cur, n) ? cur : n; });
     });
   }, [id, load]);
@@ -186,12 +188,20 @@ export async function gameMove(sessionId: string, side: 0 | 1, kind: MoveKind): 
   const r = check(await supabase.rpc(`${P}game_action`, { p_action: moveId(), p_session: sessionId, p_side: side, p_kind: kind })) as { coins: number; spent?: number };
   return { coins: Number(r.coins), spent: Number(r.spent ?? 0) };
 }
-/** Moves of a session; with `since` only the new ones (tiny payload instead of 120 rows every poll). */
+/** All moves of a session, oldest first (paged: PostgREST caps a response at 1000 rows). With `since`, only
+ *  moves from that instant on. The old "latest 120" cut dropped a car's oldest taps once a race had more than
+ *  120 moves (busy supporters), which instantly slowed that car and threw the other one ahead. */
 export async function fetchGameActions(sessionId: string, since?: string): Promise<ActionRow[]> {
-  let q = supabase.from(GAME_ACTIONS_TABLE).select('*').eq('session_id', sessionId);
-  if (since) q = q.gte('created_at', since);
-  const rows = check(await q.order('created_at', { ascending: false }).limit(120)) as ActionRow[];
-  return rows.reverse();
+  const PAGE = 1000;
+  const out: ActionRow[] = [];
+  for (let from = 0; from < 50 * PAGE; from += PAGE) {
+    let q = supabase.from(GAME_ACTIONS_TABLE).select('*').eq('session_id', sessionId);
+    if (since) q = q.gte('created_at', since);
+    const rows = check(await q.order('created_at', { ascending: true }).order('action_id', { ascending: true }).range(from, from + PAGE - 1)) as ActionRow[];
+    out.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return out;
 }
 
 /** Moves of the running game (realtime + 2 s polling fallback), oldest first. */
@@ -202,14 +212,18 @@ export function useGameActions(sessionId: string | null, active: boolean) {
   // integral is not rebuilt on every poll.
   const load = useCallback(async () => {
     if (!sessionId) return;
-    const rows = await fetchGameActions(sessionId, lastAt.current).catch(() => null);
+    // 10 s overlap: a move written earlier can become visible later than a newer one (commit order),
+    // so asking only for "after the newest we have" would lose it for good. Duplicates are dropped by id.
+    const since = lastAt.current ? new Date(Date.parse(lastAt.current) - 10_000).toISOString() : undefined;
+    const rows = await fetchGameActions(sessionId, since).catch(() => null);
     if (!rows?.length) return;
+    const newest = rows.reduce((m, r) => (r.created_at > m ? r.created_at : m), rows[0].created_at);
+    if (!lastAt.current || newest > lastAt.current) lastAt.current = newest;
     setMoves((cur) => {
       const seen = new Set(cur.map((x) => x.action_id));
       const add = rows.filter((r) => !seen.has(r.action_id));
       if (!add.length) return cur;
       const next = [...cur, ...add].sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at));
-      lastAt.current = next[next.length - 1].created_at;
       return next;
     });
   }, [sessionId]);
@@ -219,9 +233,9 @@ export function useGameActions(sessionId: string | null, active: boolean) {
     void load();
     return subscribeTables(`moves-${sessionId}`, [{ table: GAME_ACTIONS_TABLE, filter: `session_id=eq.${sessionId}` }], (row) => {
       const m = row as unknown as ActionRow;
+      observeServerTime(m.created_at, true); // a realtime row arrives right after the server wrote it
       if (m.action_id) setMoves((cur) => {
         if (cur.some((x) => x.action_id === m.action_id)) return cur;
-        if (!lastAt.current || m.created_at > lastAt.current) lastAt.current = m.created_at;
         return [...cur, m];
       });
     });
