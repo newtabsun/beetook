@@ -47,8 +47,8 @@ export function useIsGuest(): boolean {
 }
 
 export const GUEST_PROMPT = {
-  title: 'መመዝገብ ያስፈልጋል',
-  message: 'ይህንን ለመጠቀም መጀመሪያ መመዝገብ አለብዎት። አሁን መመዝገብ ይፈልጋሉ?',
-  confirm: 'እሺ · Sign up',
-  cancel: 'አይ · አሁን አይደለም',
+  title: 'Sign up required',
+  message: 'You need to sign up first to use this. Would you like to sign up now?',
+  confirm: 'Yes, sign up',
+  cancel: 'Not now',
 } as const;
