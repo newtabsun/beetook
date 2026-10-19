@@ -233,6 +233,32 @@ export async function uploadMedia(uri: string, kind: 'photo' | 'video', maxSide:
   return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 }
 
+const STICKER_MAX_SIDE = 720;
+const STICKER_GIF_MAX_BYTES = 3 * 1024 * 1024;
+/** Compresses (longest side ≤ 720 px; PNG/WebP stay transparent, others JPEG 78%) and uploads a live image sticker.
+ *  GIFs are uploaded untouched so the animation survives (max 3 MB). */
+export async function uploadStickerImage(uri: string, mime?: string | null, name?: string | null): Promise<string> {
+  const me = await uid();
+  const hint = `${mime ?? ''} ${name ?? ''} ${uri}`.toLowerCase();
+  const isGif = /gif/.test(mime ?? '') || /\.gif(\?|#|$)/.test(name ?? uri.toLowerCase());
+  const keepAlpha = !isGif && (/png|webp/.test(mime ?? '') || /\.(png|webp)(\?|#|$)/.test(name ?? uri.toLowerCase()) || /image\/(png|webp)/.test(hint));
+  let local = uri; let ext = 'gif'; let type = 'image/gif';
+  if (!isGif) {
+    const orig = await ImageManipulator.ImageManipulator.manipulate(uri).renderAsync();
+    const ctx = ImageManipulator.ImageManipulator.manipulate(uri);
+    if (Math.max(orig.width, orig.height) > STICKER_MAX_SIDE) ctx.resize(orig.width >= orig.height ? { width: STICKER_MAX_SIDE } : { height: STICKER_MAX_SIDE });
+    const img = await ctx.renderAsync();
+    const out = await img.saveAsync({ compress: 0.78, format: keepAlpha ? ImageManipulator.SaveFormat.PNG : ImageManipulator.SaveFormat.JPEG });
+    local = out.uri; ext = keepAlpha ? 'png' : 'jpg'; type = keepAlpha ? 'image/png' : 'image/jpeg';
+  }
+  const buf = await (await fetch(local)).arrayBuffer();
+  if (!buf.byteLength) throw new Error('The image file is empty. Please choose it again.');
+  if (isGif && buf.byteLength > STICKER_GIF_MAX_BYTES) throw new Error('This GIF is larger than 3 MB. Choose a smaller GIF.');
+  const path = `${me}/sticker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  await withRetry(async () => must(await supabase.storage.from(BUCKET).upload(path, buf, { contentType: type, upsert: true })));
+  return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
 export interface PostSettings {
   thumbnail: string | null; privacy: 'everyone' | 'friends' | 'only_me'; download: boolean; comments: boolean;
   duet: boolean; ageRestricted: boolean;
@@ -421,11 +447,12 @@ export async function fetchLiveRooms(category: string, prev?: LiveRoom[]): Promi
   withA.forEach((r) => hosts.set(r.host_id, r.author ?? null));
   return rows.map((r) => ({ ...r, host: hosts.get(r.host_id) ?? null }));
 }
-export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen', bg: string | null = null, joinFee = 0): Promise<LiveRoom> {
+export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen', bg: string | null = null, joinFee = 0, stickers: LiveSticker[] = []): Promise<LiveRoom> {
   const me = await uid();
   const cover_url = cover ? (/^https?:\/\//.test(cover) ? cover : await uploadMedia(cover, 'photo', PHOTO_MAX.cover)) : null;
   const row: Record<string, unknown> = { host_id: me, title: title.trim(), category, cover_url, mode, layout, ...(joinFee > 0 ? { join_fee: Math.floor(joinFee) } : {}) };
-  let res = await supabase.from(T.live).insert(bg ? { ...row, bg } : row).select().single();
+  let res = await supabase.from(T.live).insert({ ...row, ...(bg ? { bg } : {}), ...(stickers.length ? { stickers } : {}) }).select().single();
+  if (res.error && stickers.length) res = await supabase.from(T.live).insert(bg ? { ...row, bg } : row).select().single();
   if (bg && res.error && /\bbg\b/.test(res.error.message)) res = await supabase.from(T.live).insert(row).select().single();
   return must(res) as LiveRoom;
 }
@@ -796,8 +823,10 @@ export interface LiveSeat { room_id: string; idx: number; user_id: string | null
 export interface LiveViewer { room_id: string; user_id: string; joined_at: string; last_seen: string; kicked: boolean }
 export interface LiveRoomState {
   allow_comments: boolean; allow_gifts: boolean; auto_accept: boolean; fs_split: boolean; paused: boolean;
-  peak_viewers: number; is_live: boolean; bg?: string | null; stickers: { id: number; text: string; x: number; y: number }[];
+  peak_viewers: number; is_live: boolean; bg?: string | null; stickers: LiveSticker[];
 }
+/** One text sticker and/or one image sticker. x/y are % of the screen, s is the pinch scale. Old text-only rows stay valid. */
+export interface LiveSticker { id: number; kind?: 'text' | 'image'; text: string; bg?: number; url?: string; x: number; y: number; s?: number }
 export type MiniProfile = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'> & { links?: Record<string, string> | null };
 export async function fetchRoomState(roomId: string): Promise<LiveRoomState> {
   return must(await supabase.from(T.live).select('*').eq('id', roomId).single()) as LiveRoomState;

@@ -7,13 +7,16 @@ import { AppModal } from '../../components/AppModal';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BgPicker, setLiveBg } from './BgPicker';
 import { bgSource } from './liveBackgrounds';
+import { StickerLayer } from './LiveStickers';
+import { StickerEditor } from './StickerEditor';
+import { saveStickerKit } from './liveStickers';
 import { FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
 import { T } from '../../lib/supabase';
 import { useActiveInterval } from '../../lib/appActive';
 import {
   GIFTS, endLiveRoom, fetchFriends, fetchLiveEvents, fetchLiveEventsSince, fetchMiniProfiles, subscribeTables, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
   fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
-  type LiveEvent, type LiveRoom, type LiveRoomState, type LiveSeat, type LiveViewer, type MiniProfile,
+  type LiveEvent, type LiveRoom, type LiveRoomState, type LiveSticker, type LiveSeat, type LiveViewer, type MiniProfile,
   nameHtmlOf,
 } from '../../lib/api';
 import { notify } from '../../lib/notify';
@@ -157,7 +160,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const [summary, setSummary] = useState<null | { secs: number }>(null);
   const [friends, setFriends] = useState<MiniProfile[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
-  const [stickerText, setStickerText] = useState('');
+  const [stickerSheet, setStickerSheet] = useState(false);
   const [moveFrom, setMoveFrom] = useState<number | null>(null);
   const [giftFx, setGiftFx] = useState<{ idx: number; key: number } | null>(null);
   // Keyboard height (Android edge-to-edge + mobile web): the comment box sits right on top of the keyboard.
@@ -371,6 +374,13 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const payJoin = async () => { setPaying(true); try { setGate(await liveJoin(room.id, true)); } catch (e) { notify('Could not join', friendlyError(e)); } finally { setPaying(false); } };
   const leave = () => { forfeitRef.current?.(); if (onSeat) void patchSeat(room.id, seats[mySeat].idx, { user_id: null }).catch(() => undefined); onClose(); };
   const setRoom = (patch: Partial<LiveRoomState>, msg?: string) => void run(updateRoom(room.id, patch), msg);
+  // Stickers: show at once, store in the room for viewers, and keep the host's kit for the next lives.
+  const changeStickers = (next: LiveSticker[]) => {
+    setState((p) => (p ? { ...p, stickers: next } : p));
+    saveStickerKit(next);
+    setRoom({ stickers: next });
+  };
+  const commitSticker = (st: LiveSticker) => changeStickers((state?.stickers ?? []).map((q) => (q.id === st.id ? st : q)));
 
   const onSeatTap = (idx: number) => {
     const x = seats.find((q) => q.idx === idx); if (!x) return;
@@ -599,11 +609,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike}>
         {hearts.map((h) => <Text key={h.id} style={[s.heart, { left: h.x - 12, top: h.y - 12 }]}>❤️</Text>)}
       </Pressable>
-      {(state?.stickers ?? []).map((st) => (
-        <Pressable key={st.id} onLongPress={() => isHost && setRoom({ stickers: (state?.stickers ?? []).filter((q) => q.id !== st.id) })} style={[s.sticker, { left: `${st.x}%`, top: `${st.y}%` }]}>
-          <Text style={s.stickerT}>{st.text}</Text>
-        </Pressable>
-      ))}
+      <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} />
 
       {/* top bar */}
       <View style={s.top}>
@@ -732,11 +738,9 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
                   <Text style={[s.rowS, { fontWeight: '800', marginTop: 4 }]}>Background</Text>
                   <BgPicker value={bgKey ?? null} onPick={(k) => { setLiveBg(k); setRoom({ bg: k }); }} />
                 </>}
-                <Text style={[s.rowS, { fontWeight: '800', marginTop: 4 }]}>Text stickers</Text>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <TextInput value={stickerText} onChangeText={setStickerText} placeholder="Sticker text" maxLength={30} placeholderTextColor="rgba(255,255,255,0.4)" style={s.stIn} />
-                  <Pressable onPress={() => { if (!stickerText.trim()) return; setRoom({ stickers: [...state.stickers, { id: Date.now(), text: stickerText.trim(), x: 30 + Math.random() * 30, y: 40 }] }); setStickerText(''); }} style={s.smallBtn}><Text style={s.smallBtnT}>Add</Text></Pressable>
-                </View>
+                <Pressable accessibilityLabel="Stickers" onPress={() => setStickerSheet(true)} style={s.tog}>
+                  <Text style={s.togT}>Stickers · text &amp; image{state.stickers.length ? ` (${state.stickers.length}/2)` : ''}</Text><Icon name="image" size={16} color="rgba(255,255,255,0.6)" />
+                </Pressable>
               </View>
             )}
             {panel === 'share' && (
@@ -783,6 +787,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         {!giftsOn && !kbd && <Text style={[s.hint, { marginTop: 6 }]}>Gifts are disabled</Text>}
       </View>
       {renderSheet()}
+      {stickerSheet && isHost && <StickerEditor stickers={state?.stickers ?? []} onChange={changeStickers} onClose={() => setStickerSheet(false)} />}
       {inviteGame && isHost && <GameInviteSheet game={inviteGame} roomId={room.id} me={me} onClose={() => setInviteGame(null)} />}
     </View>
   );

@@ -14,6 +14,7 @@ import { BeautyPanel } from '../../components/BeautyPanel';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { CameraBlocked } from '../../components/CameraBlocked';
 import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
+import { loadStickerKit } from './liveStickers';
 
 type Layout = 'fullscreen' | 'seats' | 'seats2' | 'seats3';
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'fee' | 'category' | 'bg';
@@ -80,7 +81,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
     setBusy(true);
     for (let i = 3; i > 0; i--) { setCount(i); await new Promise((r) => setTimeout(r, 1000)); }
     setCount(0);
-    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null, feeOn ? Math.floor(Number(fee) || 0) : 0)); } catch (e) { notify('Could not start live', friendlyError(e)); }
+    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null, feeOn ? Math.floor(Number(fee) || 0) : 0, await loadStickerKit())); } catch (e) { notify('Could not start live', friendlyError(e)); }
     setBusy(false);
   };
 
