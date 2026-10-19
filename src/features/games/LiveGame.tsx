@@ -1,6 +1,6 @@
 import { handleOf } from '../../lib/username';
 // Live game UI: host invite sheet, global incoming-invite modal, VS card + duel stage, support and results.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { GAME_SVG } from '../../assets/liveGames';
@@ -18,13 +18,16 @@ import {
 } from '../../lib/games';
 import { useRaceAudio } from './useRaceAudio';
 import { MOVE_COST, STEP, baselineDistance, carState, type MoveKind } from './carRace';
-import { SmokePlume, createEmitter, createSmokePool, smokeDrive, smokeSize, stepSmoke } from './exhaustSmoke';
+import { SmokePlume, createEmitter, createSmokePool, observeFrame, smokeDrive, smokeSize, stepSmoke } from './exhaustSmoke';
 import { HostCamera } from '../live/HostCamera';
 import { bgSource } from '../live/liveBackgrounds';
 import { useLiveBg } from '../live/BgPicker';
 import { subscribeTables } from '../../lib/api';
 import { colors } from '../../theme';
+import { isAppActive, useAppActive } from '../../lib/appActive';
+import { isLowEndDevice } from '../../lib/device';
 
+const LOW = isLowEndDevice;
 const OR = colors.primary;
 const BLUE = '#06b6d4';
 const AMBER = '#22c55e'; // car 2 (green)
@@ -37,7 +40,8 @@ const mmss = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, 
 
 function useNow(ms = 250) {
   const [now, setNow] = useState(Date.now());
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
+  // Ticks only in the foreground: a backgrounded app does no timer work at all.
+  useEffect(() => { const t = setInterval(() => { if (isAppActive()) setNow(Date.now()); }, ms); return () => clearInterval(t); }, [ms]);
   return now;
 }
 
@@ -173,7 +177,7 @@ export function IncomingGameInvites({ userId }: { userId: string | null }) {
     if (!userId) return;
     void check();
     const off = subscribeTables(`invites-${userId}`, [{ table: GAME_TABLE, filter: `opponent_id=eq.${userId}` }], () => void check());
-    const t = setInterval(check, 5000);
+    const t = setInterval(() => { if (isAppActive()) void check(); }, 8000);
     return () => { off(); clearInterval(t); };
   }, [userId, check]);
   useEffect(() => { if (inv) void fetchMiniProfiles([inv.host_id]).then((m) => setHost(m[inv.host_id] ?? null)); }, [inv?.host_id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -220,10 +224,11 @@ export function IncomingGameInvites({ userId }: { userId: string | null }) {
 }
 
 // ---------------- In-room game stage ----------------
-export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: GameSession; me: string; bg?: string | null; onDone: () => void; onForfeitRef?: { current: (() => void) | null } }) {
+// memo: the live room re-renders for chat / speaking / viewers; none of that may re-render the race.
+export const LiveGameStage = memo(function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: GameSession; me: string; bg?: string | null; onDone: () => void; onForfeitRef?: { current: (() => void) | null } }) {
   const [people, setPeople] = useState<Record<string, MiniProfile>>({});
   const { refresh: refreshWallet, coins } = useWallet();
-  const now = useNow(200);
+  const now = useNow(LOW ? 350 : 250);
   const side: 0 | 1 | null = me === game.host_id ? 0 : me === game.opponent_id ? 1 : null;
   const isPlayer = side !== null;
   const { game: live } = useGameSession(game.id);
@@ -282,6 +287,10 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
     } catch (e) { notify(kind === 'gas' ? 'Gas pedal failed' : 'Brake pedal failed', friendlyError(e)); }
   };
 
+  // Stable handler so the memoised pedals never re-render because doMove is recreated.
+  const moveRef = useRef(doMove); moveRef.current = doMove;
+  const onMove = useCallback((t: 0 | 1, k: MoveKind) => { void moveRef.current(t, k); }, []);
+
   // Game messages: plain text only, one at a time in NoticeTicker.
   const noticeItems = useMemo(() => moves.map((m) => ({
     id: m.action_id,
@@ -300,8 +309,8 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
     return (
       <View style={[st.pedals, sd === 0 ? { left: 4 } : { right: 4 }]} pointerEvents="box-none">
         <Text style={[st.pedalOwner, { color: sd === 0 ? BLUE : AMBER }]} numberOfLines={1}>{mineCol ? 'YOU' : nameOf(sd === 0 ? h : o)}</Text>
-        <Pedal kind="gas" color="#22c55e" enabled={enabled} sub={gain('gas')} onPress={() => void doMove(sd, 'gas')} />
-        <Pedal kind="brake" color="#FF3B30" enabled={enabled} sub={gain('brake')} onPress={() => void doMove(rival, 'brake')} />
+        <Pedal kind="gas" color="#22c55e" enabled={enabled} sub={gain('gas')} target={sd} onMove={onMove} />
+        <Pedal kind="brake" color="#FF3B30" enabled={enabled} sub={gain('brake')} target={rival} onMove={onMove} />
       </View>
     );
   };
@@ -336,12 +345,12 @@ export function LiveGameStage({ game, me, bg, onDone, onForfeitRef }: { game: Ga
       {session.status === 'finished' && <ResultOverlay game={session} h={h} o={o} me={me} coins={coins} onClose={onDone} />}
     </View>
   );
-}
+});
 
 /** Vertical pedal: fixed size, no press-scale or pulse. Never locks. */
-function Pedal({ kind, color, enabled, sub, onPress }: { kind: MoveKind; color: string; enabled: boolean; sub: string; onPress: () => void }) {
+const Pedal = memo(function Pedal({ kind, color, enabled, sub, target, onMove }: { kind: MoveKind; color: string; enabled: boolean; sub: string; target: 0 | 1; onMove: (t: 0 | 1, k: MoveKind) => void }) {
   return (
-    <Pressable accessibilityLabel={`${kind === 'gas' ? 'Gas pedal' : 'Brake pedal'} · ${MOVE_COST[kind]} coins`} disabled={!enabled} onPress={onPress}
+    <Pressable accessibilityLabel={`${kind === 'gas' ? 'Gas pedal' : 'Brake pedal'} · ${MOVE_COST[kind]} coins`} disabled={!enabled} onPress={() => onMove(target, kind)}
       style={({ pressed }) => [st.pedal, { borderColor: color, opacity: enabled ? 1 : 0.35 }, pressed && enabled && { backgroundColor: color + '55' }]}>
       <Text style={st.pedalIc}>{kind === 'gas' ? '⛽' : '🛑'}</Text>
       <Text style={st.pedalT}>{kind === 'gas' ? 'GAS' : 'BRAKE'}</Text>
@@ -350,10 +359,10 @@ function Pedal({ kind, color, enabled, sub, onPress }: { kind: MoveKind; color: 
       <View style={[st.pedalCost, { backgroundColor: color }]}><Text style={st.pedalCostT}>🪙 {MOVE_COST[kind]}</Text></View>
     </Pressable>
   );
-}
+});
 
 /** One message at a time (max 2 lines), fade + slide. Holds 3 s only when nothing waits; otherwise hands off fast. */
-function NoticeTicker({ items }: { items: { id: string; at: number; text: string }[] }) {
+const NoticeTicker = memo(function NoticeTicker({ items }: { items: { id: string; at: number; text: string }[] }) {
   const anim = useRef(new Animated.Value(0)).current;
   const [cur, setCur] = useState<{ id: string; text: string } | null>(null);
   const r = useRef({ seen: new Set<string>(), queue: [] as { id: string; text: string }[], showing: false, hiding: false, shownAt: 0, timer: null as ReturnType<typeof setTimeout> | null, mountAt: Date.now() });
@@ -411,10 +420,10 @@ function NoticeTicker({ items }: { items: { id: string; at: number; text: string
       <Text style={st.tickerT} numberOfLines={2}>{cur.text}</Text>
     </Animated.View>
   );
-}
+});
 
 /** 1:1 competitor tile: my own tile shows my live camera; the rival shows their picture. */
-function Tile({ p, uid, me, color, lead }: { p?: MiniProfile; uid: string; me: string; color: string; lead: boolean }) {
+const Tile = memo(function Tile({ p, uid, me, color, lead }: { p?: MiniProfile; uid: string; me: string; color: string; lead: boolean }) {
   return (
     <View style={[st.tile, { borderColor: color }]}>
       {uid === me ? <HostCamera />
@@ -423,9 +432,9 @@ function Tile({ p, uid, me, color, lead }: { p?: MiniProfile; uid: string; me: s
       <View style={st.tileFoot}><Text style={st.tileName} numberOfLines={1}>{lead ? '👑 ' : ''}{nameOf(p)}</Text></View>
     </View>
   );
-}
+});
 
-function VsCard({ game, h, o, hs, os, left, me }: { game: GameSession; h?: MiniProfile; o?: MiniProfile; hs: number; os: number; left: number; me: string }) {
+const VsCard = memo(function VsCard({ game, h, o, hs, os, left, me }: { game: GameSession; h?: MiniProfile; o?: MiniProfile; hs: number; os: number; left: number; me: string }) {
   const total = game.host_support + game.opp_support;
   const share = total ? game.host_support / total : 0.5;
   return (
@@ -447,9 +456,12 @@ function VsCard({ game, h, o, hs, os, left, me }: { game: GameSession; h?: MiniP
       <View style={st.supBar}><View style={{ flex: share, backgroundColor: BLUE }} /><View style={{ flex: 1 - share, backgroundColor: AMBER }} /></View>
     </View>
   );
-}
+});
 
-const CAR_PNG = [require('../../../assets/games/car-racing/car_1.png'), require('../../../assets/games/car-racing/car_2.png')];
+// Same artwork; weak phones decode a 112 px copy (≈ 1/3 of the pixels) — it is drawn only 46 × 66 dp.
+const CAR_PNG = LOW
+  ? [require('../../../assets/games/car-racing/car_1_s.png'), require('../../../assets/games/car-racing/car_2_s.png')]
+  : [require('../../../assets/games/car-racing/car_1.png'), require('../../../assets/games/car-racing/car_2.png')];
 
 /** Placement from the distance gap only: lead = tanh(diff / scale), scale = 30 % of race length.
  *  Car A at 0.5 − MAX_OFF·lead, car B at 0.5 + MAX_OFF·lead (fractions of the road height). */
@@ -459,7 +471,7 @@ const CAR_H = 66; // car image height in px: the plume is anchored at its rear b
 
 /** Vertical road. Positions, road flow, exhaust and body tilt are Animated values; one dt-based rAF
  *  loop only calls setValue. Sizes come from layout fractions, so every screen looks the same. */
-function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: number; av: number; bv: number; ab: boolean; bb: boolean; dur: number; running: boolean }) {
+const RaceTrack = memo(function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: number; av: number; bv: number; ab: boolean; bb: boolean; dur: number; running: boolean }) {
   const [hgt, setHgt] = useState(400);
   const [wid, setWid] = useState(360);
   const pools = useMemo(() => [createSmokePool(), createSmokePool()], []);
@@ -487,16 +499,25 @@ function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: numbe
   live.current = { av, bv, ab, bb, targetA, targetB };
   const sim = useRef({ ia: 0, ib: 0, syA: 0.5, syB: 0.5, off: 0, t: 0 });
 
+  const active = useAppActive();
+
+  // Road flow and body tilt are not set every frame: every SEG seconds one linear native-driven
+  // animation covers the distance for that slice, so the JS thread sends ~4 values/s instead of
+  // ~180/s and the motion stays steady even when a frame is late. Paused in the background.
   useEffect(() => {
-    if (!running) return undefined;
-    let raf = 0; let last = 0;
+    if (!running || !active) return undefined;
+    const SEG = 0.25; const minDt = LOW ? 1 / 30 : 0;
+    let raf = 0; let last = 0; let seg = SEG;
     const loop = (t: number) => {
-      const dt = last ? Math.min((t - last) / 1000, 0.05) : 0; last = t;
-      if (dt > 0) {
+      raf = requestAnimationFrame(loop);
+      if (!last) { last = t; return; }
+      const dt = Math.min((t - last) / 1000, 0.1);
+      if (dt < minDt) return;
+      last = t;
+      observeFrame(dt * 1000);
+      {
         const g = live.current; const s = sim.current;
         s.t += dt;
-        s.off = (s.off + ((g.av + g.bv) / 2) * 9 * dt) % 64;
-        road.setValue(s.off);
         const k = 1 - Math.exp(-dt * 3);
         const want = (v: number, boost: boolean) => Math.min(1, Math.max(0, (v - 10) / 18) + (boost ? 0.45 : 0));
         s.ia += (want(g.av, g.ab) - s.ia) * k;
@@ -504,8 +525,17 @@ function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: numbe
         const kp = 1 - Math.exp(-dt / (ANIM_MS / 1000 / 2));
         s.syA += (g.targetA - s.syA) * kp;
         s.syB += (g.targetB - s.syB) * kp;
-        tilt[0].setValue(Math.max(-1, Math.min(1, (s.ia - 0.5) * 1.4)));
-        tilt[1].setValue(Math.max(-1, Math.min(1, (s.ib - 0.5) * 1.4)));
+        seg += dt;
+        if (seg >= SEG) {
+          const span = seg; seg = 0;
+          const d = Math.min(96, ((g.av + g.bv) / 2) * 9 * span);
+          const slice = { duration: span * 1000, easing: Easing.linear, useNativeDriver: true, isInteraction: false } as const;
+          road.setValue(s.off);
+          Animated.timing(road, { toValue: s.off + d, ...slice }).start();
+          s.off = (s.off + d) % 64;
+          Animated.timing(tilt[0], { toValue: Math.max(-1, Math.min(1, (s.ia - 0.5) * 1.4)), ...slice }).start();
+          Animated.timing(tilt[1], { toValue: Math.max(-1, Math.min(1, (s.ib - 0.5) * 1.4)), ...slice }).start();
+        }
         const { hgt: h, puffPx: size } = geo.current;
         for (const side of [0, 1] as const) {
           const em = emitters[side];
@@ -515,15 +545,14 @@ function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: numbe
           stepSmoke(pools[side], em, dt * 1000, { drive, x: 0, y: rear, h, size });
         }
       }
-      raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [running, pools, emitters, road, tilt]);
+    return () => { cancelAnimationFrame(raf); road.stopAnimation(); tilt.forEach((v) => v.stopAnimation()); };
+  }, [running, active, pools, emitters, road, tilt]);
 
   const ty = (v: Animated.Value) => v.interpolate({ inputRange: [-0.2, 1.2], outputRange: [-0.2 * hgt, 1.2 * hgt] });
   const rot = (v: Animated.Value) => v.interpolate({ inputRange: [-1, 0, 1], outputRange: ['1.2deg', '0deg', '-1.2deg'] });
-  const dashes = useMemo(() => Array.from({ length: Math.ceil(hgt / 64) + 3 }, (_, i) => i), [hgt]);
+  const dashes = useMemo(() => Array.from({ length: Math.ceil(hgt / 64) + 4 }, (_, i) => i), [hgt]);
 
   const car = (side: 0 | 1, y: Animated.Value) => (
     <View style={[st.lane, side === 0 ? { left: 0 } : { right: 0 }]}>
@@ -538,14 +567,14 @@ function RaceTrack({ a, b, av, bv, ab, bb, dur, running }: { a: number; b: numbe
     <View style={st.trackWrap} onLayout={(e) => { const l = e.nativeEvent.layout; setHgt(l.height); setWid(l.width); }} pointerEvents="none">
       <View style={st.track}>
         <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateY: road }] }]}>
-          {dashes.map((i) => <View key={i} style={[st.dash, { top: i * 64 - 128 }]} />)}
+          {dashes.map((i) => <View key={i} style={[st.dash, { top: i * 64 - 192 }]} />)}
         </Animated.View>
         {car(0, yA)}
         {car(1, yB)}
       </View>
     </View>
   );
-}
+});
 
 function Countdown({ n }: { n: number }) {
   return <View style={st.count} pointerEvents="none"><Text style={st.countT}>{n}</Text><Text style={st.sub}>Get ready…</Text></View>;

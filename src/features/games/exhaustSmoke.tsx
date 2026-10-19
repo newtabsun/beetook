@@ -89,6 +89,19 @@ export function createSmokePool(): Slot[] {
 
 export const createEmitter = (): Emitter => ({ next: 0, cursor: 0, vs: 10, boost: false, acc: 0, pending: 0 });
 
+/** Runtime quality governor: the real frame interval decides the plume density, so a phone that
+ *  cannot keep up thins its own smoke instead of stuttering. It only ever removes particles. */
+export const PERF = { level: LOW ? 0 : 1, slow: 0, fast: 0 };
+
+/** Call once per game-loop tick with the measured frame delta. Slow for ~0.6 s, 3 s to recover. */
+export function observeFrame(dtMs: number) {
+  if (dtMs <= 0 || dtMs > 200) return;
+  const p = PERF;
+  if (dtMs > (p.level === 0 ? 60 : 42)) { p.slow += dtMs; p.fast = 0; } else { p.fast += dtMs; p.slow = 0; }
+  if (p.level === 1 && p.slow > 600) { p.level = 0; p.slow = 0; }
+  else if (p.level === 0 && p.fast > 3000) { p.level = 1; p.fast = 0; }
+}
+
 /** Particle base width from the layout: 22 % of a lane, clamped for tiny and huge screens. */
 export const smokeSize = (stageWidth: number) => Math.round(Math.min(40, Math.max(20, stageWidth * 0.31 * 0.22)));
 
@@ -130,13 +143,14 @@ function spawn(pool: Slot[], em: Emitter, e: Emit) {
  *  frame rate, because every particle is one native-driven Animated value. */
 export function stepSmoke(pool: Slot[], em: Emitter, dtMs: number, e: Emit) {
   em.acc += dtMs;
-  if (em.acc < SMOKE.tickMs) return;
+  const thin = PERF.level === 0; // device is struggling: fewer, less frequent puffs (look unchanged at a glance)
+  if (em.acc < (thin ? Math.max(SMOKE.tickMs, 33) : SMOKE.tickMs)) return;
   em.next -= em.acc;
   em.acc = 0;
-  let n = em.pending;
+  let n = thin ? Math.min(em.pending, 1) : em.pending;
   em.pending = 0;
-  if (em.next <= 0) { n += 1; em.next = lerp(SMOKE.intervalMs, e.drive) * rand(0.8, 1.2); }
-  for (let i = 0; i < Math.min(n, 5); i++) spawn(pool, em, e);
+  if (em.next <= 0) { n += 1; em.next = lerp(SMOKE.intervalMs, e.drive) * rand(0.8, 1.2) * (thin ? 1.5 : 1); }
+  for (let i = 0; i < Math.min(n, thin ? 2 : 5); i++) spawn(pool, em, e);
 }
 
 /** Renders one car's pool, far layer first so near puffs overlap it. */

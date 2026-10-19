@@ -60,7 +60,10 @@ export function useRaceAudio(cars: { 0: CarTone; 1: CarTone }, playing: boolean,
     });
     let raf = 0; let last = 0;
     const loop = (t: number) => {
-      const dt = last ? Math.min((t - last) / 1000, 0.05) : 0; last = t;
+      raf = requestAnimationFrame(loop);
+      // Volume / pitch easing needs ~20 updates per second, not 60: fewer native audio calls, same sound.
+      if (last && t - last < 48) return;
+      const dt = last ? Math.min((t - last) / 1000, 0.15) : 0; last = t;
       const e = 1 - Math.exp(-dt * (1000 / RACE_AUDIO.smoothMs));
       const s = live.current;
       for (const side of [0, 1] as const) {
@@ -73,7 +76,6 @@ export function useRaceAudio(cars: { 0: CarTone; 1: CarTone }, playing: boolean,
         if (Math.abs(v.rc - a.rc) > 0.004) { a.rc = v.rc; try { cp.setPlaybackRate(v.rc); } catch { /* unsupported */ } }
         if (Math.abs(v.rh - a.rh) > 0.004) { a.rh = v.rh; try { hp.setPlaybackRate(v.rh); } catch { /* unsupported */ } }
       }
-      raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => { clearTimeout(again); cancelAnimationFrame(raf); stop(); };
