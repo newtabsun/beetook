@@ -24,6 +24,6 @@ export const RPC = {
   grpCreate: `${P}grp_create`, grpUpdate: `${P}grp_update`, grpJoin: `${P}grp_join`, grpSend: `${P}grp_send`, grpComments: `${P}grp_set_comments`,
   mktBalance: `${P}mkt_balance`, mktTransfer: `${P}mkt_transfer`, mktRequest: `${P}mkt_request`, mktAct: `${P}mkt_act`,
   unread: `${P}unread_counts`, markAll: `${P}mark_all_read`,
-  mktTimers: `${P}mkt_timers`, mktDelete: `${P}mkt_delete_item`, mktRating: `${P}mkt_seller_rating`, ensureSound: `${P}ensure_sound`,
+  mktInquiry: `${P}market_inquiry`, mktTimers: `${P}mkt_timers`, mktDelete: `${P}mkt_delete_item`, mktRating: `${P}mkt_seller_rating`, ensureSound: `${P}ensure_sound`,
 } as const;
 export const BUCKET = `${P}media`;

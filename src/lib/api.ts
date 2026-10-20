@@ -708,6 +708,11 @@ export async function marketTransfer(dir: 'in' | 'out', amount: number) {
 export async function requestPurchase(itemId: string, message: string): Promise<string> {
   return must(await supabase.rpc(RPC.mktRequest, { p_item: itemId, p_msg: message })) as string;
 }
+/** Buyer shows interest: the server sends the seller's auto-reply once per product + buyer (no-op when off, repeated or self). */
+export async function marketInquiry(itemId: string): Promise<boolean> {
+  const r = await supabase.rpc(RPC.mktInquiry, { p_item: itemId });
+  return !r.error && !!(r.data as { auto_replied?: boolean } | null)?.auto_replied;
+}
 export async function orderAction(id: string, action: OrderAction, arg?: string, photo?: string) {
   const media = photo ? await uploadMedia(photo, 'photo') : null;
   must(await supabase.rpc(RPC.mktAct, { p_order: id, p_action: action, p_arg: arg ?? null, p_photo: media }));

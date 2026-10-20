@@ -10,7 +10,7 @@ import { useActiveInterval } from '../../lib/appActive';
 const MARKET_FALLBACK_MS = 120_000;
 import { Icon } from '../../components/Icons';
 import {
-  amIAdmin, createMarketItem, deleteMarketItem, fetchMarket, fetchOrders, getMarketBalance, marketTransfer, myIdOrNull, orderAction,
+  amIAdmin, createMarketItem, deleteMarketItem, fetchMarket, fetchOrders, getMarketBalance, marketInquiry, marketTransfer, myIdOrNull, orderAction,
   requestPurchase, runMarketTimers, sellerRating, subscribeTables, type MarketItem, type Order, type OrderAction, type OrderStatus,
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
@@ -327,7 +327,7 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
                 <Icon name="phone" size={16} color={A} /><Text style={s.callT}>Call</Text>
               </Pressable>
             )}
-            <Pressable accessibilityLabel="Message seller in Inbox" style={[s.call, { flex: 1 }]} onPress={() => { if (requireSignIn()) openInbox({ id: l.user_id, username: null, display_name: l.seller ?? null }, inquiry); }}>
+            <Pressable accessibilityLabel="Message seller in Inbox" style={[s.call, { flex: 1 }]} onPress={() => { if (requireSignIn()) { void marketInquiry(l.id); openInbox({ id: l.user_id, username: null, display_name: l.seller ?? null }, inquiry); } }}>
               <Icon name="send" size={16} color={A} /><Text style={s.callT}>Inbox</Text>
             </Pressable>
           </View>
@@ -335,7 +335,7 @@ function Detail({ l, mine, bal, onBalance, onBought }: { l: MarketItem; mine: bo
         <Text style={s.sub}>Seller: {l.seller}{rating && rating.count > 0 ? `  ★ ${Number(rating.avg).toFixed(1)} (${rating.count})` : ''}</Text>
         <View style={s.escrow}>
           <Icon name="shield" size={16} color="#A7F3D0" />
-          <Text style={s.escrowT}>Escrow: only the price is held. Funds go to the seller only when you tap "Received". If the seller does not respond in 48 h the request is cancelled; after shipping it auto-confirms in 7 days.</Text>
+          <Text style={s.escrowT}>Escrow: only the price is held. Funds go to the seller only when you tap "Received". If the seller does not respond or ship within 24 h the request is cancelled and funds are released; after shipping it auto-confirms in 24 h unless you report an issue.</Text>
         </View>
         {topUp && <BalanceCard bal={bal} onChange={onBalance} />}
         {!!err && <Text style={s.err}>{err}</Text>}
