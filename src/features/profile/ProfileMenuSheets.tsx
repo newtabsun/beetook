@@ -449,17 +449,18 @@ function RankPage({ onBack }: { onBack: () => void }) {
   }, []);
   return (
     <Page title="Rank" onBack={onBack}>
-      <Text style={[u.sub, { marginTop: -8, marginBottom: 12 }]}>🏆 Top users by coins</Text>
-      {!rows ? <ActivityIndicator color={O} /> : rows.map((r, i) => {
+      <Text style={[u.sub, { marginTop: -8, marginBottom: 12 }]}>🏆 Top users by Earnings balance</Text>
+      {!rows ? <ActivityIndicator color={O} /> : rows.map((r) => {
         const mine = r.id === meId;
+        const pos = r.rank === null ? -1 : r.rank - 1;
         return (
           <View key={r.id} testID={mine ? 'rank-me' : undefined} style={[s.rankRow, mine && { borderColor: O, backgroundColor: 'rgba(255,165,0,0.1)' }]}>
-            <View style={[s.medal, i < 3 && { backgroundColor: MEDAL[i] }]}><Text style={{ color: i < 3 ? '#000' : O, fontWeight: '800' }}>{i + 1}</Text></View>
+            <View style={[s.medal, pos >= 0 && pos < 3 && { backgroundColor: MEDAL[pos] }]}><Text style={{ color: pos >= 0 && pos < 3 ? '#000' : O, fontWeight: '800' }}>{r.rank ?? '–'}</Text></View>
             <View style={{ flex: 1 }}>
               <Text numberOfLines={1} style={u.rowT}>{r.display_name || r.username}{mine ? <Text style={{ color: O, fontSize: 10 }}> (You)</Text> : null}{r.vip ? <Text style={s.vipB}>  👑 VIP</Text> : null}</Text>
               <Text style={u.hint}>{handleOf(r.username)}</Text>
             </View>
-            <Text style={{ color: '#FFD700', fontSize: 12, fontWeight: '800' }}>{formatCoins(Number(r.coins))} 🪙</Text>
+            {mine && <Text style={{ color: '#FFD700', fontSize: 12, fontWeight: '800' }}>{r.rank === null ? 'Not ranked yet' : `${formatCoins(Number(r.earnings ?? 0))} 🪙`}</Text>}
           </View>
         );
       })}
