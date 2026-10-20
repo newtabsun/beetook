@@ -68,13 +68,13 @@ CREATE POLICY p_mevt_read ON app_9e1318caf6_market_order_events FOR SELECT TO au
 REVOKE INSERT, UPDATE, DELETE ON app_9e1318caf6_market_order_events FROM anon, authenticated;
 
 CREATE OR REPLACE FUNCTION app_9e1318caf6_mord_before() RETURNS trigger LANGUAGE plpgsql AS $f$
-DECLARE prev timestamptz;
 BEGIN
-  IF TG_OP = 'UPDATE' THEN prev := OLD.auto_at; END IF;
-  IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
+  IF TG_OP = 'INSERT' THEN
+    NEW.auto_at := now() + interval '24 hours';
+  ELSIF NEW.status IS DISTINCT FROM OLD.status THEN
     NEW.auto_at := CASE
       WHEN NEW.status IN ('requested', 'accepted', 'shipped', 'disputed') THEN now() + interval '24 hours'
-      WHEN NEW.status = 'admin_review' THEN least(coalesce(prev, now() + interval '1 hour'), now() + interval '24 hours')
+      WHEN NEW.status = 'admin_review' THEN least(coalesce(OLD.auto_at, now() + interval '1 hour'), now() + interval '24 hours')
       ELSE NULL END;
     IF NEW.status = 'accepted' THEN NEW.accepted_at := now(); END IF;
   END IF;
@@ -86,9 +86,12 @@ CREATE TRIGGER mord_before BEFORE INSERT OR UPDATE OF status ON app_9e1318caf6_m
 
 CREATE OR REPLACE FUNCTION app_9e1318caf6_mord_audit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $f$
 BEGIN
-  IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
+  IF TG_OP = 'INSERT' THEN
     INSERT INTO app_9e1318caf6_market_order_events(order_id, actor_id, from_status, to_status)
-      VALUES (NEW.id, auth.uid(), CASE WHEN TG_OP = 'UPDATE' THEN OLD.status END, NEW.status);
+      VALUES (NEW.id, auth.uid(), NULL, NEW.status);
+  ELSIF NEW.status IS DISTINCT FROM OLD.status THEN
+    INSERT INTO app_9e1318caf6_market_order_events(order_id, actor_id, from_status, to_status)
+      VALUES (NEW.id, auth.uid(), OLD.status, NEW.status);
   END IF;
   RETURN NULL;
 END $f$;
@@ -109,23 +112,26 @@ END $$;
 CREATE OR REPLACE FUNCTION app_9e1318caf6_mitem_guard() RETURNS trigger LANGUAGE plpgsql AS $f$
 DECLARE client boolean := current_user IN ('anon', 'authenticated');
 BEGIN
-  -- Checked only for new rows or a changed price, so legacy rows never block server-side status updates.
-  IF TG_OP = 'INSERT' OR NEW.price_etb IS DISTINCT FROM OLD.price_etb THEN
-    IF NEW.price_etb IS NULL OR NEW.price_etb < 1 OR NEW.price_etb > 1000000 THEN RAISE EXCEPTION 'Price must be between 1 and 1,000,000 ETB'; END IF;
-  END IF;
-  IF TG_OP = 'INSERT' AND btrim(coalesce(NEW.title, '')) = '' THEN RAISE EXCEPTION 'Product name is required'; END IF;
+  -- Price is checked only for new rows or a changed price, so legacy rows never block server-side status updates.
   IF TG_OP = 'INSERT' THEN
+    IF NEW.price_etb IS NULL OR NEW.price_etb < 1 OR NEW.price_etb > 1000000 THEN RAISE EXCEPTION 'Price must be between 1 and 1,000,000 ETB'; END IF;
+    IF btrim(coalesce(NEW.title, '')) = '' THEN RAISE EXCEPTION 'Product name is required'; END IF;
     IF client THEN
       NEW.status := 'active';
       IF (SELECT count(*) FROM app_9e1318caf6_market_items WHERE user_id = NEW.user_id AND status IN ('active', 'reserved')) >= 20 THEN
         RAISE EXCEPTION 'Listing limit reached (20 active products)';
       END IF;
     END IF;
-  ELSIF client THEN
-    NEW.status := OLD.status; NEW.user_id := OLD.user_id;
-    IF NEW.price_etb IS DISTINCT FROM OLD.price_etb AND EXISTS (
-         SELECT 1 FROM app_9e1318caf6_market_orders WHERE item_id = OLD.id AND status IN ('requested', 'accepted', 'shipped', 'disputed', 'admin_review')) THEN
-      RAISE EXCEPTION 'Price cannot change while an order is open';
+  ELSE
+    IF NEW.price_etb IS DISTINCT FROM OLD.price_etb THEN
+      IF NEW.price_etb IS NULL OR NEW.price_etb < 1 OR NEW.price_etb > 1000000 THEN RAISE EXCEPTION 'Price must be between 1 and 1,000,000 ETB'; END IF;
+      IF client AND EXISTS (
+           SELECT 1 FROM app_9e1318caf6_market_orders WHERE item_id = OLD.id AND status IN ('requested', 'accepted', 'shipped', 'disputed', 'admin_review')) THEN
+        RAISE EXCEPTION 'Price cannot change while an order is open';
+      END IF;
+    END IF;
+    IF client THEN
+      NEW.status := OLD.status; NEW.user_id := OLD.user_id;
     END IF;
   END IF;
   RETURN NEW;
