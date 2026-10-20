@@ -1,12 +1,14 @@
 import { friendlyError } from '../../lib/errors';
-import { formatCoins, formatGiftCount } from '../../lib/gifts';
+import { formatCoins, useGiftCatalog } from '../../lib/gifts';
+import { GiftPicker } from '../gifts/GiftPicker';
+import { playGift } from '../../lib/giftFx';
 import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
 // Gift / Boost / Post-options sheets. Coin changes happen only in server RPCs.
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View , Platform } from 'react-native';
 import { BOOST_TYPES, basePriceFor, boostVideo, customLimits, discountFor, priceFor, type BoostKind } from '../../lib/boost';
-import { GIFTS, formatNum, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
+import { formatNum, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
 import { colors } from '../../theme';
 import { Icon, type IconName } from '../../components/Icons';
 
@@ -33,7 +35,8 @@ export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, o
   const [qty, setQty] = useState(1);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
-  const g = GIFTS.find((x) => x.id === giftId);
+  const { gifts } = useGiftCatalog();
+  const g = gifts.find((x) => x.id === giftId);
   const total = g ? g.coins * qty : 0;
   const short = !!g && coins !== null && total > coins;
   const send = async () => {
@@ -44,6 +47,8 @@ export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, o
       setCoins(Number(r.coins)); const label = `${g.emoji} ${g.name} ×${qty}`;
       onSent?.(label, qty); notify('Gift sent', `${label} — 🪙 ${formatCoins(Number(r.spent))}`);
       setSent(label); setGiftId(null); setQty(1);
+      playGift({ gift: g, qty, from: 'You', to: recipientName });
+      onClose();
     } catch (e) { notify('Error', friendlyError(e)); }
     setBusy(false);
   };
@@ -53,20 +58,9 @@ export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, o
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={s.muted}>Balance</Text><Text style={[s.text, { fontWeight: '800' }]}>🪙 {coins === null ? '…' : formatCoins(coins)}</Text>
       </View>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 }}>
-        {GIFTS.map((x) => {
-          const on = giftId === x.id;
-          return (
-            <Pressable key={x.id} testID={`gift-${x.id}`} onPress={() => { setGiftId(x.id); setSent(null); }}
-              style={{ width: '31.5%', alignItems: 'center', gap: 2, padding: 10, borderRadius: 16, borderWidth: on ? 2 : 1,
-                borderColor: on ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.1)', backgroundColor: on ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.05)' }}>
-              <Text style={{ fontSize: 24 }}>{x.emoji}</Text>
-              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{x.name}</Text>
-              <Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 10, fontWeight: '800' }}>🪙 {formatGiftCount(x.coins)}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false} nestedScrollEnabled>
+        <GiftPicker selectedId={giftId} onPick={(id) => { setGiftId(id); setSent(null); }} />
+      </ScrollView>
       <View style={[s.row, { alignItems: 'center', justifyContent: 'center' }]}>
         <Pressable style={s.step} onPress={() => setQty((q) => Math.max(1, q - 1))}><Icon name="minus" size={16} color="#000" /></Pressable>
         <Text style={s.text}>{qty}</Text>

@@ -14,12 +14,15 @@ import { FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, Tex
 import { T } from '../../lib/supabase';
 import { useActiveInterval } from '../../lib/appActive';
 import {
-  GIFTS, endLiveRoom, fetchFriends, fetchLiveEvents, fetchLiveEventsSince, fetchMiniProfiles, subscribeTables, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
+  endLiveRoom, fetchFriends, fetchLiveEvents, fetchLiveEventsSince, fetchMiniProfiles, subscribeTables, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
   fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
   type LiveEvent, type LiveRoom, type LiveRoomState, type LiveSticker, type LiveSeat, type LiveViewer, type MiniProfile,
   nameHtmlOf,
 } from '../../lib/api';
 import { notify } from '../../lib/notify';
+import { GiftPicker } from '../gifts/GiftPicker';
+import { giftById, loadGiftCatalog } from '../../lib/gifts';
+import { playGift } from '../../lib/giftFx';
 import { loadFollowing, useFollowingIds } from '../../lib/follows';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
@@ -137,7 +140,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const [seats, setSeats] = useState<LiveSeat[]>([]);
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [viewers, setViewers] = useState<LiveViewer[]>([]);
-  const [gifts, setGifts] = useState<{ sender_id: string; recipient_id: string; coins: number; qty: number }[]>([]);
+  const [gifts, setGifts] = useState<{ sender_id: string; recipient_id: string; gift: string; coins: number; qty: number }[]>([]);
   const [people, setPeople] = useState<Record<string, MiniProfile>>({});
   const [followers, setFollowers] = useState(0);
   const followSet = useFollowingIds();
@@ -285,6 +288,10 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     if (gifts.length <= seenGifts.current) return;
     const fresh = gifts.slice(seenGifts.current); seenGifts.current = gifts.length;
     const last = fresh[fresh.length - 1];
+    void loadGiftCatalog().then(() => fresh.filter((g) => g.sender_id !== me).slice(-5).forEach((g) => {
+      const item = giftById(g.gift);
+      if (item) playGift({ gift: item, qty: Number(g.qty), from: nameOf(people[g.sender_id]), to: nameOf(people[g.recipient_id]) });
+    })).catch(() => undefined);
     if (last.sender_id === me) return;
     const seatIdx = seats.find((q) => q.user_id === last.recipient_id)?.idx ?? -1;
     const key = Date.now();
@@ -354,8 +361,10 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const doGift = (target: string, gid: string, idx: number) => {
     if (target === me) return notify("You can't send a gift to yourself");
     sendGift(target, gid, giftQty, room.id).then((r) => {
-      const g = GIFTS.find((x) => x.id === gid)!;
+      const g = giftById(gid);
+      if (!g) return load();
       notify(`${g.name} ×${giftQty} sent to ${handleOf(people[target])} · ${r.spent} coins`);
+      playGift({ gift: g, qty: giftQty, from: 'You', to: nameOf(people[target]) });
       if (idx >= 0) { const key = Date.now(); setGiftFx({ idx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
       setGiftQty(1); return load();
     }).catch((e) => notify('Gift failed', friendlyError(e)));
@@ -796,16 +805,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
 }
 
 function GiftGrid({ onPick }: { onPick: (id: string) => void }) {
-  return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {GIFTS.map((g) => (
-        <Pressable key={g.id} testID={`gift-${g.id}`} onPress={() => onPick(g.id)} style={s.gift}>
-          <Text style={{ fontSize: 22 }}>{g.emoji}</Text>
-          <Text style={s.giftN}>{g.name}</Text><Text style={s.giftP}>🪙 {g.price}</Text>
-        </Pressable>
-      ))}
-    </View>
-  );
+  return <GiftPicker onPick={onPick} cols={4} />;
 }
 function Qty({ v, set }: { v: number; set: (n: number) => void }) {
   return (

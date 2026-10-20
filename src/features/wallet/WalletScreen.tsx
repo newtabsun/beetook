@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
+import { giftSubLabel, loadGiftCatalog } from '../../lib/gifts';
 import {
   coinsFor, convertEarnings, createRedeem, formatCoins, loadWalletConfig, myRedeems, newIdempotencyKey, packCoins, REDEEM_METHODS,
   redeemQuote, usedToday, useWallet, validateCustom, validateRedeem, visiblePacks, walletHistory,
@@ -68,6 +69,8 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     if (o.status === 'fulfilled') setOrders(o.value);
   }, [filter]);
   useEffect(() => { void loadAll(); }, [loadAll]);
+  const [, setCatalogReady] = useState(false);
+  useEffect(() => { loadGiftCatalog().then(() => setCatalogReady(true)).catch(() => undefined); }, []);
   useEffect(() => {
     loadWalletConfig().then(setCfg).catch((e) => notify('Could not load wallet settings', friendlyError(e)));
     void paymentStatus().then(setReady);
@@ -389,7 +392,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
           </View>
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={u.rowT}>{txnTitle(t)}</Text>
-            <Text numberOfLines={1} style={u.hint}>{t.sub}</Text>
+            <Text numberOfLines={1} style={u.hint}>{giftSubLabel(t.sub)}</Text>
             <Text style={s.balTag}>{t.category === 'convert' ? 'Earnings → Purchased' : t.balance === 'mixed'
               ? `Purchased ${formatCoins(Math.abs(t.purchased_delta))} + Earnings ${formatCoins(Math.abs(t.earnings_delta))}` : BAL_LABEL[t.balance]}</Text>
           </View>

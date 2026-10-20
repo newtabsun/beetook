@@ -804,7 +804,6 @@ export async function recordShare(postId: string) {
   const r = await supabase.from(T.shares).insert({ post_id: postId, user_id: me });
   if (r.error && r.error.code !== '23505') throw new Error(r.error.message);
 }
-export { GIFTS } from './gifts';
 import { markFollowing } from './follows';
 export async function sendGift(recipient: string, gift: string, qty: number, roomId?: string, postId?: string): Promise<{ coins: number; spent: number }> {
   return must(await supabase.rpc(RPC.gift, { p_recipient: recipient, p_gift: gift, p_qty: qty, p_room: roomId ?? null, p_post: postId ?? null })) as { coins: number; spent: number };
@@ -933,8 +932,8 @@ export async function fetchViewers(roomId: string): Promise<LiveViewer[]> {
 export async function kickViewer(roomId: string, userId: string) {
   must(await supabase.from(T.liveViewers).upsert({ room_id: roomId, user_id: userId, kicked: true }, { onConflict: 'room_id,user_id' }));
 }
-export async function fetchRoomGifts(roomId: string): Promise<{ sender_id: string; recipient_id: string; coins: number; qty: number }[]> {
-  return must(await supabase.from(T.gifts).select('sender_id,recipient_id,coins,qty').eq('room_id', roomId)) as { sender_id: string; recipient_id: string; coins: number; qty: number }[];
+export async function fetchRoomGifts(roomId: string): Promise<{ sender_id: string; recipient_id: string; gift: string; coins: number; qty: number }[]> {
+  return must(await supabase.from(T.gifts).select('sender_id,recipient_id,gift,coins,qty').eq('room_id', roomId)) as { sender_id: string; recipient_id: string; gift: string; coins: number; qty: number }[];
 }
 export async function fetchMiniProfiles(ids: string[]): Promise<Record<string, MiniProfile>> {
   const u = [...new Set(ids.filter(Boolean))];

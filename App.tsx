@@ -34,6 +34,7 @@ import { findUser } from './src/lib/api';
 import { SoundScreen, stopSoundPreview, type PickedSound } from './src/features/sound/SoundScreen';
 import type { Post } from './src/lib/api';
 import { DownloadOverlay } from './src/lib/download';
+import { GiftFxHost } from './src/features/gifts/GiftFxHost';
 import { initMediaCache } from './src/lib/offline';
 import { invalidate } from './src/lib/swr';
 
@@ -130,6 +131,7 @@ function Main({ userId }: { userId: string }) {
         {toast && <Toast label={toast} onDone={() => setToast(null)} />}
         <DownloadOverlay />
         <IncomingGameInvites userId={userId || null} />
+        <GiftFxHost />
       </View>
       {!kbOpen && !liveRoom && !notesOpen && !sub && !viewUser && !sound && !(tab === 'live' && liveFull) && (
         <BottomNav tab={tab} onTab={(t) => { if (t === 'post') { setDuetSrc(null); setCaptured(null); return setCreateOpen(true); } if (t === 'live') setLiveCreate(0); setCaptured(null); setChatReturn(null); setTab(t); }} />
