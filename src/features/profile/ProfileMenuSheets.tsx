@@ -460,7 +460,7 @@ function RankPage({ onBack }: { onBack: () => void }) {
               <Text numberOfLines={1} style={u.rowT}>{r.display_name || r.username}{mine ? <Text style={{ color: O, fontSize: 10 }}> (You)</Text> : null}{r.vip ? <Text style={s.vipB}>  👑 VIP</Text> : null}</Text>
               <Text style={u.hint}>{handleOf(r.username)}</Text>
             </View>
-            {mine && <Text style={{ color: '#FFD700', fontSize: 12, fontWeight: '800' }}>{r.rank === null ? 'Not ranked yet' : `${formatCoins(Number(r.earnings ?? 0))} 🪙`}</Text>}
+            <Text style={{ color: '#FFD700', fontSize: 12, fontWeight: '800' }}>{r.rank === null ? 'Not ranked yet' : `${formatCoins(Number(r.earnings ?? 0))} 🪙`}</Text>
           </View>
         );
       })}

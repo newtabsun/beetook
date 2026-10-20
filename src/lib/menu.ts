@@ -23,7 +23,7 @@ export const vipSetAuto = (on: boolean) => rpc<boolean>('vip_set_auto', { p_on: 
 export const vipActive = (v: Vip | null) => !!v?.expires_at && new Date(v.expires_at).getTime() > Date.now();
 export const vipDays = (v: Vip | null) => (vipActive(v) ? Math.ceil((new Date(v!.expires_at!).getTime() - Date.now()) / 86_400_000) : 0);
 
-/** Ranked by Earnings balance. `earnings` is filled only for the caller's own row (null for everybody else); `rank` is null when the user has no earnings yet. */
+/** Ranked by Earnings balance. `earnings` (Earnings balance only) is returned for every row and is visible to everybody, guests included; `rank` is null when the user has no earnings yet. */
 export type RankRow = { id: string; username: string; display_name: string | null; avatar_url: string | null; earnings: number | null; vip: boolean; rank: number | null };
 export const rankTop = () => rpc<RankRow[]>('rank_top');
 
