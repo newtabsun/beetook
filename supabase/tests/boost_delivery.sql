@@ -105,14 +105,16 @@ BEGIN
   ok := ok || format('T10_expiry status=%s %s; ', st, CASE WHEN st = 'expired' THEN 'PASS' ELSE 'FAIL' END);
 
   -- T11. only the owner's own video can be boosted ------------------------------------------------------
+  -- T11. 043: anybody may boost somebody else's visible video (the old owner-only rule is gone) ------------
   BEGIN
+    UPDATE app_9e1318caf6_wallets SET purchased_balance = 100000 WHERE user_id = v1;
     PERFORM set_config('request.jwt.claim.sub', v1::text, true);
     PERFORM set_config('request.jwt.claims', json_build_object('sub', v1, 'role', 'authenticated')::text, true);
     PERFORM app_9e1318caf6_boost_video(post, 'views', 500);
-    n := 0;
-  EXCEPTION WHEN OTHERS THEN n := 1;
+    n := 1;
+  EXCEPTION WHEN OTHERS THEN n := 0;
   END;
-  ok := ok || format('T11_not_your_video rejected=%s %s; ', n = 1, CASE WHEN n = 1 THEN 'PASS' ELSE 'FAIL' END);
+  ok := ok || format('T11_third_party_allowed %s; ', CASE WHEN n = 1 THEN 'PASS' ELSE 'FAIL' END);
 
   -- T12. privileges: guests cannot touch the boost internals, clients cannot write campaign state --------
   ok := ok || format('T12_privileges anon_my_boosts=%s auth_my_boosts=%s anon_reach_add=%s auth_insert_campaign=%s %s; ',

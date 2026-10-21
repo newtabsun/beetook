@@ -16,6 +16,10 @@ import {
   type PaymentProviderId, type PaymentStatusMap, type PurchaseOrder, type PurchaseOutcome, type UsdtInstructions,
 } from '../../lib/payments';
 import { BottomSheet, Btn, Chip, Field, O, Page, u } from '../profile/menuUi';
+import { fetchMyPaidBoosts, type PaidBoost } from '../../lib/boost';
+
+const BOOST_UNIT: Record<string, string> = { views: 'views', likes: 'likes', comments: 'comments', profileViews: 'profile views', liveViewers: 'live viewers' };
+const BOOST_STATE = { active: 'In progress', completed: 'Completed', expired: 'Ended' } as const;
 
 type Mode = null | 'buy' | 'convert' | 'redeem';
 const FILTERS = [
@@ -43,6 +47,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [txns, setTxns] = useState<Txn[] | null>(null);
   const [redeems, setRedeems] = useState<RedeemRequest[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
+  const [boosts, setBoosts] = useState<PaidBoost[]>([]);
   const [ready, setReady] = useState<PaymentStatusMap | null>(null);
   const [mode, setMode] = useState<Mode>(null);
   const [filter, setFilter] = useState<string>('all');
@@ -62,11 +67,12 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [step, setStep] = useState(0);
 
   const loadAll = useCallback(async () => {
-    const [h, r, o] = await Promise.allSettled([walletHistory(filter), myRedeems(), myOrders()]);
+    const [h, r, o, bs] = await Promise.allSettled([walletHistory(filter), myRedeems(), myOrders(), fetchMyPaidBoosts()]);
     setTxns(h.status === 'fulfilled' ? h.value : []);
     if (h.status === 'rejected') notify('Could not load transactions', friendlyError(h.reason));
     if (r.status === 'fulfilled') setRedeems(r.value);
     if (o.status === 'fulfilled') setOrders(o.value);
+    if (bs.status === 'fulfilled') setBoosts(bs.value);
   }, [filter]);
   useEffect(() => { void loadAll(); }, [loadAll]);
   const [, setCatalogReady] = useState(false);
@@ -375,6 +381,29 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
                   if ('address' in info) { setProvider('usdt_bep20'); setUsdt({ order: o, info }); setMode('buy'); } else await report(info);
                 } else await report(await checkOrder(o));
               })} style={s.small}><Text style={s.smallT}>Check payment</Text></Pressable>
+            </View>
+          ))}
+        </>
+      )}
+      {boosts.length > 0 && (
+        <>
+          <View style={s.sec}><Text style={u.ght}>My boosts</Text><View style={s.line} /></View>
+          {boosts.map((b) => (
+            <View key={b.campaign_id} testID="paid-boost" style={s.txn}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text numberOfLines={1} style={u.rowT}>
+                  {b.for_other ? `@${b.owner_username ?? 'user'}'s video` : 'Your video'} · {BOOST_UNIT[b.kind] ?? b.kind}
+                </Text>
+                {!!b.caption && <Text numberOfLines={1} style={u.hint}>{b.caption}</Text>}
+                <View style={{ height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' }}>
+                  <View style={{ height: 4, borderRadius: 2, backgroundColor: O, width: `${Math.min(100, b.status === 'completed' ? 100 : Math.max(2, b.pct))}%` }} />
+                </View>
+                <Text style={u.hint}>
+                  {formatCoins(b.delivered)} / {formatCoins(b.goal)} {BOOST_UNIT[b.kind] ?? b.kind}
+                  {b.status === 'active' ? ` · ${formatCoins(b.remaining)} left` : ''}
+                </Text>
+              </View>
+              <Text style={[s.balTag, { marginTop: 0 }]}>{b.status === 'active' ? `${b.pct}%` : BOOST_STATE[b.status]}</Text>
             </View>
           ))}
         </>

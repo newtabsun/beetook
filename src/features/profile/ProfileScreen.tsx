@@ -100,7 +100,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
     load();
     // Realtime pushes campaign changes of this owner only (RLS); a short debounce merges bursts of viewers.
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = subscribeTables(`boost-${p.id}`, [{ table: T.boostCampaigns, filter: `user_id=eq.${p.id}` }], () => {
+    const off = subscribeTables(`boost-${p.id}`, [{ table: T.boostCampaigns, filter: `owner_id=eq.${p.id}` }], () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(load, 800);
     });

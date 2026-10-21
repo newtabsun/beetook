@@ -29,10 +29,10 @@ export const priceFor = (t: BoostType, n: number) => Math.max(1, Math.ceil(n * t
 export const basePriceFor = (t: BoostType, n: number) => Math.ceil(n * t.rate - 1e-9);
 export const customLimits = (t: BoostType) => ({ min: t.amounts[0], max: t.amounts[t.amounts.length - 1] * 5 });
 
-export async function boostVideo(postId: string, kind: BoostKind, qty: number): Promise<{ coins: number; price: number; campaign_id?: number; goal?: number }> {
+export async function boostVideo(postId: string, kind: BoostKind, qty: number): Promise<{ coins: number; price: number; campaign_id?: number; goal?: number; for_other?: boolean }> {
   const { data, error } = await supabase.rpc('app_9e1318caf6_boost_video', { p_post: postId, p_kind: kind, p_qty: qty });
   if (error) throw new Error(error.message);
-  return data as { coins: number; price: number; campaign_id?: number; goal?: number };
+  return data as { coins: number; price: number; campaign_id?: number; goal?: number; for_other?: boolean };
 }
 
 /** A running purchase: `delivered` counts distinct viewers, so it never rises twice for the same person. */
@@ -40,19 +40,54 @@ export interface BoostProgress {
   campaign_id: number; post_id: string; kind: BoostKind;
   goal: number; delivered: number; remaining: number; pct: number;
   status: 'active' | 'completed' | 'expired';
+  started_at?: string;
 }
 
-/** The owner's own campaigns (migration 042). Progress is computed from the same rows that drive pinning. */
+/** A boost the current user paid for — possibly on someone else's video (owner_id is the video's author). */
+export interface PaidBoost extends BoostProgress {
+  owner_id: string; owner_username: string | null; caption: string | null; for_other: boolean;
+}
+
+/** Campaigns where the caller owns the boosted video: what the profile grid overlay draws. */
 export async function fetchMyBoosts(): Promise<BoostProgress[]> {
   const { data, error } = await supabase.rpc('app_9e1318caf6_my_boosts');
   if (error) return []; // older backend: no overlay rather than a broken profile
   return (data ?? []) as BoostProgress[];
 }
 
-/** Active campaigns only, keyed by post: what the profile grid draws on top of each thumbnail. */
+/** Campaigns where the caller paid the coins (own videos and other people's videos). */
+export async function fetchMyPaidBoosts(): Promise<PaidBoost[]> {
+  const r = await supabase.rpc('app_9e1318caf6_my_paid_boosts');
+  return r.error ? [] : ((r.data ?? []) as PaidBoost[]);
+}
+
+/**
+ * Progress per post, summing campaigns of the same kind. Two people boosting one video add up: the deliveries
+ * are allocated oldest-campaign-first, so the totals never overlap. When a post carries several metrics the
+ * one with the most outstanding work is shown, always labelled with its unit.
+ */
 export function activeBoosts(campaigns: BoostProgress[]): Record<string, BoostProgress> {
+  const merged = new Map<string, BoostProgress>();
+  for (const c of campaigns) {
+    if (c.status !== 'active' || !c.post_id) continue;
+    const key = `${c.post_id}|${c.kind}`;
+    const prev = merged.get(key);
+    if (!prev) { merged.set(key, { ...c }); continue; }
+    const goal = prev.goal + c.goal;
+    const delivered = prev.delivered + c.delivered;
+    const earlier = (prev.started_at ?? '') < (c.started_at ?? '') ? prev : c;
+    merged.set(key, {
+      ...prev, campaign_id: earlier.campaign_id, goal, delivered,
+      remaining: Math.max(goal - delivered, 0),
+      pct: Math.min(100, Math.floor((delivered * 100) / Math.max(goal, 1))),
+      started_at: earlier.started_at,
+    });
+  }
   const out: Record<string, BoostProgress> = {};
-  for (const c of campaigns) if (c.status === 'active' && c.post_id) out[c.post_id] = c;
+  for (const c of merged.values()) {
+    const cur = out[c.post_id];
+    if (!cur || c.remaining > cur.remaining) out[c.post_id] = c;
+  }
   return out;
 }
 
