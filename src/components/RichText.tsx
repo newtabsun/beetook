@@ -2,6 +2,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { useMyVip } from './Vip';
+import { Icon } from './Icons';
+import { notify } from '../lib/notify';
 
 export const TEXT_COLORS = ['#FFFFFF', '#22FF88', '#FFD400', '#FF4D5E', '#3FA9FF', '#00F0FF', '#B6FF3B', '#FF4FD8', '#FFB020', '#B388FF'];
 
@@ -131,6 +134,7 @@ export function RichTextInput({ value, onChange, placeholder, multiline, label, 
   useEffect(() => { if (!value) setSegs((p) => (p.length ? [] : p)); }, [value]);
   const [sel, setSel] = useState({ start: 0, end: 0 });
   const [typing, setTyping] = useState<Fmt>({});
+  const vip = useMyVip(); // only VIP can write in color; everyone can read colored text (RichTextView)
   const emit = (n: Seg[]) => { setSegs(n); onChange(plain(n).trim() ? toHtml(n) : ''); };
   const text = plain(segs);
   const toggle = (patch: (f: Fmt) => Fmt) => {
@@ -143,11 +147,16 @@ export function RichTextInput({ value, onChange, placeholder, multiline, label, 
         <Pressable accessibilityLabel="Bold" style={[r.tb, typing.b && r.tbOn]} onPress={() => toggle((f) => ({ b: !f.b }))}><Text style={[r.tbT, { fontWeight: '900' }]}>B</Text></Pressable>
         <Pressable accessibilityLabel="Underline" style={[r.tb, typing.u && r.tbOn]} onPress={() => toggle((f) => ({ u: !f.u }))}><Text style={[r.tbT, { textDecorationLine: 'underline' }]}>U</Text></Pressable>
         <View style={r.div} />
-        {TEXT_COLORS.map((c) => (
+        {vip ? TEXT_COLORS.map((c) => (
           <Pressable key={c} accessibilityLabel={`Color ${c}`} onPress={() => toggle(() => ({ c }))} style={[r.sw, (typing.c ?? '#FFFFFF') === c && r.swOn]}>
             <View style={{ flex: 1, borderRadius: 99, backgroundColor: c }} />
           </Pressable>
-        ))}
+        )) : (
+          <Pressable accessibilityLabel="Colored text is a VIP feature" style={r.tb}
+            onPress={() => notify('Colored text is for VIP', 'Everyone can read colored text, but writing in color needs VIP. Profile → Menu → VIP.')}>
+            <Icon name="palette" size={14} color="rgba(255,255,255,0.5)" />
+          </Pressable>
+        )}
       </ScrollView>
       <View style={r.field}>
        <View style={{ flex: 1 }}>

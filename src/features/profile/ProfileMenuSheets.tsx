@@ -76,10 +76,12 @@ function Analytics({ onBack }: { onBack: () => void }) {
   );
 }
 
+// Marketplace and profile edits are free for everyone, so they are not VIP perks. The list is numbered by index (1…n).
 const PERKS: [IconName, string, string][] = [
-  ['radio', 'Live access', 'Go Live and host your own stream'], ['store', 'Market access', 'Buy and sell on the Marketplace'],
-  ['users', 'Create groups', 'Open and monetize your own groups'], ['palette', 'Colored text', 'Write your posts and messages in color'],
-  ['user', 'Free profile edits', 'Edit your profile with no fee'], ['crown', 'Premium badge', 'Golden crown badge next to your name'],
+  ['radio', 'Live access', 'Go Live and host your own stream (free for accounts with 1,000+ followers)'],
+  ['users', 'Create groups', 'Open and monetize your own groups'],
+  ['palette', 'Colored text', 'Write your posts and messages in color (everyone can read colored text)'],
+  ['crown', 'Premium badge', 'Golden crown badge next to your name'],
   ['sparkles', 'Profile ring', 'Glowing gradient ring around your photo'],
 ];
 

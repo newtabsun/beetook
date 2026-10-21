@@ -54,6 +54,17 @@ export function useIsVip(id?: string | null): boolean {
   return !!id && cache.get(id) === true;
 }
 
+/** True when the signed-in user is VIP (guests and signed-out users are never VIP). */
+export function useMyVip(): boolean {
+  const [id, setId] = useState<string | null>(null);
+  useEffect(() => {
+    void supabase.auth.getSession().then(({ data }) => setId(data.session?.user.id ?? null));
+    const { data } = supabase.auth.onAuthStateChange((_e, session) => setId(session?.user.id ?? null));
+    return () => data.subscription.unsubscribe();
+  }, []);
+  return useIsVip(id);
+}
+
 function Ring({ size }: { size: number }) {
   const spin = useRef(new Animated.Value(0)).current;
   useEffect(() => {

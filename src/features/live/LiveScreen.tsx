@@ -4,6 +4,8 @@ import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { createLiveRoom, fetchLiveRooms, initSeats, type LiveRoom } from '../../lib/api';
+import { canGoLive } from '../../lib/liveAccess';
+import { LIVE_DENIED_MESSAGE } from '../../lib/liveRule';
 import { LiveRoomView } from './LiveRoom';
 import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 import { GoLiveCamera } from './GoLiveCamera';
@@ -157,8 +159,16 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
   const [rooms, setRooms] = useState<LiveRoom[] | null>(() => peek<LiveRoom[]>(LIVE_KEY) ?? null);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
-  const [creating, setCreating] = useState(!!autoCreate);
+  const [creating, setCreating] = useState(false);
   const [me, setMe] = useState<string>();
+  // Going live needs VIP or 1,000+ followers (also enforced by the server).
+  const startCreate = useCallback(async () => {
+    if (!requireSignIn()) return;
+    try {
+      if (await canGoLive()) setCreating(true); else notify('Live access', LIVE_DENIED_MESSAGE);
+    } catch (e) { notify('Could not start live', friendlyError(e)); }
+  }, []);
+  useEffect(() => { if (autoCreate) void startCreate(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [listW, setListW] = useState(0);
   const featuredSize = listW;
   const tileSize = listW > 0 ? Math.floor((listW - 12) / 2) : 0;
@@ -194,7 +204,7 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
         <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF3B30' }} />
         <Text style={s.h2}>Live <Text style={{ color: colors.primary }}>now</Text></Text>
         <View style={{ flex: 1 }} />
-        <Pressable onPress={() => { if (requireSignIn()) setCreating(true); }} style={[s.cat, s.goLive, { backgroundColor: '#FF3B30' }]}><Icon name="radio" size={14} /><Text style={s.catT}>Go Live</Text></Pressable>
+        <Pressable onPress={() => void startCreate()} style={[s.cat, s.goLive, { backgroundColor: '#FF3B30' }]}><Icon name="radio" size={14} /><Text style={s.catT}>Go Live</Text></Pressable>
       </View>
       <TextInput value={q} onChangeText={setQ} placeholder="Search live rooms…" placeholderTextColor="rgba(255,255,255,0.35)" style={s.search} />
       {rooms === null && !err ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} /> : featured ? (
