@@ -319,7 +319,10 @@ export function InboxScreen({ onUser, initialPeer, initialDraft, onPeerClosed }:
             renderItem={({ item }) => (
               <Pressable accessibilityLabel={item.read ? 'Alert' : 'Unread alert'} onPress={() => openNote(item, 'row')} style={[s.row, !item.read && s.unreadRow]}>
                 <Pressable accessibilityLabel="Open profile" hitSlop={6} onPress={() => openNote(item, 'actor')}><Avatar p={item.actor} /></Pressable>
-                <Text style={{ flex: 1, color: '#fff' }}><Text onPress={() => openNote(item, 'actor')}><RichTextView html={whoNameHtml(item.actor)} style={{ fontWeight: '800', color: '#fff' }} /></Text> {item.text}</Text>
+                <Text style={{ flex: 1, color: '#fff' }}>
+                  {item.kind === 'boost_done'
+                    ? <Text style={{ fontWeight: '800', color: colors.primary }}>🚀 </Text>
+                    : <Text onPress={() => openNote(item, 'actor')}><RichTextView html={whoNameHtml(item.actor)} style={{ fontWeight: '800', color: '#fff' }} /></Text>}{item.kind === 'boost_done' ? '' : ' '}{item.text}</Text>
                 <View style={{ alignItems: 'flex-end', gap: 6 }}>
                   <Text style={s.muted}>{ago(item.created_at)}</Text>
                   {!item.read && <View style={s.dot} />}

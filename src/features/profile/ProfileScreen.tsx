@@ -13,6 +13,7 @@ import { colors } from '../../theme';
 import { getWallet } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { needsRefresh, peek, put } from '../../lib/swr';
+import { activeBoosts, fetchMyBoosts, type BoostProgress } from '../../lib/boost';
 
 const PROFILE_KEY = 'me:profile';
 const TAB_KEY = 'me:tab:';
@@ -90,6 +91,22 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [tabErr, setTabErr] = useState('');
   const [reload, setReload] = useState(0);
   const paging = useGridPaging(posts?.length ?? 0);
+  // Running boosts of this account: the grid overlays progress until a goal is reached (server decides when).
+  const [boosts, setBoosts] = useState<Record<string, BoostProgress>>({});
+  useEffect(() => {
+    if (!p?.id) return undefined;
+    let alive = true;
+    const load = () => { void fetchMyBoosts().then((r) => { if (alive) setBoosts(activeBoosts(r)); }); };
+    load();
+    // Realtime pushes campaign changes of this owner only (RLS); a short debounce merges bursts of viewers.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = subscribeTables(`boost-${p.id}`, [{ table: T.boostCampaigns, filter: `user_id=eq.${p.id}` }], () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(load, 800);
+    });
+    const poll = setInterval(load, 60_000); // safety net if a realtime message is dropped
+    return () => { alive = false; off(); clearInterval(poll); if (timer) clearTimeout(timer); };
+  }, [p?.id, reload]);
 
   // Returning to the tab shows the cached profile/grid at once; the server is asked again only when the
   // data is old, was changed by this app, or (profile counts) Realtime pushed a change.
@@ -202,7 +219,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
                 {!!tabErr && <Pressable onPress={() => setReload((n) => n + 1)}><Text style={{ color: O, fontWeight: '700' }}>Retry</Text></Pressable>}
               </View>
             ) : (
-              <VideoGrid posts={posts} onOpen={setPlayAt} showPinned limit={paging.limit} />
+              <VideoGrid posts={posts} onOpen={setPlayAt} showPinned limit={paging.limit} boosts={boosts} />
             )}
           </>
         )}

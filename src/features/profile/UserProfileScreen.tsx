@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { fetchProfile, fetchUserPosts, formatNum, sendMessage, setFollow, subscribeTables, type Post, type Profile } from '../../lib/api';
 import { T } from '../../lib/supabase';
+import { recordProfileView } from '../../lib/boost';
 import { colors, radius } from '../../theme';
 import { GiftSheet } from '../social/Sheets';
 import { VideoGrid, useGridPaging } from '../../components/VideoGrid';
@@ -40,6 +41,8 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
   const [gift, setGift] = useState(false);
   const paging = useGridPaging(posts.length);
 
+  // Opening a profile is what "profile views" boosts count (once per viewer, enforced by the server).
+  useEffect(() => { void recordProfileView(userId); }, [userId]);
   useEffect(() => {
     Promise.all([fetchProfile(userId), fetchUserPosts(userId)])
       .then(([a, b]) => { setP(a); setPosts(b); }).catch((e: Error) => setErr(friendlyError(e)));

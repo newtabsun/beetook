@@ -29,8 +29,35 @@ export const priceFor = (t: BoostType, n: number) => Math.max(1, Math.ceil(n * t
 export const basePriceFor = (t: BoostType, n: number) => Math.ceil(n * t.rate - 1e-9);
 export const customLimits = (t: BoostType) => ({ min: t.amounts[0], max: t.amounts[t.amounts.length - 1] * 5 });
 
-export async function boostVideo(postId: string, kind: BoostKind, qty: number): Promise<{ coins: number; price: number }> {
+export async function boostVideo(postId: string, kind: BoostKind, qty: number): Promise<{ coins: number; price: number; campaign_id?: number; goal?: number }> {
   const { data, error } = await supabase.rpc('app_9e1318caf6_boost_video', { p_post: postId, p_kind: kind, p_qty: qty });
   if (error) throw new Error(error.message);
-  return data as { coins: number; price: number };
+  return data as { coins: number; price: number; campaign_id?: number; goal?: number };
+}
+
+/** A running purchase: `delivered` counts distinct viewers, so it never rises twice for the same person. */
+export interface BoostProgress {
+  campaign_id: number; post_id: string; kind: BoostKind;
+  goal: number; delivered: number; remaining: number; pct: number;
+  status: 'active' | 'completed' | 'expired';
+}
+
+/** The owner's own campaigns (migration 042). Progress is computed from the same rows that drive pinning. */
+export async function fetchMyBoosts(): Promise<BoostProgress[]> {
+  const { data, error } = await supabase.rpc('app_9e1318caf6_my_boosts');
+  if (error) return []; // older backend: no overlay rather than a broken profile
+  return (data ?? []) as BoostProgress[];
+}
+
+/** Active campaigns only, keyed by post: what the profile grid draws on top of each thumbnail. */
+export function activeBoosts(campaigns: BoostProgress[]): Record<string, BoostProgress> {
+  const out: Record<string, BoostProgress> = {};
+  for (const c of campaigns) if (c.status === 'active' && c.post_id) out[c.post_id] = c;
+  return out;
+}
+
+/** Opening someone's profile is the metric behind "profile views" boosts (server dedupes per viewer). */
+export async function recordProfileView(userId: string): Promise<void> {
+  if (!userId) return;
+  try { await supabase.rpc('app_9e1318caf6_record_profile_view', { p_profile: userId }); } catch { /* best effort */ }
 }

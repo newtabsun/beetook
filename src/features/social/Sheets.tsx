@@ -103,7 +103,7 @@ export function BoostSheet({ post, onClose }: { post: Post; onClose: () => void 
     setBusy(true);
     try {
       const r = await boostVideo(post.id, kind, qty); setCoins(r.coins);
-      notify(kind === 'liveViewers' ? `+${formatNum(qty)} live viewers will be added when you start your next live` : `Boost applied — +${formatNum(qty)} ${type.unit}`);
+      notify(kind === 'liveViewers' ? `Boost started — ${formatNum(qty)} live viewers will be counted when people join your live` : `Boost started — your video is shown first to everyone until it reaches ${formatNum(qty)} ${type.unit}`);
       onClose();
     } catch (e) { notify('Error', friendlyError(e)); }
     setBusy(false);
