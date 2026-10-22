@@ -61,7 +61,7 @@ BEGIN
   ok := ok || format('6_game_support player=%s platform=%s gross=%s %s; ', eb1 - eb0, fee, n,
     CASE WHEN eb1 - eb0 = 10 AND fee = 43 AND n = 53 THEN 'PASS' ELSE 'FAIL' END);
 
-  -- 7. wager: both staked 500 -> winner gets 1000 (500 Purchased back + 500 Earnings), platform 0; second payout ignored
+  -- 7. wager: both staked 500 -> winner gets the whole pot 1000 as ONE Earnings row (+1000), platform 0; second payout ignored
   UPDATE app_9e1318caf6_game_sessions SET stake = 500 WHERE id = sess;
   PERFORM app_9e1318caf6_spend(b, 500, 'game', 'Game stake', 'car-racing');
   PERFORM app_9e1318caf6_spend(c, 500, 'game', 'Game stake', 'car-racing');
@@ -73,7 +73,10 @@ BEGIN
   SELECT purchased_balance, earnings_balance INTO pc1, ec1 FROM app_9e1318caf6_wallets WHERE user_id = c;
   SELECT platform_fee INTO fee FROM app_9e1318caf6_platform_revenue WHERE ref = 'game:' || sess;
   ok := ok || format('7_wager winner_total=%s loser_delta=%s platform=%s %s; ', (pb1 - pb0) + (eb1 - eb0), (pc1 - pc0) + (ec1 - ec0), fee,
-    CASE WHEN pb1 - pb0 = 500 AND eb1 - eb0 = 500 AND pc1 = pc0 AND ec1 = ec0 AND fee = 0 THEN 'PASS' ELSE 'FAIL' END);
+    CASE WHEN pb1 = pb0 AND eb1 - eb0 = 1000 AND pc1 = pc0 AND ec1 = ec0 AND fee = 0
+          AND (SELECT count(*) FROM app_9e1318caf6_wallet_txns WHERE user_id = b AND category = 'game' AND title = 'Game won' AND amount = 1000 AND earnings_delta = 1000) = 1
+          AND NOT EXISTS (SELECT 1 FROM app_9e1318caf6_wallet_txns WHERE user_id = b AND title = 'Game stake returned')
+         THEN 'PASS' ELSE 'FAIL' END);
 
   -- 8. wager draw -> each stake back to Purchased
   INSERT INTO app_9e1318caf6_game_sessions(game, host_id, opponent_id, host_room, stake, duration_s, status, started_at, ends_at)

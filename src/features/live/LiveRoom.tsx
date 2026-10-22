@@ -33,6 +33,7 @@ import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '.
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { closeLiveRoom } from '../../lib/livekit';
 import { useLiveKit } from './useLiveKit';
+import { usePeerVideo } from './usePeerVideo';
 import { LiveVideo, TileCtlContext, VideoOfContext, type TileCtl } from './LiveVideo';
 
 const OR = colors.primary;
@@ -302,7 +303,10 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     video: mode === 'video', muted: state?.paused ?? false, beauty: beautyLv, hostId: room.host_id,
   });
   const speakingIds = lk.speaking;
-  const videoOf = lk.videoOf;
+  // During a game the other competitor streams from another room: add a video-only link to it (viewers + players alike).
+  const peer = usePeerVideo(room.id, !!me && (isHost || !!gate?.paid) && !summary && roomGame?.status === 'active');
+  const lkVideoOf = lk.videoOf; const peerVideoOf = peer.videoOf;
+  const videoOf = useCallback((uid: string) => lkVideoOf(uid) ?? peerVideoOf(uid), [lkVideoOf, peerVideoOf]);
   // The two game cards behave exactly like seats: same seat rows (mic / camera state), same LiveKit tracks, same seat sheet.
   const tileCtl = useMemo<TileCtl>(() => ({
     info: (uid) => { const x = seats.find((q) => q.user_id === uid); return x ? { muted: x.muted, camOff: x.cam_off, speaking: speakingIds.has(uid) } : undefined; },
@@ -431,6 +435,14 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     void postLiveEvent(room.id, 'like', '').then(load).catch(() => undefined);
   };
   const tapLike = (e: GestureResponderEvent) => like(e.nativeEvent.locationX, e.nativeEvent.locationY);
+  // The chat list sits on top of the like layer: a short, still touch on it counts as a like too (scrolling does not).
+  const chatTouch = useRef({ x: 0, y: 0, t: 0 });
+  const chatDown = (e: GestureResponderEvent) => { chatTouch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, t: Date.now() }; };
+  const chatUp = (e: GestureResponderEvent) => {
+    const a = chatTouch.current; const { pageX, pageY } = e.nativeEvent;
+    if (Date.now() - a.t > 350 || Math.hypot(pageX - a.x, pageY - a.y) > 10) return;
+    rootRef.current?.measureInWindow((rx, ry) => like(pageX - rx, pageY - ry));
+  };
   const doGift = (target: string, gid: string, idx: number) => {
     if (target === me) return notify("You can't send a gift to yourself");
     sendGift(target, gid, giftQty, room.id).then((r) => {
@@ -697,7 +709,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />
 
       {/* top bar */}
-      <View style={s.top}>
+      <View style={s.top} pointerEvents="box-none">
         <View style={s.hostPill}>
           <Avatar p={host} size={36} />
           <View style={{ flexShrink: 1 }}>
@@ -772,7 +784,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       <View style={{ flex: 1 }} pointerEvents="box-none" />
       {/* chat feed */}
       {comments ? (
-        <FlatList testID="live-chat" style={s.chat} data={messages} inverted keyExtractor={(m) => String(m.id)} showsVerticalScrollIndicator={false}
+        <FlatList testID="live-chat" style={s.chat} onTouchStart={chatDown} onTouchEnd={chatUp} data={messages} inverted keyExtractor={(m) => String(m.id)} showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingTop: 8 }} initialNumToRender={12} windowSize={5}
           renderItem={({ item }) => <ChatRow m={item} p={people[item.user_id]} mine={item.user_id === me} />} />
       ) : <View style={s.chat}><Text style={s.rowS}>Comments are turned off.</Text></View>}
@@ -872,7 +884,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       )}
 
       {/* bottom bar */}
-      <View style={[s.bottom, { paddingBottom: kbd ? kbd + 8 : 16 }]}>
+      <View style={[s.bottom, { paddingBottom: kbd ? kbd + 8 : 16 }]} pointerEvents="box-none">
         {composer && !comments && <Text testID="live-comments-off" style={[s.hint, { textAlign: 'center', marginBottom: 12 }]}>Comments are turned off for this LIVE</Text>}
         {composer && comments && (
           <View testID="live-composer" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: kbd ? 0 : 12 }}>

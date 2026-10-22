@@ -15,7 +15,7 @@ export function initLiveKit() {
   (require('@livekit/react-native') as { registerGlobals: () => void }).registerGlobals();
 }
 
-async function call<T>(roomId: string, action: 'token' | 'sync' | 'end' | 'reap'): Promise<T> {
+async function call<T>(roomId: string, action: 'token' | 'sync' | 'end' | 'reap' | 'peer'): Promise<T> {
   const { data, error } = await supabase.functions.invoke('livekit-token', { body: { roomId, action } });
   if (error) {
     // functions.invoke hides the JSON body of non-2xx replies in `context`; surface the server message.
@@ -27,6 +27,8 @@ async function call<T>(roomId: string, action: 'token' | 'sync' | 'end' | 'reap'
 }
 
 export const fetchLiveToken = (roomId: string) => call<LiveToken>(roomId, 'token');
+/** During a game: subscribe-only token for the OTHER player's room (the competitors stream from different rooms). */
+export const fetchPeerToken = (roomId: string) => call<LiveToken>(roomId, 'peer');
 /** Re-checks my role on the server and updates my LiveKit permissions in place (seat taken / left) — no reconnect. */
 export const syncLivePermissions = (roomId: string) => call<{ ok: boolean; role: LiveRole }>(roomId, 'sync');
 /** Host: marks the live ended, tells everybody and closes the LiveKit room so all clients are disconnected at once. */

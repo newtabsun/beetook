@@ -86,6 +86,20 @@ Deno.serve(async (req) => {
     const r = await roleOf(db, uid, roomId);
     if ('error' in r) return reply({ error: r.error }, r.status);
 
+    // Car racing duel: the two players live in two different LiveKit rooms (host room / opponent room). Everybody in one of
+    // them gets a subscribe-only token for the OTHER room, so the competitor cards show the real camera instead of an avatar.
+    if (body.action === 'peer') {
+      const { data: g } = await db.from(`${P}game_sessions`).select('host_room,opp_room').eq('status', 'active')
+        .or(`host_room.eq.${roomId},opp_room.eq.${roomId}`).order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (!g || !g.opp_room) return reply({ error: 'No game is running' }, 404);
+      const other = String(g.host_room === roomId ? g.opp_room : g.host_room);
+      const { data: o } = await db.from(`${P}live_rooms`).select('id,is_live').eq('id', other).maybeSingle();
+      if (!o?.is_live) return reply({ error: 'The other live has ended' }, 410);
+      const pt = new AccessToken(key, secret, { identity: uid, ttl: '10m', metadata: JSON.stringify({ role: 'viewer', peer: true }) });
+      pt.addGrant({ roomJoin: true, room: other, canSubscribe: true, canPublish: false, canPublishData: false, canPublishSources: [], roomAdmin: false });
+      return reply({ token: await pt.toJwt(), url, role: 'viewer' });
+    }
+
     if (body.action === 'sync') {
       const can = r.role !== 'viewer';
       await svc.updateParticipant(roomId, uid, undefined, {
