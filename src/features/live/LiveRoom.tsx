@@ -10,7 +10,7 @@ import { bgSource } from './liveBackgrounds';
 import { StickerLayer } from './LiveStickers';
 import { StickerEditor } from './StickerEditor';
 import { saveStickerKit } from './liveStickers';
-import { FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
+import { Animated, Easing, FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
 import { T } from '../../lib/supabase';
 import { useActiveInterval } from '../../lib/appActive';
 import {
@@ -33,7 +33,7 @@ import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '.
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
 import { closeLiveRoom } from '../../lib/livekit';
 import { useLiveKit } from './useLiveKit';
-import { LiveVideo, VideoOfContext } from './LiveVideo';
+import { LiveVideo, TileCtlContext, VideoOfContext, type TileCtl } from './LiveVideo';
 
 const OR = colors.primary;
 const RED = '#FF3B30';
@@ -86,6 +86,31 @@ function Toggle({ label, on, onPress }: { label: string; on: boolean; onPress: (
 
 const Avatar = ({ p, size, name, speaking }: { p?: MiniProfile; size: number; name?: string; speaking?: boolean }) =>
   <VipAvatar userId={p?.id} uri={p?.avatar_url} name={name ?? nameOf(p)} size={size} liveBadge={false} speaking={speaking} />;
+
+/** A tapped heart: pops out where the finger touched, sways up, then flies into the like counter (tx, ty). */
+interface Heart { id: number; x: number; y: number; tx: number; ty: number }
+const FlyingHeart = memo(function FlyingHeart({ h, onEnd }: { h: Heart; onEnd: (id: number) => void }) {
+  const p = useRef(new Animated.Value(0)).current;
+  const sway = useMemo(() => (Math.random() - 0.5) * 90, []);
+  useEffect(() => {
+    Animated.timing(p, { toValue: 1, duration: 1050, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start(({ finished }) => { if (finished) onEnd(h.id); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <Animated.View pointerEvents="none" style={{
+      position: 'absolute', left: h.x - 14, top: h.y - 14,
+      opacity: p.interpolate({ inputRange: [0, 0.1, 0.88, 1], outputRange: [0, 1, 1, 0] }),
+      transform: [
+        { translateX: p.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, sway, h.tx - h.x] }) },
+        { translateY: p.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, -56, h.ty - h.y] }) },
+        { scale: p.interpolate({ inputRange: [0, 0.15, 0.35, 1], outputRange: [0.3, 1.5, 1.2, 0.35] }) },
+        { rotate: p.interpolate({ inputRange: [0, 0.3, 1], outputRange: ['0deg', `${sway > 0 ? 14 : -14}deg`, '0deg'] }) },
+      ],
+    }}>
+      <Text style={s.heart}>❤️</Text>
+    </Animated.View>
+  );
+});
 
 type LivePart = 'state' | 'seats' | 'events' | 'viewers' | 'gifts';
 const LIVE_PARTS: readonly LivePart[] = ['state', 'seats', 'events', 'viewers', 'gifts'];
@@ -142,8 +167,12 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const [composer, setComposer] = useState(false);
   const [draft, setDraft] = useState('');
   const [giftQty, setGiftQty] = useState(1);
-  const [hearts, setHearts] = useState<{ id: number; x: number; y: number }[]>([]);
-  const [liked, setLiked] = useState(false);
+  const [hearts, setHearts] = useState<Heart[]>([]);
+  const [localLikes, setLocalLikes] = useState(0); // my taps not yet visible in the server count
+  const [invited, setInvited] = useState<string[]>([]);
+  const rootRef = useRef<View>(null);
+  const likeRef = useRef<View>(null);
+  const likePulse = useRef(new Animated.Value(1)).current;
   const [inviteGame, setInviteGame] = useState<string | null>(null);
   const { game: roomGame, dismiss: dismissGame, reload: reloadGame } = useRoomGame(room.id);
   const inGame = !!roomGame && (roomGame.status === 'active' || roomGame.status === 'finished');
@@ -274,6 +303,11 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   });
   const speakingIds = lk.speaking;
   const videoOf = lk.videoOf;
+  // The two game cards behave exactly like seats: same seat rows (mic / camera state), same LiveKit tracks, same seat sheet.
+  const tileCtl = useMemo<TileCtl>(() => ({
+    info: (uid) => { const x = seats.find((q) => q.user_id === uid); return x ? { muted: x.muted, camOff: x.cam_off, speaking: speakingIds.has(uid) } : undefined; },
+    press: (uid) => { const x = seats.find((q) => q.user_id === uid); if (x) setSheet({ kind: 'seat', index: x.idx }); },
+  }), [seats, speakingIds]);
   useEffect(() => { if (lk.error) notify('Live', lk.error); }, [lk.error]);
   // The host (or the server) closed the LiveKit room: leave through the normal "Live ended" screen at once, no waiting for polling.
   useEffect(() => { if (lk.ended && !summary) setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) }); }, [lk.ended, summary]);
@@ -285,7 +319,13 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const comments = state?.allow_comments ?? true;
   const giftsOn = state?.allow_gifts ?? true;
   const paused = state?.paused ?? false;
-  const likes = events.filter((e) => e.kind === 'like').length;
+  const serverLikes = events.filter((e) => e.kind === 'like').length;
+  const prevLikes = useRef(serverLikes);
+  useEffect(() => {
+    const d = serverLikes - prevLikes.current; prevLikes.current = serverLikes;
+    if (d > 0) setLocalLikes((n) => Math.max(0, n - d));
+  }, [serverLikes]);
+  const likes = serverLikes + localLikes;
   // Newest first: the chat list is inverted, so the latest message always sits at the bottom.
   const messages = useMemo(() => events.filter((e) => e.kind === 'comment').slice(0, 40), [events]);
   const received = useMemo(() => gifts.reduce<Record<string, number>>((m, g) => ({ ...m, [g.recipient_id]: (m[g.recipient_id] ?? 0) + Number(g.coins) }), {}), [gifts]);
@@ -326,6 +366,15 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     if (i < 0) return notify('No free seat — unlock or free a seat first');
     void run(patchSeat(room.id, seats[i].idx, { user_id: u, muted: false, cam_off: true }), `${nameOf(people[u])} joined seat ${seats[i].idx + 1}`);
   };
+  // Host asks a watching viewer to come on stage: the viewer gets the same "Seat invitation" prompt as from an empty seat.
+  const inviteList = viewers.map((v) => v.user_id).filter((u) => u !== me && u !== room.host_id && !seatedIds.has(u));
+  const inviteViewer = (u: string) => {
+    const i = freeSeat();
+    if (i < 0) return notify('No free seat — unlock or free a seat first');
+    setInvited((l) => [...l, u]);
+    setTimeout(() => setInvited((l) => l.filter((x) => x !== u)), 30_000);
+    void run(postLiveEvent(room.id, 'invite', `${u}:${seats[i].idx}`), `Invitation sent to ${nameOf(people[u])}`);
+  };
   // Host auto-accept.
   useEffect(() => { if (isHost && state?.auto_accept && requests.length) accept(requests[0]); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, state?.auto_accept, requests.join()]);
   // Viewer: host invitation → confirm.
@@ -360,10 +409,25 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     const d = draft; setDraft('');
     void run(postLiveEvent(room.id, 'comment', d));
   };
+  const endHeart = useCallback((id: number) => {
+    setHearts((h) => h.filter((q) => q.id !== id));
+    Animated.sequence([
+      Animated.timing(likePulse, { toValue: 1.6, duration: 90, useNativeDriver: true }),
+      Animated.timing(likePulse, { toValue: 1, duration: 150, useNativeDriver: true }),
+    ]).start();
+  }, [likePulse]);
+  /** Tap anywhere: a heart leaves the touched point and lands on the like counter in the top bar. */
   const like = (x: number, y: number) => {
     const id = Date.now() + Math.random();
-    setHearts((h) => [...h.slice(-14), { id, x, y }]);
-    setTimeout(() => setHearts((h) => h.filter((q) => q.id !== id)), 1100);
+    const spawn = (tx: number, ty: number) => setHearts((h) => [...h.slice(-14), { id, x, y, tx, ty }]);
+    const target = likeRef.current; const root = rootRef.current;
+    if (target && root) {
+      target.measureInWindow((cx, cy, w, hh) => root.measureInWindow((rx, ry) => {
+        if (w > 0 && hh > 0) spawn(cx - rx + w / 2, cy - ry + hh / 2); else spawn(64, 52);
+      }));
+    } else spawn(64, 52);
+    setLocalLikes((n) => n + 1);
+    setTimeout(() => setLocalLikes((n) => Math.max(0, n - 1)), 6000);
     void postLiveEvent(room.id, 'like', '').then(load).catch(() => undefined);
   };
   const tapLike = (e: GestureResponderEvent) => like(e.nativeEvent.locationX, e.nativeEvent.locationY);
@@ -620,7 +684,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   ) : null;
 
   return (
-    <View style={s.root}>
+    <View ref={rootRef} collapsable={false} style={s.root}>
       {bgAllowed && bgSource(bgKey) != null && (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
           <Image source={bgSource(bgKey)} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />
@@ -629,9 +693,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       {mode === 'video' && !seated && !inGame && videoOf(room.host_id) ? <LiveVideo track={videoOf(room.host_id)} mirror={isHost} />
         : room.cover_url && mode === 'video' && !seated && !isHost ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
-      <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike}>
-        {hearts.map((h) => <Text key={h.id} style={[s.heart, { left: h.x - 12, top: h.y - 12 }]}>❤️</Text>)}
-      </Pressable>
+      <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike} />
       <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />
 
       {/* top bar */}
@@ -641,7 +703,10 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           <View style={{ flexShrink: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={[s.hostN, { flexShrink: 1 }]} numberOfLines={1}>{hostName}</Text><VipTag id={host?.id} /></View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Icon name="heart" size={11} color={RED} fill={RED} /><Text style={s.rowS}>{formatNum(likes)} · {formatNum(followers)}</Text>
+              <View ref={likeRef} collapsable={false}>
+                <Animated.View style={{ transform: [{ scale: likePulse }] }}><Icon name="heart" size={11} color={RED} fill={RED} /></Animated.View>
+              </View>
+              <Text style={s.rowS}>{formatNum(likes)} · {formatNum(followers)}</Text>
             </View>
           </View>
           {!isHost && me && (!following || justFollowed.includes(room.host_id)) ? (
@@ -686,7 +751,9 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       ) : null}
       {inGame && roomGame && (
         <VideoOfContext.Provider value={videoOf}>
-          <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />
+          <TileCtlContext.Provider value={tileCtl}>
+            <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />
+          </TileCtlContext.Provider>
         </VideoOfContext.Provider>
       )}
       {!seated && !inGame && (state?.fs_split
@@ -715,7 +782,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       {panel && (
         <View style={s.panel}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
-            <Text style={s.panelH}>{{ gift: 'Gift box', guest: isHost ? 'Seat requests' : 'Join a seat', game: 'Live games', settings: 'Live settings', share: 'Share live' }[panel]}</Text>
+            <Text style={s.panelH}>{{ gift: 'Gift box', guest: isHost ? 'Guests' : 'Join a seat', game: 'Live games', settings: 'Live settings', share: 'Share live' }[panel]}</Text>
             <Pressable accessibilityLabel="Close panel" onPress={() => setPanel(null)}><Icon name="x" size={16} color="rgba(255,255,255,0.5)" /></Pressable>
           </View>
           <ScrollView style={{ maxHeight: 300 }} showsVerticalScrollIndicator={false}>
@@ -729,6 +796,17 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
                     <View style={{ flex: 1 }}><Text style={s.rowT}>{nameOf(people[u])}</Text><Text style={s.rowS}>{handleOf(people[u])}</Text></View>
                     <Pressable accessibilityLabel={`Accept ${nameOf(people[u])}`} onPress={() => accept(u)} style={[s.circle, { width: 32, height: 32, backgroundColor: '#34D399' }]}><Icon name="check" size={16} color="#000" /></Pressable>
                     <Pressable accessibilityLabel={`Decline ${nameOf(people[u])}`} onPress={() => void run(postLiveEvent(room.id, 'decline', u), `Declined ${nameOf(people[u])}`)} style={[s.circle, { width: 32, height: 32, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Icon name="x" size={16} /></Pressable>
+                  </View>
+                ))}
+                <Text style={[s.rowS, { fontWeight: '800', marginTop: 6 }]}>Invite a viewer</Text>
+                {inviteList.length === 0 && <Text style={[s.rowS, { textAlign: 'center', paddingVertical: 8 }]}>No viewers to invite right now.</Text>}
+                {inviteList.map((u) => (
+                  <View key={u} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Avatar p={people[u]} size={32} />
+                    <View style={{ flex: 1 }}><Text style={s.rowT} numberOfLines={1}>{nameOf(people[u])}</Text><Text style={s.rowS} numberOfLines={1}>{handleOf(people[u])}</Text></View>
+                    <Pressable accessibilityLabel={`Invite ${nameOf(people[u])} as guest`} disabled={invited.includes(u)} onPress={() => inviteViewer(u)} style={[s.smallBtn, invited.includes(u) && { opacity: 0.45 }]}>
+                      <Text style={s.smallBtnT}>{invited.includes(u) ? 'Invited' : 'Invite'}</Text>
+                    </Pressable>
                   </View>
                 ))}
               </View>
@@ -808,10 +886,14 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
           <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />
           {isHost && <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />}
-          {!isHost && <Action icon="heart" label={liked ? 'Unlike' : 'Like'} fill={liked ? '#FF2D55' : undefined} onPress={() => { setLiked((l) => !l); if (!liked) like(180, 320); }} />}
-          <Action icon="more" label="More" onPress={() => setSheet({ kind: 'more' })} />
+          {!isHost && <Action icon="send" label="Share live" active={panel === 'share'} onPress={() => (panel === 'share' ? setPanel(null) : openShare())} />}
+          {!isHost && <Action icon="logout" danger label="Leave live" onPress={() => confirm('Leave this live?', onSeat ? 'You will also leave your seat.' : 'You can come back anytime.', 'Leave', leave)} />}
+          {isHost && <Action icon="more" label="More" onPress={() => setSheet({ kind: 'more' })} />}
         </View>)}
         {!giftsOn && !kbd && <Text style={[s.hint, { marginTop: 6 }]}>Gifts are disabled</Text>}
+      </View>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
+        {hearts.map((h) => <FlyingHeart key={h.id} h={h} onEnd={endHeart} />)}
       </View>
       {renderSheet()}
       {stickerSheet && isHost && <StickerEditor stickers={state?.stickers ?? []} onChange={changeStickers} onClose={() => setStickerSheet(false)} />}

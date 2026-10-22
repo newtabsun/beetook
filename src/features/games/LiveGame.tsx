@@ -9,6 +9,8 @@ import { AppModal } from '../../components/AppModal';
 import { Icon } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { friendlyError } from '../../lib/errors';
+import { canGoLive } from '../../lib/liveAccess';
+import { LIVE_DENIED_MESSAGE } from '../../lib/liveRule';
 import { formatCoins, useWallet } from '../../lib/wallet';
 import { createLiveRoom, fetchMiniProfiles, myId, type MiniProfile } from '../../lib/api';
 import { openLive } from '../../lib/presence';
@@ -21,7 +23,7 @@ import { MOVE_COST, STEP, baselineDistance, carState, type Move, type MoveKind }
 import { ROAD_PX_PER_M, leadOffset, stepView } from './raceView';
 import { serverNow } from '../../lib/serverClock';
 import { SmokePlume, createEmitter, createSmokePool, observeFrame, smokeDrive, smokeSize, stepSmoke } from './exhaustSmoke';
-import { LiveVideo, useVideoOf } from '../live/LiveVideo';
+import { LiveVideo, useTileCtl, useVideoOf } from '../live/LiveVideo';
 import { bgSource } from '../live/liveBackgrounds';
 import { useLiveBg } from '../live/BgPicker';
 import { subscribeTables } from '../../lib/api';
@@ -194,7 +196,10 @@ export function IncomingGameInvites({ userId }: { userId: string | null }) {
       if (!accept) { await respondInvite(inv.id, false, null); close(); return; }
       let room = hosting;
       let created = null;
-      if (!room) { created = await createLiveRoom(`${gameName(inv.game)} battle`, 'Gaming'); room = created.id; }
+      if (!room) {
+        if (!(await canGoLive().catch(() => true))) { notify('Live access', LIVE_DENIED_MESSAGE); return; }
+        created = await createLiveRoom(`${gameName(inv.game)} battle`, 'Gaming'); room = created.id;
+      }
       const r = await respondInvite(inv.id, true, room);
       close();
       if (r.status !== 'active') return notify('Game unavailable', `This invite is ${r.status}.`);
@@ -424,16 +429,20 @@ const NoticeTicker = memo(function NoticeTicker({ items }: { items: { id: string
   );
 });
 
-/** 1:1 competitor tile: my own tile shows my live camera; the rival shows their picture. */
+/** 1:1 competitor tile. Behaves like a seat: live camera (unless switched off), mute badge, speaking ring, and a tap opens the same seat controls. */
 const Tile = memo(function Tile({ p, uid, me, color, lead }: { p?: MiniProfile; uid: string; me: string; color: string; lead: boolean }) {
   const track = useVideoOf()(uid);
+  const ctl = useTileCtl();
+  const info = ctl.info(uid);
+  const showVideo = !!track && !info?.camOff;
   return (
-    <View style={[st.tile, { borderColor: color }]}>
-      {track ? <LiveVideo track={track} mirror={uid === me} />
+    <Pressable accessibilityLabel={`${nameOf(p)} seat`} onPress={() => ctl.press(uid)} style={[st.tile, { borderColor: info?.speaking && !info.muted ? '#34D399' : color }]}>
+      {showVideo ? <LiveVideo track={track} mirror={uid === me} />
         : p?.avatar_url ? <Image source={{ uri: p.avatar_url }} style={StyleSheet.absoluteFill} resizeMode="cover" />
         : <View style={[StyleSheet.absoluteFill, st.tileEmpty]}><Text style={st.tileInit}>{nameOf(p).slice(0, 1).toUpperCase()}</Text></View>}
+      {info?.muted && <View style={st.tileMute}><Icon name="micOff" size={10} /></View>}
       <View style={st.tileFoot}><Text style={st.tileName} numberOfLines={1}>{lead ? '👑 ' : ''}{nameOf(p)}</Text></View>
-    </View>
+    </Pressable>
   );
 });
 
@@ -662,7 +671,7 @@ const st = StyleSheet.create({
   vsPot: { color: '#FFD700', fontSize: 10, fontWeight: '800' },
   supBar: { flexDirection: 'row', height: 4, borderRadius: 2, overflow: 'hidden', marginTop: 6 },
   arena: { flex: 1, marginTop: 6 },
-  track: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, marginHorizontal: '19%', backgroundColor: 'rgba(40,40,48,0.75)', borderLeftWidth: 3, borderRightWidth: 3, borderColor: '#fff', overflow: 'hidden' },
+  track: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, marginHorizontal: '19%', backgroundColor: '#282830', borderLeftWidth: 3, borderRightWidth: 3, borderColor: '#fff', overflow: 'hidden' },
   dash: { position: 'absolute', top: 0, left: '50%', marginLeft: -2, width: 4, height: 30, backgroundColor: 'rgba(255,255,255,0.7)' },
   lane: { position: 'absolute', top: 0, bottom: 0, width: '50%', alignItems: 'center' },
   car: { position: 'absolute', top: 0, alignItems: 'center', width: 80 },
@@ -710,6 +719,7 @@ const st = StyleSheet.create({
   tile: { width: '31%', aspectRatio: 1, borderRadius: 12, borderWidth: 2, overflow: 'hidden', backgroundColor: '#111' },
   tileEmpty: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#222' },
   tileInit: { color: '#fff', fontSize: 34, fontWeight: '900' },
+  tileMute: { position: 'absolute', right: 4, top: 4, width: 18, height: 18, borderRadius: 9, backgroundColor: '#FF3B30', alignItems: 'center', justifyContent: 'center' },
   tileFoot: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 6, paddingVertical: 3, backgroundColor: 'rgba(0,0,0,0.55)' },
   tileName: { color: '#fff', fontSize: 10, fontWeight: '800' },
   vsMid: { flex: 1, alignItems: 'center', gap: 2, paddingHorizontal: 4 },

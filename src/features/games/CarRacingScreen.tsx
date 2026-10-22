@@ -76,7 +76,7 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
   const start = () => {
     const mins = minutes === 0 ? Math.max(2, parseInt(custom, 10) || 2) : minutes;
     const w = Math.max(0, parseInt(wager, 10) || 0);
-    if (coins !== null && w * 2 > coins) return setNotice('በቂ balance የለም ለዚህ ውርርድ');
+    if (coins !== null && w * 2 > coins) return setNotice('Not enough coins for this stake');
     const s = g.current;
     s.p = [newCar((names[0].trim() || 'PLAYER 1').toUpperCase(), '#06b6d4', '#0284c7'), newCar((names[1].trim() || 'PLAYER 2').toUpperCase(), '#f59e0b', '#d97706')];
     s.p.forEach((c) => { c.y = size.h * 0.65; });

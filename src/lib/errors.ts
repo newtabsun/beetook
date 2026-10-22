@@ -1,5 +1,6 @@
 // Single place that turns any thrown value into a short, user-facing English message.
 import { getNetwork, reportNetIssue } from './network';
+import { LIVE_DENIED_MESSAGE } from './liveRule';
 
 /** True when an error came from connectivity (offline / weak), not from the app or server logic. */
 export function isNetError(e: unknown): boolean {
@@ -28,6 +29,7 @@ export function friendlyError(e: unknown): string {
   const msg = e instanceof Error ? e.message : text;
   if (text && ![MSG_OFFLINE, MSG_WEAK, MSG_GENERIC].includes(msg)) console.warn('[error]', text);
   if (!getNetwork().online) return MSG_OFFLINE;
+  if (/going live needs vip/i.test(text)) return LIVE_DENIED_MESSAGE;
   if (OFFLINE_RE.test(text)) { reportNetIssue(); return MSG_OFFLINE; }
   if (WEAK_RE.test(text)) { reportNetIssue(); return MSG_WEAK; }
   if ([MSG_OFFLINE, MSG_WEAK, MSG_GENERIC].includes(msg)) return msg;
