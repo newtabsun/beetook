@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { AccessToken, RoomServiceClient, TrackSource } from 'npm:livekit-server-sdk@2';
+import { AccessToken, DataPacket_Kind, RoomServiceClient, TrackSource } from 'npm:livekit-server-sdk@2';
 
 const P = 'app_9e1318caf6_';
 const env = (k: string) => (Deno.env.get(k) ?? '').trim();
@@ -54,11 +54,33 @@ Deno.serve(async (req) => {
     if (!/^[0-9a-f-]{36}$/i.test(roomId)) return reply({ error: 'Invalid room' }, 400);
     const svc = new RoomServiceClient(httpUrl(url), key, secret);
 
+    // Ends the live for everybody: DB first (source of truth), then an instant "live_ended" notice, then the room is deleted
+    // (clients that miss the notice still get a ROOM_DELETED disconnect).
+    const closeEverything = async () => {
+      await db.from(`${P}live_rooms`).update({ is_live: false, ended_at: new Date().toISOString() }).eq('id', roomId).eq('is_live', true);
+      await svc.sendData(roomId, new TextEncoder().encode('{}'), DataPacket_Kind.RELIABLE, { topic: 'live_ended' }).catch(() => undefined);
+      await new Promise((res) => setTimeout(res, 400));
+      await svc.deleteRoom(roomId).catch(() => undefined);
+    };
+
     if (body.action === 'end') {
       const { data: r } = await db.from(`${P}live_rooms`).select('host_id').eq('id', roomId).maybeSingle();
       if (!r || r.host_id !== uid) return reply({ error: 'Only the host can end the live' }, 403);
-      await svc.deleteRoom(roomId).catch(() => undefined);
+      await closeEverything();
       return reply({ ok: true });
+    }
+
+    // Host crashed / lost the network: a viewer asks after a grace period; the server re-checks before closing anything.
+    if (body.action === 'reap') {
+      const { data: r } = await db.from(`${P}live_rooms`).select('host_id,is_live,created_at').eq('id', roomId).maybeSingle();
+      if (!r) return reply({ error: 'Live not found' }, 404);
+      if (!r.is_live) return reply({ ok: true, ended: true });
+      if (Date.now() - new Date(r.created_at).getTime() < 60_000) return reply({ ok: true, ended: false });
+      const people = await svc.listParticipants(roomId).catch(() => []);
+      if (!people.some((p) => p.identity === uid)) return reply({ error: 'Not in this live' }, 403);
+      if (people.some((p) => p.identity === r.host_id)) return reply({ ok: true, ended: false });
+      await closeEverything();
+      return reply({ ok: true, ended: true });
     }
 
     const r = await roleOf(db, uid, roomId);

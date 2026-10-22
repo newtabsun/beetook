@@ -375,7 +375,7 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
           }
         } catch (_: Throwable) { } finally { latch.countDown() }
       }
-      return if (latch.await(40, java.util.concurrent.TimeUnit.MILLISECONDS)) out[0] else null
+      return if (latch.await(50, java.util.concurrent.TimeUnit.MILLISECONDS)) out[0] else null
     }
 
     /** Background pre-warm (app start) so the first camera open skips GPUPixel init. */

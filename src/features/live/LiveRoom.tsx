@@ -176,6 +176,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       want.has('gifts') ? fetchRoomGifts(room.id) : null,
     ]);
     if (st) setState(st);
+    else if (want.has('state')) setState((p) => (p ? { ...p, is_live: false } : p)); // row hidden by row security = the live ended
     if (se) setSeats(se);
     if (vw) setViewers(vw);
     if (gf) setGifts(gf);
@@ -267,12 +268,17 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const beautyState = useBeauty();
   const beautyLv = useMemo(() => levelsOf(beautyState), [beautyState]);
   const lk = useLiveKit({
-    roomId: room.id, me: me && (isHost || gate?.paid) ? me : '', canPublish: hasMic, micOn, camOn: camOn && mode === 'video',
-    video: mode === 'video', muted: state?.paused ?? false, beauty: beautyLv,
+    // Once the "Live ended" screen shows, leave LiveKit at once: mic and camera of hosts / seated guests are released.
+    roomId: room.id, me: me && (isHost || gate?.paid) && !summary ? me : '', canPublish: hasMic, micOn, camOn: camOn && mode === 'video',
+    video: mode === 'video', muted: state?.paused ?? false, beauty: beautyLv, hostId: room.host_id,
   });
   const speakingIds = lk.speaking;
   const videoOf = lk.videoOf;
   useEffect(() => { if (lk.error) notify('Live', lk.error); }, [lk.error]);
+  // The host (or the server) closed the LiveKit room: leave through the normal "Live ended" screen at once, no waiting for polling.
+  useEffect(() => { if (lk.ended && !summary) setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) }); }, [lk.ended, summary]);
+  // Connection lost for any other reason: re-read the room so a live that was ended meanwhile is noticed immediately.
+  useEffect(() => { if (lk.dropped) void refresh(['state']).catch(() => undefined); }, [lk.dropped, refresh]);
   // Game start/stop is pushed over the data channel (instant); the DB row stays the source of truth for late joiners.
   useEffect(() => lk.on('game', () => void reloadGame()), [lk, reloadGame]);
   useEffect(() => { if (isHost && roomGame) lk.send('game', { id: roomGame.id, st: roomGame.status }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, roomGame?.id, roomGame?.status, lk.link]);
@@ -377,6 +383,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     try {
       await updateRoom(room.id, { peak_viewers: Math.max(state?.peak_viewers ?? 0, count) });
       await endLiveRoom(room.id);
+      lk.send('live_ended', {}); // instant notice to everyone; the server repeats it and then closes the LiveKit room
       void closeLiveRoom(room.id).catch(() => undefined); // disconnects everybody on LiveKit at once
       setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) });
     } catch (e) { notify('Error', friendlyError(e)); }

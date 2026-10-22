@@ -15,7 +15,7 @@ export function initLiveKit() {
   (require('@livekit/react-native') as { registerGlobals: () => void }).registerGlobals();
 }
 
-async function call<T>(roomId: string, action: 'token' | 'sync' | 'end'): Promise<T> {
+async function call<T>(roomId: string, action: 'token' | 'sync' | 'end' | 'reap'): Promise<T> {
   const { data, error } = await supabase.functions.invoke('livekit-token', { body: { roomId, action } });
   if (error) {
     // functions.invoke hides the JSON body of non-2xx replies in `context`; surface the server message.
@@ -29,5 +29,7 @@ async function call<T>(roomId: string, action: 'token' | 'sync' | 'end'): Promis
 export const fetchLiveToken = (roomId: string) => call<LiveToken>(roomId, 'token');
 /** Re-checks my role on the server and updates my LiveKit permissions in place (seat taken / left) — no reconnect. */
 export const syncLivePermissions = (roomId: string) => call<{ ok: boolean; role: LiveRole }>(roomId, 'sync');
-/** Host: closes the LiveKit room so everybody is disconnected immediately. */
+/** Host: marks the live ended, tells everybody and closes the LiveKit room so all clients are disconnected at once. */
 export const closeLiveRoom = (roomId: string) => call<{ ok: boolean }>(roomId, 'end');
+/** Anyone in the room: asks the server to close a live whose host is gone (crash / lost network) after the grace period. */
+export const reapLive = (roomId: string) => call<{ ok: boolean; ended: boolean }>(roomId, 'reap');

@@ -16,13 +16,17 @@ class LiveBeautyProcessor(private val ctx: Context) : VideoFrameProcessor {
     if (GpuPixelCameraView.liveS <= 0f && GpuPixelCameraView.liveW <= 0f) return null
     val i420 = try { frame.buffer.toI420() } catch (_: Throwable) { null } ?: return null
     try {
-      val w = i420.width; val h = i420.height
+      // Per-pixel CPU conversion must fit the 40 ms budget on mid-range phones, otherwise every frame falls back to the raw
+      // camera ("beauty does nothing"). Wide frames are processed at half size (stride 2): ~4x fewer pixels, still 480p+.
+      val sx = if (i420.width >= 800) 2 else 1
+      val w = (i420.width / sx) and 1.inv(); val h = (i420.height / sx) and 1.inv()
       val rgba = ByteArray(w * h * 4)
       val y = i420.dataY; val u = i420.dataU; val v = i420.dataV
       for (j in 0 until h) for (i in 0 until w) {
-        val yy = (y.get(j * i420.strideY + i).toInt() and 0xFF) - 16
-        val uu = (u.get((j shr 1) * i420.strideU + (i shr 1)).toInt() and 0xFF) - 128
-        val vv = (v.get((j shr 1) * i420.strideV + (i shr 1)).toInt() and 0xFF) - 128
+        val sj = j * sx; val si = i * sx
+        val yy = (y.get(sj * i420.strideY + si).toInt() and 0xFF) - 16
+        val uu = (u.get((sj shr 1) * i420.strideU + (si shr 1)).toInt() and 0xFF) - 128
+        val vv = (v.get((sj shr 1) * i420.strideV + (si shr 1)).toInt() and 0xFF) - 128
         val c = 298 * yy
         val o = (j * w + i) * 4
         rgba[o] = clamp((c + 409 * vv + 128) shr 8).toByte()

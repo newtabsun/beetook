@@ -889,8 +889,9 @@ export interface LiveRoomState {
  *  `hidden` means the host took it off the live screen but it stays saved in Live settings. Old text-only rows stay valid. */
 export interface LiveSticker { id: number; kind?: 'text' | 'image'; text: string; bg?: number; url?: string; x: number; y: number; s?: number; hidden?: boolean }
 export type MiniProfile = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'> & { links?: Record<string, string> | null };
-export async function fetchRoomState(roomId: string): Promise<LiveRoomState> {
-  return must(await supabase.from(T.live).select('*').eq('id', roomId).single()) as LiveRoomState;
+/** Row security hides an ended live from everybody but its host, so `null` for a viewer means "this live has ended". */
+export async function fetchRoomState(roomId: string): Promise<LiveRoomState | null> {
+  return must(await supabase.from(T.live).select('*').eq('id', roomId).maybeSingle()) as LiveRoomState | null;
 }
 export async function updateRoom(roomId: string, patch: Partial<LiveRoomState>) {
   const res = await supabase.from(T.live).update(patch).eq('id', roomId);
