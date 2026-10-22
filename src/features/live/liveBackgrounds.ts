@@ -1,4 +1,4 @@
-// Generated: bundled live backgrounds (720px WebP) + 96px picker thumbs.
+// Generated: bundled live backgrounds (max 720px WebP) + 96px picker thumbs.
 export const LIVE_BGS: { key: string; full: number; thumb: number }[] = [
   { key: 'bg1', full: require('../../../assets/live-bg/bg1.webp'), thumb: require('../../../assets/live-bg/t1.webp') },
   { key: 'bg2', full: require('../../../assets/live-bg/bg2.webp'), thumb: require('../../../assets/live-bg/t2.webp') },
@@ -22,37 +22,6 @@ export const LIVE_BGS: { key: string; full: number; thumb: number }[] = [
   { key: 'bg20', full: require('../../../assets/live-bg/bg20.webp'), thumb: require('../../../assets/live-bg/t20.webp') },
   { key: 'bg21', full: require('../../../assets/live-bg/bg21.webp'), thumb: require('../../../assets/live-bg/t21.webp') },
   { key: 'bg22', full: require('../../../assets/live-bg/bg22.webp'), thumb: require('../../../assets/live-bg/t22.webp') },
-  { key: 'bg23', full: require('../../../assets/live-bg/bg23.webp'), thumb: require('../../../assets/live-bg/t23.webp') },
-  { key: 'bg24', full: require('../../../assets/live-bg/bg24.webp'), thumb: require('../../../assets/live-bg/t24.webp') },
-  { key: 'bg25', full: require('../../../assets/live-bg/bg25.webp'), thumb: require('../../../assets/live-bg/t25.webp') },
-  { key: 'bg26', full: require('../../../assets/live-bg/bg26.webp'), thumb: require('../../../assets/live-bg/t26.webp') },
-  { key: 'bg27', full: require('../../../assets/live-bg/bg27.webp'), thumb: require('../../../assets/live-bg/t27.webp') },
-  { key: 'bg28', full: require('../../../assets/live-bg/bg28.webp'), thumb: require('../../../assets/live-bg/t28.webp') },
-  { key: 'bg29', full: require('../../../assets/live-bg/bg29.webp'), thumb: require('../../../assets/live-bg/t29.webp') },
-  { key: 'bg30', full: require('../../../assets/live-bg/bg30.webp'), thumb: require('../../../assets/live-bg/t30.webp') },
-  { key: 'bg31', full: require('../../../assets/live-bg/bg31.webp'), thumb: require('../../../assets/live-bg/t31.webp') },
-  { key: 'bg32', full: require('../../../assets/live-bg/bg32.webp'), thumb: require('../../../assets/live-bg/t32.webp') },
-  { key: 'bg33', full: require('../../../assets/live-bg/bg33.webp'), thumb: require('../../../assets/live-bg/t33.webp') },
-  { key: 'bg34', full: require('../../../assets/live-bg/bg34.webp'), thumb: require('../../../assets/live-bg/t34.webp') },
-  { key: 'bg35', full: require('../../../assets/live-bg/bg35.webp'), thumb: require('../../../assets/live-bg/t35.webp') },
-  { key: 'bg36', full: require('../../../assets/live-bg/bg36.webp'), thumb: require('../../../assets/live-bg/t36.webp') },
-  { key: 'bg37', full: require('../../../assets/live-bg/bg37.webp'), thumb: require('../../../assets/live-bg/t37.webp') },
-  { key: 'bg38', full: require('../../../assets/live-bg/bg38.webp'), thumb: require('../../../assets/live-bg/t38.webp') },
-  { key: 'bg39', full: require('../../../assets/live-bg/bg39.webp'), thumb: require('../../../assets/live-bg/t39.webp') },
-  { key: 'bg40', full: require('../../../assets/live-bg/bg40.webp'), thumb: require('../../../assets/live-bg/t40.webp') },
-  { key: 'bg41', full: require('../../../assets/live-bg/bg41.webp'), thumb: require('../../../assets/live-bg/t41.webp') },
-  { key: 'bg42', full: require('../../../assets/live-bg/bg42.webp'), thumb: require('../../../assets/live-bg/t42.webp') },
-  { key: 'bg43', full: require('../../../assets/live-bg/bg43.webp'), thumb: require('../../../assets/live-bg/t43.webp') },
-  { key: 'bg44', full: require('../../../assets/live-bg/bg44.webp'), thumb: require('../../../assets/live-bg/t44.webp') },
-  { key: 'bg45', full: require('../../../assets/live-bg/bg45.webp'), thumb: require('../../../assets/live-bg/t45.webp') },
-  { key: 'bg46', full: require('../../../assets/live-bg/bg46.webp'), thumb: require('../../../assets/live-bg/t46.webp') },
-  { key: 'bg47', full: require('../../../assets/live-bg/bg47.webp'), thumb: require('../../../assets/live-bg/t47.webp') },
-  { key: 'bg48', full: require('../../../assets/live-bg/bg48.webp'), thumb: require('../../../assets/live-bg/t48.webp') },
-  { key: 'bg49', full: require('../../../assets/live-bg/bg49.webp'), thumb: require('../../../assets/live-bg/t49.webp') },
-  { key: 'bg50', full: require('../../../assets/live-bg/bg50.webp'), thumb: require('../../../assets/live-bg/t50.webp') },
-  { key: 'bg51', full: require('../../../assets/live-bg/bg51.webp'), thumb: require('../../../assets/live-bg/t51.webp') },
-  { key: 'bg52', full: require('../../../assets/live-bg/bg52.webp'), thumb: require('../../../assets/live-bg/t52.webp') },
-  { key: 'bg53', full: require('../../../assets/live-bg/bg53.webp'), thumb: require('../../../assets/live-bg/t53.webp') },
 ];
 const MAP = new Map(LIVE_BGS.map((b) => [b.key, b.full]));
 export const bgSource = (key?: string | null) => (key ? MAP.get(key) : undefined);

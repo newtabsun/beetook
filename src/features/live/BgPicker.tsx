@@ -1,12 +1,17 @@
 import { memo, useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { LIVE_BGS } from './liveBackgrounds';
+import { LIVE_BGS, bgSource } from './liveBackgrounds';
 
 const KEY = 'live_bg_v1';
 let current: string | null = null;
 const subs = new Set<() => void>();
-void AsyncStorage.getItem(KEY).then((v) => { current = v || null; subs.forEach((f) => f()); }).catch(() => undefined);
+// A saved choice that no longer exists in the bundled set (older, removed backgrounds) is dropped.
+void AsyncStorage.getItem(KEY).then((v) => {
+  current = v && bgSource(v) != null ? v : null;
+  if (v && current === null) void AsyncStorage.removeItem(KEY).catch(() => undefined);
+  subs.forEach((f) => f());
+}).catch(() => undefined);
 
 /** Persisted live background choice (kept until the user changes it). */
 export function setLiveBg(k: string | null) {
