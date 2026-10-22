@@ -30,19 +30,10 @@ import { colors } from '../../theme';
 import { useKeyboardHeight } from '../../components/KeyboardInset';
 import { GameInviteSheet, LiveGameStage } from '../games/LiveGame';
 import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '../../lib/games';
-import { useCameraPermissions } from 'expo-camera';
-import { BeautyCamera } from '../../../modules/gpupixel-camera';
 import { levelsOf, useBeauty } from '../../lib/beautyStore';
-import { useSpeaking } from './useSpeaking';
-
-/** Host's live camera preview for fullscreen video lives. */
-function HostCamera() {
-  const [perm, request] = useCameraPermissions();
-  useEffect(() => { if (perm && !perm.granted && perm.canAskAgain) void request(); }, [perm, request]);
-  const levels = levelsOf(useBeauty());
-  if (!perm?.granted) return null;
-  return <BeautyCamera style={StyleSheet.absoluteFill} facing="front" torch={false} levels={levels} />;
-}
+import { closeLiveRoom } from '../../lib/livekit';
+import { useLiveKit } from './useLiveKit';
+import { LiveVideo, VideoOfContext } from './LiveVideo';
 
 const OR = colors.primary;
 const RED = '#FF3B30';
@@ -154,7 +145,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const [hearts, setHearts] = useState<{ id: number; x: number; y: number }[]>([]);
   const [liked, setLiked] = useState(false);
   const [inviteGame, setInviteGame] = useState<string | null>(null);
-  const { game: roomGame, dismiss: dismissGame } = useRoomGame(room.id);
+  const { game: roomGame, dismiss: dismissGame, reload: reloadGame } = useRoomGame(room.id);
   const inGame = !!roomGame && (roomGame.status === 'active' || roomGame.status === 'finished');
   const forfeitRef = useRef<(() => void) | null>(null);
   const [gate, setGate] = useState<{ fee: number; paid: boolean } | null>(null);
@@ -272,7 +263,19 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const hasMic = isHost || onSeat;
   const micOn = onSeat ? !seats[mySeat].muted : true;
   const camOn = onSeat ? !seats[mySeat].cam_off : true;
-  const speakingIds = useSpeaking(room.id, me, hasMic && micOn && !(state?.paused ?? false));
+  // LiveKit carries all audio + video + speaking state; Supabase keeps seats, chat, gifts and game state.
+  const beautyState = useBeauty();
+  const beautyLv = useMemo(() => levelsOf(beautyState), [beautyState]);
+  const lk = useLiveKit({
+    roomId: room.id, me: me && (isHost || gate?.paid) ? me : '', canPublish: hasMic, micOn, camOn: camOn && mode === 'video',
+    video: mode === 'video', muted: state?.paused ?? false, beauty: beautyLv,
+  });
+  const speakingIds = lk.speaking;
+  const videoOf = lk.videoOf;
+  useEffect(() => { if (lk.error) notify('Live', lk.error); }, [lk.error]);
+  // Game start/stop is pushed over the data channel (instant); the DB row stays the source of truth for late joiners.
+  useEffect(() => lk.on('game', () => void reloadGame()), [lk, reloadGame]);
+  useEffect(() => { if (isHost && roomGame) lk.send('game', { id: roomGame.id, st: roomGame.status }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, roomGame?.id, roomGame?.status, lk.link]);
   const comments = state?.allow_comments ?? true;
   const giftsOn = state?.allow_gifts ?? true;
   const paused = state?.paused ?? false;
@@ -374,6 +377,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     try {
       await updateRoom(room.id, { peak_viewers: Math.max(state?.peak_viewers ?? 0, count) });
       await endLiveRoom(room.id);
+      void closeLiveRoom(room.id).catch(() => undefined); // disconnects everybody on LiveKit at once
       setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) });
     } catch (e) { notify('Error', friendlyError(e)); }
   };
@@ -418,12 +422,12 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         style={[s.seat, { overflow: 'hidden' }, o.tall ? { flex: 1 } : { aspectRatio: 1 }, x.user_id ? s.seatOn : s.seatEmpty, moveFrom === idx && { borderColor: '#34D399', borderWidth: 2 }]}>
         {x.user_id ? (
           <>
-            {isMe && mode === 'video' && !x.cam_off ? <HostCamera /> : null}
+            {mode === 'video' && !x.cam_off ? <LiveVideo track={videoOf(x.user_id)} mirror={isMe} /> : null}
             <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
             <View testID={`seat-gifts-${idx}`} style={[s.pill, { position: 'absolute', right: 4, top: idx === 0 ? 20 : 4, zIndex: 5 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
-            <View style={isMe && mode === 'video' && !x.cam_off ? { position: 'absolute', right: 4, bottom: 26 } : undefined}>
-              {!(isMe && mode === 'video' && !x.cam_off) && <Avatar p={u} size={o.big ? 56 : 36} speaking={!x.muted && speakingIds.has(x.user_id)} />}
+            <View style={mode === 'video' && !x.cam_off && !!videoOf(x.user_id) ? { position: 'absolute', right: 4, bottom: 26 } : undefined}>
+              {!(mode === 'video' && !x.cam_off && !!videoOf(x.user_id)) && <Avatar p={u} size={o.big ? 56 : 36} speaking={!x.muted && speakingIds.has(x.user_id)} />}
               {x.muted && <View style={[s.dot, { right: -2, backgroundColor: RED }]}><Icon name="micOff" size={10} /></View>}
             </View>
             <View style={s.seatFoot}>
@@ -615,7 +619,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           <Image source={bgSource(bgKey)} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />
         </View>
       )}
-      {mode === 'video' && !seated && isHost && !inGame ? <HostCamera /> : room.cover_url && mode === 'video' && !seated ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
+      {mode === 'video' && !seated && !inGame && videoOf(room.host_id) ? <LiveVideo track={videoOf(room.host_id)} mirror={isHost} />
+        : room.cover_url && mode === 'video' && !seated && !isHost ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike}>
         {hearts.map((h) => <Text key={h.id} style={[s.heart, { left: h.x - 12, top: h.y - 12 }]}>❤️</Text>)}
@@ -672,7 +677,11 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 }}><Text style={[s.hostN, { fontSize: 14 }]}>{hostName}</Text><VipTag id={host?.id} /></View>
         </View>
       ) : null}
-      {inGame && roomGame && <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />}
+      {inGame && roomGame && (
+        <VideoOfContext.Provider value={videoOf}>
+          <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />
+        </VideoOfContext.Provider>
+      )}
       {!seated && !inGame && (state?.fs_split
         ? <>{col(fsGuests.filter((_, k) => k % 2 === 1), 'left')}{col(fsGuests.filter((_, k) => k % 2 === 0), 'right')}</>
         : col(fsGuests, 'right'))}

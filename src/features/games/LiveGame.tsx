@@ -21,7 +21,7 @@ import { MOVE_COST, STEP, baselineDistance, carState, type Move, type MoveKind }
 import { ROAD_PX_PER_M, leadOffset, stepView } from './raceView';
 import { serverNow } from '../../lib/serverClock';
 import { SmokePlume, createEmitter, createSmokePool, observeFrame, smokeDrive, smokeSize, stepSmoke } from './exhaustSmoke';
-import { HostCamera } from '../live/HostCamera';
+import { LiveVideo, useVideoOf } from '../live/LiveVideo';
 import { bgSource } from '../live/liveBackgrounds';
 import { useLiveBg } from '../live/BgPicker';
 import { subscribeTables } from '../../lib/api';
@@ -426,9 +426,10 @@ const NoticeTicker = memo(function NoticeTicker({ items }: { items: { id: string
 
 /** 1:1 competitor tile: my own tile shows my live camera; the rival shows their picture. */
 const Tile = memo(function Tile({ p, uid, me, color, lead }: { p?: MiniProfile; uid: string; me: string; color: string; lead: boolean }) {
+  const track = useVideoOf()(uid);
   return (
     <View style={[st.tile, { borderColor: color }]}>
-      {uid === me ? <HostCamera />
+      {track ? <LiveVideo track={track} mirror={uid === me} />
         : p?.avatar_url ? <Image source={{ uri: p.avatar_url }} style={StyleSheet.absoluteFill} resizeMode="cover" />
         : <View style={[StyleSheet.absoluteFill, st.tileEmpty]}><Text style={st.tileInit}>{nameOf(p).slice(0, 1).toUpperCase()}</Text></View>}
       <View style={st.tileFoot}><Text style={st.tileName} numberOfLines={1}>{lead ? '👑 ' : ''}{nameOf(p)}</Text></View>

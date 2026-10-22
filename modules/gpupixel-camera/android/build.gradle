@@ -11,5 +11,7 @@ android {
 dependencies {
   // Java API only; the AAR (native .so + assets) is added to :app by plugin/withGpuPixel.js.
   compileOnly files('libs/gpupixel-classes.jar')
+  // LiveKit WebRTC (frame-processor API + livekit.org.webrtc); provided at runtime by the app.
+  compileOnly project(':livekit_react-native-webrtc')
   implementation 'androidx.core:core-ktx:1.13.1'
 }

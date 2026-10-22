@@ -2,7 +2,7 @@
 // The only camera. Errors → silent restart ×3, then a Retry button.
 import { forwardRef, useImperativeHandle, useRef, useState, type ComponentType } from 'react';
 import { Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
-import { requireNativeViewManager } from 'expo-modules-core';
+import { requireNativeModule, requireNativeViewManager } from 'expo-modules-core';
 import type { BeautyLevels, BeautyCameraHandle } from './types';
 
 export type { BeautyLevels, BeautyCameraHandle } from './types';
@@ -17,6 +17,14 @@ type NativeRef = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let Native: ComponentType<any> | null = null;
 try { Native = requireNativeViewManager('GpuPixelCamera'); } catch { Native = null; }
+
+// LiveKit bridge: the native module owns the beauty levels; the camera track gets the "gpupixel-beauty" frame effect.
+let NativeMod: { setLiveBeauty(s: number, w: number): void } | null = null;
+try { NativeMod = requireNativeModule('GpuPixelCamera'); } catch { NativeMod = null; }
+export function setLiveBeauty(l: BeautyLevels) { try { NativeMod?.setLiveBeauty(l.smoothing, l.whitening); } catch { /* beauty is optional */ } }
+export function attachLiveBeauty(track: unknown) {
+  try { (track as { _setVideoEffect?: (n: string) => void })._setVideoEffect?.('gpupixel-beauty'); } catch { /* raw camera is used */ }
+}
 
 export interface BeautyCameraProps extends ViewProps { facing: 'front' | 'back'; torch: boolean; levels: BeautyLevels }
 
