@@ -38,6 +38,17 @@ async function ios(video: boolean): Promise<boolean> {
   return cam.granted && mic.granted;
 }
 
+/** Check only (never shows a dialog): used inside the live room, where asking would pause the activity mid-stream. */
+export async function hasLivePermissions(video: boolean): Promise<boolean> {
+  if (Platform.OS !== 'android') return true; // web / iOS: granted on the Go Live screen; the browser keeps the grant
+  try {
+    const P = PermissionsAndroid.PERMISSIONS;
+    const mic = await PermissionsAndroid.check(P.RECORD_AUDIO);
+    const cam = video ? await PermissionsAndroid.check(P.CAMERA) : true;
+    return mic && cam;
+  } catch { return false; }
+}
+
 /** Camera (video lives) + microphone granted? Asks for whatever is missing. `quiet` skips the "Open Settings" card. */
 export async function ensureLivePermissions(video: boolean, opts: { quiet?: boolean } = {}): Promise<boolean> {
   let ok = false;

@@ -22,8 +22,11 @@ try { Native = requireNativeViewManager('GpuPixelCamera'); } catch { Native = nu
 let NativeMod: { setLiveBeauty(s: number, w: number): void } | null = null;
 try { NativeMod = requireNativeModule('GpuPixelCamera'); } catch { NativeMod = null; }
 export function setLiveBeauty(l: BeautyLevels) { try { NativeMod?.setLiveBeauty(l.smoothing, l.whitening); } catch { /* beauty is optional */ } }
-export function attachLiveBeauty(track: unknown) {
-  try { (track as { _setVideoEffect?: (n: string) => void })._setVideoEffect?.('gpupixel-beauty'); } catch { /* raw camera is used */ }
+/** on: the GPUPixel frame effect is inserted into the camera track; off: no processor at all (raw WebRTC camera). */
+export function attachLiveBeauty(track: unknown, on = true) {
+  try {
+    (track as { _setVideoEffects?: (n: string[] | null) => void })._setVideoEffects?.(on ? ['gpupixel-beauty'] : null);
+  } catch { /* raw camera is used */ }
 }
 
 export interface BeautyCameraProps extends ViewProps { facing: 'front' | 'back'; torch: boolean; levels: BeautyLevels }

@@ -30,8 +30,11 @@ import { colors } from '../../theme';
 import { useKeyboardHeight } from '../../components/KeyboardInset';
 import { GameInviteSheet, LiveGameStage } from '../games/LiveGame';
 import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '../../lib/games';
-import { isBeautyOn, levelsOf, toggleBeauty, useBeauty } from '../../lib/beautyStore';
+import { NO_BEAUTY, levelsOf, toggleBeauty, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
 import { ensureLivePermissions } from '../../lib/livePermissions';
+import { BUILD_TAG } from '../../lib/buildTag';
+import { Component } from 'react';
+import { BackHandler } from 'react-native';
 import { closeLiveRoom } from '../../lib/livekit';
 import { useLiveKit } from './useLiveKit';
 import { usePeerVideo } from './usePeerVideo';
@@ -135,7 +138,28 @@ const ChatRow = memo(function ChatRow({ m, p, mine }: { m: LiveEvent; p?: MiniPr
   );
 });
 
-export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
+/** A render error inside the live room never leaves a frozen black screen: it shows the error and a working Close button. */
+class LiveBoundary extends Component<{ onClose: () => void; children: ReactNode }, { msg: string | null }> {
+  state = { msg: null as string | null };
+  static getDerivedStateFromError(e: unknown) { return { msg: e instanceof Error ? e.message : String(e) }; }
+  render() {
+    if (!this.state.msg) return this.props.children;
+    return (
+      <View style={[s.root, { alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 }]}>
+        <Text style={[s.h, { fontSize: 18 }]}>Live could not be shown</Text>
+        <Text style={[s.muted, { textAlign: 'center' }]}>{this.state.msg}</Text>
+        <Pressable onPress={this.props.onClose} style={[s.btn, { backgroundColor: OR, alignSelf: 'stretch', flex: 0, height: 48 }]}><Text style={[s.btnW, { color: '#000' }]}>Close</Text></Pressable>
+        <Text style={s.rowS}>{BUILD_TAG}</Text>
+      </View>
+    );
+  }
+}
+
+export function LiveRoomView(p: { room: LiveRoom; onClose: () => void }) {
+  return <LiveBoundary onClose={p.onClose}><LiveRoomInner {...p} /></LiveBoundary>;
+}
+
+function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
   const [me, setMe] = useState('');
   const isHost = !!me && me === room.host_id;
   const seated = room.layout === 'seats' || room.layout === 'seats2' || room.layout === 'seats3';
@@ -297,8 +321,9 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   const camOn = onSeat ? !seats[mySeat].cam_off : true;
   // LiveKit carries all audio + video + speaking state; Supabase keeps seats, chat, gifts and game state.
   const beautyState = useBeauty();
-  const beautyLv = useMemo(() => levelsOf(beautyState), [beautyState]);
-  const beautyOn = isBeautyOn(beautyLv);
+  // Beauty OFF (default) = NO_BEAUTY: the raw LiveKit camera is published and no frame processor is attached at all.
+  const beautyOn = useLiveBeautyOn();
+  const beautyLv = useMemo(() => (beautyOn ? levelsOf(beautyState) : NO_BEAUTY), [beautyOn, beautyState]);
   const lk = useLiveKit({
     // Once the "Live ended" screen shows, leave LiveKit at once: mic and camera of hosts / seated guests are released.
     roomId: room.id, me: me && (isHost || gate?.paid) && !summary ? me : '', canPublish: hasMic, micOn, camOn: camOn && mode === 'video',
@@ -473,6 +498,19 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     void finishLive(room.id, Math.max(state?.peak_viewers ?? 0, count));
   };
   useEffect(() => { if (!isHost) return; setHostingRoom(room.id); return () => setHostingRoom(null); }, [isHost, room.id]);
+  // Android hardware back: host → "End this live?", everyone else leaves. Always works, even while the camera is starting.
+  const backRef = useRef<() => void>(() => undefined);
+  backRef.current = () => {
+    if (summary) { onClose(); return; }
+    if (sheet) { setSheet(null); return; }
+    if (isHost) confirm('End this live?', 'Everyone in the room will be disconnected.', 'End live', () => endLive());
+    else leave();
+  };
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { backRef.current(); return true; });
+    return () => sub.remove();
+  }, []);
   useEffect(() => { if (!me || isHost) return; void liveJoin(room.id, false).then(setGate).catch(() => setGate({ fee: 0, paid: true })); }, [me, isHost, room.id]);
   useEffect(() => { if (summary && isHost) void liveEarnings(room.id).then(setEarn).catch(() => undefined); }, [summary, isHost, room.id]);
   const payJoin = async () => { setPaying(true); try { setGate(await liveJoin(room.id, true)); } catch (e) { notify('Could not join', friendlyError(e)); } finally { setPaying(false); } };
@@ -712,8 +750,16 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       )}
       {mode === 'video' && !seated && !inGame && videoOf(room.host_id) ? <LiveVideo track={videoOf(room.host_id)} mirror={isHost} />
         : room.cover_url && mode === 'video' && !seated && !isHost ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike} />
+      {hasMic && mode === 'video' && camOn && lk.camStatus !== 'on' && (
+        <View pointerEvents="none" style={{ position: 'absolute', top: '42%', left: 24, right: 24, alignItems: 'center' }}>
+          <Text style={[s.rowS, { textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 }]}>
+            {lk.camStatus === 'error' ? (lk.error || 'Camera could not start') : lk.link !== 'connected' ? `Connecting… (${lk.link})` : 'Starting camera…'}
+          </Text>
+        </View>
+      )}
+      <Text pointerEvents="none" style={{ position: 'absolute', left: 6, bottom: 2, fontSize: 8, color: 'rgba(255,255,255,0.35)' }}>{BUILD_TAG}</Text>
       <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />
 
       {/* top bar */}
@@ -903,7 +949,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         {!kbd && (<View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           <Action icon="comment" label="Comments" active={composer} onPress={() => { setComposer((c) => !c); setPanel(null); }} />
           {hasMic && <Action icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mute microphone' : 'Unmute microphone'} danger={!micOn} onPress={() => (onSeat ? setMyMic(!micOn) : notify('Microphone'))} />}
-          {hasMic && mode === 'video' && camOn && <Action icon="sparkles" label={beautyOn ? 'Beauty off' : 'Beauty on'} active={beautyOn} onPress={() => { toggleBeauty(); notify(beautyOn ? 'Beauty off' : 'Beauty on'); }} />}
+          {hasMic && mode === 'video' && camOn && <Action icon="sparkles" label={beautyOn ? 'Beauty off' : 'Beauty on'} active={beautyOn} onPress={() => { toggleBeauty(); notify(beautyOn ? 'Beauty off · normal camera' : 'Beauty on'); }} />}
           {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
           <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />
           {isHost && <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />}

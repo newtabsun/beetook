@@ -47,20 +47,24 @@ export const commitCustom = (custom: BeautyLevels) => save({ ...state, custom })
 export const levelsOf = (s: BeautyState): BeautyLevels => PRESETS.find((p) => p.id === s.preset)?.levels ?? s.custom;
 export const isBeautyOn = (l: BeautyLevels) => l.smoothing > 0 || l.whitening > 0;
 
-// Live room on/off switch: "off" = None, "on" = the last look that was on (Natural the first time). Persisted per device.
-const LAST_KEY = 'bee.beauty.last';
-let lastOn = 'natural';
-void AsyncStorage.getItem(LAST_KEY).then((v) => { if (v && PRESETS.some((p) => p.id === v)) lastOn = v; }).catch(() => undefined);
-export function toggleBeauty() {
-  if (isBeautyOn(levelsOf(state))) {
-    lastOn = state.preset;
-    void AsyncStorage.setItem(LAST_KEY, lastOn).catch(() => undefined);
-    save({ ...state, preset: 'none' });
-    return;
-  }
-  const next = { ...state, preset: lastOn };
-  save(isBeautyOn(levelsOf(next)) ? next : { ...state, preset: 'natural' });
+// Live beauty master switch, separate from the camera look: OFF by default. While OFF the live publishes the raw LiveKit
+// camera and no beauty / frame-processor code runs at all. Persisted per device.
+const LIVE_KEY = 'bee.beauty.live';
+let liveOn = false;
+const liveSubs = new Set<() => void>();
+void AsyncStorage.getItem(LIVE_KEY).then((v) => { if (v === '1') { liveOn = true; liveSubs.forEach((f) => f()); } }).catch(() => undefined);
+export function setLiveBeautyOn(on: boolean) {
+  liveOn = on;
+  // Switching on with the look set to "None" would do nothing visible: use Natural.
+  if (on && !isBeautyOn(levelsOf(state))) save({ ...state, preset: 'natural' });
+  liveSubs.forEach((f) => f());
+  void AsyncStorage.setItem(LIVE_KEY, on ? '1' : '0').catch(() => undefined);
 }
+export const toggleBeauty = () => setLiveBeautyOn(!liveOn);
+export function useLiveBeautyOn(): boolean {
+  return useSyncExternalStore((f) => { liveSubs.add(f); return () => liveSubs.delete(f); }, () => liveOn, () => liveOn);
+}
+export const NO_BEAUTY: BeautyLevels = { smoothing: 0, whitening: 0 };
 
 export function useBeauty(): BeautyState {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state, () => state);

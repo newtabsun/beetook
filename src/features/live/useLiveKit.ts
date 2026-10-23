@@ -10,6 +10,7 @@ import { fetchLiveToken, initLiveKit, reapLive, syncLivePermissions } from '../.
 import { attachLiveBeauty, setLiveBeauty, type BeautyLevels } from '../../../modules/gpupixel-camera';
 import { useAppActive } from '../../lib/appActive';
 import { WebBeautyProcessor } from './webBeautyProcessor';
+import { hasLivePermissions } from '../../lib/livePermissions';
 
 export type LiveLink = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 type DataCb = (from: string, msg: Record<string, unknown>) => void;
@@ -81,7 +82,8 @@ export function useLiveKit(o: Opts) {
   const [ended, setEnded] = useState(false);     // the host (or the server) closed the live
   const [dropped, setDropped] = useState(0);      // connection lost for another reason: the screen re-checks the DB state
   const [permRev, setPermRev] = useState(0);      // the server moved my publish permission (seat taken / left): publish state re-runs
-  const fxTracks = useRef(new WeakSet<object>()); // native beauty effect is attached once per camera track
+  const fxTracks = useRef(new WeakMap<object, boolean>()); // native beauty effect state per camera track
+  const [camStatus, setCamStatus] = useState<'off' | 'starting' | 'on' | 'error'>('off');
   const videoPaused = useRef(false);
   const listeners = useRef<Record<string, Set<DataCb>>>({});
   const pub = useRef(canPublish); pub.current = canPublish;
@@ -198,11 +200,22 @@ export function useLiveKit(o: Opts) {
       else if (on) webBeauty.current?.setLevels(lv);
     }).catch((e) => { console.warn('beauty processor', e); }); // beauty is optional: on failure the raw camera keeps publishing
   }, [room]);
+  // Native: the GPUPixel frame processor is attached only while beauty is ON and fully removed when OFF (raw camera, zero cost).
+  const applyNativeBeauty = useCallback(() => {
+    if (IS_WEB) return;
+    const track = room?.localParticipant.getTrackPublication(Track.Source.Camera)?.videoTrack;
+    const mst = track?.mediaStreamTrack;
+    if (!track || !mst) return;
+    const on = beautyRef.current.smoothing > 0 || beautyRef.current.whitening > 0;
+    if (fxTracks.current.get(track) === on) return;
+    fxTracks.current.set(track, on);
+    attachLiveBeauty(mst, on);
+  }, [room]);
   useEffect(() => {
     beautyRef.current = beauty;
     setLiveBeauty(beauty); // native: the frame effect reads these levels (0/0 = untouched frames)
-    if (IS_WEB) applyWebBeauty();
-  }, [beauty, applyWebBeauty]);
+    if (IS_WEB) applyWebBeauty(); else applyNativeBeauty();
+  }, [beauty, applyWebBeauty, applyNativeBeauty]);
 
   // Publish state follows the UI state; when publishing stops the hardware is released (battery + privacy).
   useEffect(() => {
@@ -210,16 +223,25 @@ export function useLiveKit(o: Opts) {
     const lp = room.localParticipant;
     const wantMic = canPublish && micOn && !muted;
     const wantCam = canPublish && video && camOn && !muted && appActive;
-    const t = setTimeout(() => { // small delay: the server-side permission update must land before publishing
-      void lp.setMicrophoneEnabled(wantMic).catch((e) => setError(wantMic ? `Microphone: ${(e as Error).message}` : ''));
-      void lp.setCameraEnabled(wantCam).then((p) => {
+    let cancelled = false;
+    const lim = <T,>(p: Promise<T>, what: string) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`${what} did not start (timeout)`)), 10_000))]);
+    const t = setTimeout(() => { void (async () => { // small delay: the server-side permission update must land before publishing
+      // Never trigger an Android permission dialog inside the room (it pauses the activity → black camera): check only.
+      if ((wantMic || wantCam) && !(await hasLivePermissions(wantCam))) {
+        if (!cancelled) { setCamStatus('error'); setError('Camera / microphone permission is off. Allow it in Settings, then start the live again.'); }
+        return;
+      }
+      if (cancelled) return;
+      void lim(lp.setMicrophoneEnabled(wantMic), 'Microphone').catch((e) => setError(wantMic ? `Microphone: ${(e as Error).message}` : ''));
+      if (wantCam) setCamStatus('starting');
+      void lim(lp.setCameraEnabled(wantCam), 'Camera').then((p) => {
+        setCamStatus(wantCam ? (p?.track ? 'on' : 'error') : 'off');
         if (!p?.track) return;
-        if (IS_WEB) applyWebBeauty();
-        else if (p.track.mediaStreamTrack && !fxTracks.current.has(p.track)) { fxTracks.current.add(p.track); attachLiveBeauty(p.track.mediaStreamTrack); }
-      }).catch((e) => setError(wantCam ? `Camera: ${(e as Error).message}` : ''));
-    }, canPublish ? 350 : 0);
-    return () => clearTimeout(t);
-  }, [room, link, canPublish, micOn, camOn, video, muted, appActive, applyWebBeauty, permRev]);
+        if (IS_WEB) applyWebBeauty(); else applyNativeBeauty();
+      }).catch((e) => { if (wantCam) { setCamStatus('error'); setError(`Camera: ${(e as Error).message}`); } });
+    })(); }, canPublish ? 350 : 0);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [room, link, canPublish, micOn, camOn, video, muted, appActive, applyWebBeauty, permRev]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Backgrounded app / hidden tab: stop pulling video (audio keeps flowing). Signals only on real changes, never per re-render.
   useEffect(() => {
@@ -248,5 +270,5 @@ export function useLiveKit(o: Opts) {
   }, []);
 
   const count = useMemo(() => (room ? room.numParticipants : 0), [room, rev]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped };
+  return { room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus };
 }

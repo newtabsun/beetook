@@ -13,7 +13,8 @@ import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
 import { BeautyCamera, type BeautyCameraHandle } from '../../../modules/gpupixel-camera';
 import { BeautyPanel } from '../../components/BeautyPanel';
-import { levelsOf, useBeauty } from '../../lib/beautyStore';
+import { NO_BEAUTY, levelsOf, setLiveBeautyOn, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
+import { BUILD_TAG } from '../../lib/buildTag';
 import { CameraBlocked } from '../../components/CameraBlocked';
 import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 import { loadStickerKit } from './liveStickers';
@@ -55,7 +56,9 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [layout, setLayout] = useState<Layout>('fullscreen');
   const [feeOn, setFeeOn] = useState(false);
   const [fee, setFee] = useState('');
-  const levels = levelsOf(useBeauty());
+  const beautyOn = useLiveBeautyOn(); // OFF by default: preview and live use the plain camera
+  const look = levelsOf(useBeauty());
+  const levels = beautyOn ? look : NO_BEAUTY;
   const gpu = useRef<BeautyCameraHandle>(null);
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);
@@ -148,7 +151,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
 
       <View style={s.rail}>
         <Side icon="rotateR" label="Flip" onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))} />
-        <Side icon="sparkles" label="Beauty" on={panel === 'filters'} onPress={() => toggle('filters')} />
+        <Side icon="sparkles" label={beautyOn ? 'Beauty ON' : 'Beauty OFF'} on={beautyOn} onPress={() => { const next = !beautyOn; setLiveBeautyOn(next); setPanel(next ? 'filters' : (p) => (p === 'filters' ? 'none' : p)); }} />
         <Side icon={mode === 'video' ? 'video' : 'mic'} label={mode === 'video' ? 'Video' : 'Audio'} on={panel === 'type'} onPress={() => toggle('type')} />
         <Side icon="grid" label="Layout" on={panel === 'layout'} onPress={() => toggle('layout')} />
         <Side icon="coin" label={feeOn && Number(fee) > 0 ? `🪙 ${fee}` : 'Join fee'} on={panel === 'fee' || feeOn} onPress={() => toggle('fee')} />
@@ -159,7 +162,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       {count > 0 && <Text style={s.count}>{count}</Text>}
 
       <View style={s.bottom}>
-        {panel === 'filters' && <BeautyPanel onLive={(l) => gpu.current?.setLevels(l)} />}
+        {panel === 'filters' && beautyOn && <BeautyPanel onLive={(l) => gpu.current?.setLevels(l)} />}
         {panel === 'type' && <Chips items={[{ k: 'video' as const, label: 'Video live' }, { k: 'audio' as const, label: 'Audio live' }]} value={mode} onPick={setMode} />}
         {panel === 'layout' && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
@@ -184,6 +187,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
         <Pressable accessibilityLabel="Go Live" disabled={busy} onPress={() => void go()} style={[s.go, busy && { opacity: 0.7 }]}>
           {busy && !count ? <ActivityIndicator color="#fff" /> : <><Icon name="radio" size={20} /><Text style={s.goT}>Go Live</Text></>}
         </Pressable>
+        <Text style={{ alignSelf: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 10 }}>{BUILD_TAG}</Text>
       </View>
     </View>
   );
