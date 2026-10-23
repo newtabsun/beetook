@@ -24,7 +24,7 @@ object JsWatchdog {
   fun mark(line: String) {
     synchronized(marks) {
       marks.addLast("${(SystemClock.uptimeMillis() - t0) / 100 / 10.0}s $line")
-      while (marks.size > 30) marks.removeFirst()
+      while (marks.size > 80) marks.removeFirst()
     }
   }
 

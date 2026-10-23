@@ -17,6 +17,7 @@ import { attachLiveBeauty, jsMark, setLiveBeauty, type BeautyLevels } from '../.
 import { useAppActive } from '../../lib/appActive';
 import { WebBeautyProcessor } from './webBeautyProcessor';
 import { hasLivePermissions } from '../../lib/livePermissions';
+import { fxMark, liveFlag, traced } from '../../lib/liveFlags';
 
 export type LiveLink = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 type DataCb = (from: string, msg: Record<string, unknown>) => void;
@@ -108,7 +109,7 @@ export function useLiveKit(o: Opts) {
   const log = useCallback((line: string) => {
     jsMark(line); // also kept natively: survives a frozen JS thread and goes into the freeze report
     logRef.current = [...logRef.current.slice(-13), `${((Date.now() - t0.current) / 1000).toFixed(1)}s ${line}`];
-    setDiagRev((n) => n + 1);
+    if (liveFlag('diag')) setDiagRev((n) => n + 1); // diag off: lines are still kept natively, no re-render per line
   }, []);
   const retry = useCallback(() => { setError(''); setLink('connecting'); setAttempt((n) => n + 1); }, []);
 
@@ -118,10 +119,15 @@ export function useLiveKit(o: Opts) {
     let dead = false;
     const r = new Room(ROOM_OPTS);
     roomRef.current = r;
-    const bump = () => setRev((n) => n + 1);
+    const bump = traced('ev bump', () => setRev((n) => n + 1));
     const audioEls = new Map<string, HTMLMediaElement>();
-    r.on(RoomEvent.ActiveSpeakersChanged, (s) => setSpeaking(new Set(s.map((p) => p.identity))))
-      .on(RoomEvent.ConnectionQualityChanged, (q, p) => { if (p.isLocal) setQuality(q); })
+    r.on(RoomEvent.ActiveSpeakersChanged, traced('ev speakers', (s: { identity: string }[]) => {
+      if (!liveFlag('speakers')) return;
+      const ids = s.map((p) => p.identity);
+      // Only a real change re-renders (the event fires several times per second while somebody talks).
+      setSpeaking((prev) => (prev.size === ids.length && ids.every((i) => prev.has(i)) ? prev : new Set(ids)));
+    }))
+      .on(RoomEvent.ConnectionQualityChanged, traced('ev quality', (q: ConnectionQuality, p: { isLocal: boolean }) => { if (p.isLocal && liveFlag('speakers')) setQuality(q); }))
       .on(RoomEvent.ConnectionStateChanged, (s) => {
         log(`state: ${s}`);
         setLink(s === ConnectionState.Connected ? 'connected' : s === ConnectionState.Disconnected ? 'offline' : s === ConnectionState.Connecting ? 'connecting' : 'reconnecting');
@@ -142,7 +148,7 @@ export function useLiveKit(o: Opts) {
       .on(RoomEvent.TrackMuted, bump).on(RoomEvent.TrackUnmuted, bump)
       .on(RoomEvent.LocalTrackPublished, bump).on(RoomEvent.LocalTrackUnpublished, bump)
       .on(RoomEvent.ParticipantConnected, bump).on(RoomEvent.ParticipantDisconnected, bump)
-      .on(RoomEvent.ParticipantPermissionsChanged, (_prev, p) => { if (p.isLocal) setPermRev((n) => n + 1); })
+      .on(RoomEvent.ParticipantPermissionsChanged, traced('ev permissions', (_prev: unknown, p: { isLocal: boolean }) => { if (p.isLocal) setPermRev((n) => n + 1); }))
       .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
         if (dead) return; // our own cleanup
         log(`disconnected: ${reason !== undefined ? DisconnectReason[reason] ?? reason : 'unknown'}`);
@@ -154,7 +160,13 @@ export function useLiveKit(o: Opts) {
         if (!set?.size) return;
         try { const msg = JSON.parse(new TextDecoder().decode(payload)) as Record<string, unknown>; set.forEach((cb) => cb(p?.identity ?? '', msg)); } catch { /* ignore */ }
       })
-      .on(RoomEvent.AudioPlaybackStatusChanged, () => { if (!r.canPlaybackAudio) void r.startAudio().catch(() => undefined); });
+      // ROOT CAUSE of the v43 "JS FROZEN after connected": this listener used to call r.startAudio() whenever playback was
+      // reported blocked. On React Native there is no window.AudioContext, so acquireAudioContext() always finds "not
+      // running" and emits AudioPlaybackStatusChanged(false), while startAudio() then emits (true) → our listener ran
+      // startAudio() again → an endless chain of promise microtasks (the Mutex in livekit-client is promise-only), so no
+      // timer, render or beat could ever run again. Native plays remote audio by itself; web unlocks via a user gesture
+      // (effect below). The status is only logged now, never answered with startAudio().
+      .on(RoomEvent.AudioPlaybackStatusChanged, traced('ev audioPlayback', (ok: boolean) => { jsMark(`audio playback ${ok ? 'on' : 'blocked'}`); }));
     void (async () => {
       log(`join attempt ${attempt + 1} (${Platform.OS})`);
       void hasLivePermissions(true).then((ok) => log(`permissions camera+mic: ${ok ? 'granted' : 'MISSING'}`));
@@ -188,7 +200,9 @@ export function useLiveKit(o: Opts) {
         await lim(r.connect(t.url, t.token, { autoSubscribe: true, websocketTimeout: 10_000, peerConnectionTimeout: 12_000, rtcConfig }), 'Connect', 16_000);
         if (dead) { void r.disconnect(); return; }
         log('connected');
-        await lim(r.startAudio(), 'Audio', 3000).catch(() => undefined);
+        // Web only: browsers need startAudio() for autoplay. Never on native (see the AudioPlaybackStatusChanged note above).
+        if (IS_WEB) await lim(r.startAudio(), 'Audio', 3000).catch(() => undefined);
+        log('room ready → UI');
         setRoom(r); setError(''); setLink('connected');
       } catch (e) {
         if (dead) return;
@@ -231,6 +245,7 @@ export function useLiveKit(o: Opts) {
 
   // Host gone (crash / lost network) for a whole grace period: ask the server, which re-checks and closes the live for everybody.
   useEffect(() => {
+    fxMark('hostReap');
     if (!room || !hostId || me === hostId) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const arm = () => {
@@ -249,6 +264,7 @@ export function useLiveKit(o: Opts) {
 
   // Seat taken / left: let the server move my permissions, then (un)publish. No reconnect.
   useEffect(() => {
+    fxMark('syncPermissions');
     if (!room) return;
     void syncLivePermissions(roomId).catch(() => undefined);
     void setAudioSession(true, canPublish);
@@ -287,13 +303,16 @@ export function useLiveKit(o: Opts) {
     attachLiveBeauty(mst, on);
   }, [room]);
   useEffect(() => {
+    fxMark('beauty');
     beautyRef.current = beauty;
+    if (!liveFlag('beauty')) return; // safe mode: the beauty module is never touched
     setLiveBeauty(beauty); // native: the frame effect reads these levels (0/0 = untouched frames)
     if (IS_WEB) applyWebBeauty(); else applyNativeBeauty();
   }, [beauty, applyWebBeauty, applyNativeBeauty]);
 
   // Publish state follows the UI state; when publishing stops the hardware is released (battery + privacy).
   useEffect(() => {
+    fxMark('publish');
     if (!room || link !== 'connected') return undefined;
     const lp = room.localParticipant;
     const wantMic = canPublish && micOn && !muted;
@@ -327,7 +346,8 @@ export function useLiveKit(o: Opts) {
       })();
       void lim(camP, 'Camera').then((p) => {
         setCamStatus(wantCam ? (p?.track ? 'on' : 'error') : 'off');
-        if (!p?.track) return;
+        log(`camera ${wantCam ? 'enable' : 'disable'}: ok`);
+        if (!p?.track || !liveFlag('beauty')) return;
         if (IS_WEB) applyWebBeauty(); else applyNativeBeauty();
       }).catch((e) => { if (wantCam) { setCamStatus('error'); setError(`Camera: ${(e as Error).message}`); } });
     })(); }, canPublish ? 350 : 0);
@@ -336,6 +356,7 @@ export function useLiveKit(o: Opts) {
 
   // Backgrounded app / hidden tab: stop pulling video (audio keeps flowing). Signals only on real changes, never per re-render.
   useEffect(() => {
+    fxMark('videoPaused');
     if (!room) return;
     if (appActive && !videoPaused.current) return;
     videoPaused.current = !appActive;
@@ -361,7 +382,9 @@ export function useLiveKit(o: Opts) {
     return () => { listeners.current[topic]?.delete(cb); };
   }, []);
 
+  // Stable API object: only changes when its parts change (screens may safely list `lk` in effect deps).
   const count = useMemo(() => (room ? room.numParticipants : 0), [room, rev]); // eslint-disable-line react-hooks/exhaustive-deps
   const diag = useMemo(() => ({ lines: logRef.current, url: lkUrl }), [diagRev, lkUrl]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus, retry, diag };
+  return useMemo(() => ({ room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus, retry, diag }),
+    [room, link, quality, speaking, videoOf, send, on, error, count, ended, dropped, camStatus, retry, diag]);
 }

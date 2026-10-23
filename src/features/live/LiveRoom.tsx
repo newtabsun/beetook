@@ -33,7 +33,8 @@ import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '.
 import { NO_BEAUTY, levelsOf, toggleBeauty, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
 import { ensureLivePermissions } from '../../lib/livePermissions';
 import { BUILD_TAG } from '../../lib/buildTag';
-import { jsBeat, jsBeatStop } from '../../../modules/gpupixel-camera';
+import { jsBeat, jsBeatStop, jsMark } from '../../../modules/gpupixel-camera';
+import { LIVE_FLAGS, fxMark, isMinimal, liveFlag, setLiveFlag, setMinimalHost, useLiveFlags, type LiveFlag } from '../../lib/liveFlags';
 import { Component } from 'react';
 import { BackHandler } from 'react-native';
 import { closeLiveRoom } from '../../lib/livekit';
@@ -165,6 +166,10 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
   const isHost = !!me && me === room.host_id;
   const seated = room.layout === 'seats' || room.layout === 'seats2' || room.layout === 'seats3';
   const mode = room.mode ?? 'video';
+  const flags = useLiveFlags();
+  // Render counter: synchronous mark per render (first 300, then every 100th) → a render loop shows up in the freeze report.
+  const renders = useRef(0); renders.current += 1;
+  if (renders.current <= 300 || renders.current % 100 === 0) jsMark(`render #${renders.current}`);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
     let m = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
@@ -276,6 +281,8 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
 
   // Realtime: batch bursts (likes, gifts) into one small refresh; viewer heartbeats are coalesced longer.
   useEffect(() => {
+    fxMark('realtime');
+    if (!flags.chat) return undefined; // safe mode: no Realtime socket (the 30 s poll still repairs the state)
     const pending = new Set<LivePart>();
     const timers: Record<'fast' | 'slow', ReturnType<typeof setTimeout> | null> = { fast: null, slow: null };
     const flush = (k: 'fast' | 'slow') => {
@@ -296,11 +303,12 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
       { table: T.gifts, filter: `room_id=eq.${room.id}` },
       { table: T.liveViewers, filter: `room_id=eq.${room.id}` },
     ], (row, table) => {
+      jsMark(`> rt ${table}`);
       if (table === T.liveViewers && row.user_id === meRef.current && row.kicked === true) return kicked();
       schedule(table === T.liveEvents ? 'events' : table === T.liveSeats ? 'seats' : table === T.live ? 'state' : table === T.gifts ? 'gifts' : 'viewers');
     });
     return () => { off(); if (timers.fast) clearTimeout(timers.fast); if (timers.slow) clearTimeout(timers.slow); };
-  }, [room.id, refresh, kicked]);
+  }, [room.id, refresh, kicked, flags.chat]);
 
   useActiveInterval(() => {
     void heartbeatViewer(room.id).then((ok) => { if (!ok) kicked(); }).catch(() => undefined);
@@ -309,8 +317,10 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
 
   const count = Math.max(viewers.length, 1);
   useEffect(() => {
+    fxMark('peakViewers');
+    if (!flags.meta) return;
     if (isHost && state && count > state.peak_viewers) void updateRoom(room.id, { peak_viewers: count }).catch(() => undefined);
-  }, [isHost, state, count, room.id]);
+  }, [isHost, state, count, room.id, flags.meta]);
 
   // Viewer: room ended by host → summary.
   useEffect(() => { if (!isHost && state && !state.is_live && !summary) setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) }); }, [isHost, state, summary]);
@@ -332,7 +342,7 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
   });
   const speakingIds = lk.speaking;
   // During a game the other competitor streams from another room: add a video-only link to it (viewers + players alike).
-  const peer = usePeerVideo(room.id, !!me && (isHost || !!gate?.paid) && !summary && roomGame?.status === 'active');
+  const peer = usePeerVideo(room.id, flags.seats && flags.game && !!me && (isHost || !!gate?.paid) && !summary && roomGame?.status === 'active');
   const lkVideoOf = lk.videoOf; const peerVideoOf = peer.videoOf;
   const videoOf = useCallback((uid: string) => lkVideoOf(uid) ?? peerVideoOf(uid), [lkVideoOf, peerVideoOf]);
   // The two game cards behave exactly like seats: same seat rows (mic / camera state), same LiveKit tracks, same seat sheet.
@@ -346,8 +356,9 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
   // Connection lost for any other reason: re-read the room so a live that was ended meanwhile is noticed immediately.
   useEffect(() => { if (lk.dropped) void refresh(['state']).catch(() => undefined); }, [lk.dropped, refresh]);
   // Game start/stop is pushed over the data channel (instant); the DB row stays the source of truth for late joiners.
-  useEffect(() => lk.on('game', () => void reloadGame()), [lk, reloadGame]);
-  useEffect(() => { if (isHost && roomGame) lk.send('game', { id: roomGame.id, st: roomGame.status }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, roomGame?.id, roomGame?.status, lk.link]);
+  const lkOn = lk.on; const lkSend = lk.send;
+  useEffect(() => { fxMark('gameListen'); if (!flags.game) return undefined; return lkOn('game', () => { jsMark('> data game'); void reloadGame(); }); }, [lkOn, reloadGame, flags.game]);
+  useEffect(() => { fxMark('gameAnnounce'); if (flags.game && isHost && roomGame) lkSend('game', { id: roomGame.id, st: roomGame.status }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, roomGame?.id, roomGame?.status, lk.link, flags.game]);
   const comments = state?.allow_comments ?? true;
   const giftsOn = state?.allow_gifts ?? true;
   const paused = state?.paused ?? false;
@@ -457,6 +468,8 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
   }, [likePulse]);
   /** Tap anywhere: a heart leaves the touched point and lands on the like counter in the top bar. */
   const like = (x: number, y: number) => {
+    if (!liveFlag('likes')) return;
+    jsMark('> like');
     const id = Date.now() + Math.random();
     const spawn = (tx: number, ty: number) => setHearts((h) => [...h.slice(-14), { id, x, y, tx, ty }]);
     const target = likeRef.current; const root = rootRef.current;
@@ -552,7 +565,7 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
         style={[s.seat, { overflow: 'hidden' }, o.tall ? { flex: 1 } : { aspectRatio: 1 }, x.user_id ? s.seatOn : s.seatEmpty, moveFrom === idx && { borderColor: '#34D399', borderWidth: 2 }]}>
         {x.user_id ? (
           <>
-            {mode === 'video' && !x.cam_off ? <LiveVideo track={videoOf(x.user_id)} mirror={isMe} /> : null}
+            {mode === 'video' && !x.cam_off && (flags.seats || x.user_id === room.host_id) ? <LiveVideo track={videoOf(x.user_id)} mirror={isMe} /> : null}
             <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
             <View testID={`seat-gifts-${idx}`} style={[s.pill, { position: 'absolute', right: 4, top: idx === 0 ? 20 : 4, zIndex: 5 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
@@ -763,9 +776,9 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
           )}
         </View>
       )}
-      <LiveDiag lines={lk.diag.lines} url={lk.diag.url} link={lk.link} cam={lk.camStatus} beauty={beautyOn} error={lk.error} />
+      <LiveDiag lines={lk.diag.lines} url={lk.diag.url} link={lk.link} cam={lk.camStatus} beauty={beautyOn} error={lk.error} renders={renders.current} flags={flags} />
       <Text pointerEvents="none" style={{ position: 'absolute', left: 6, bottom: 2, fontSize: 8, color: 'rgba(255,255,255,0.35)' }}>{BUILD_TAG}</Text>
-      <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />
+      {flags.meta && <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />}
 
       {/* top bar */}
       <View style={s.top} pointerEvents="box-none">
@@ -823,7 +836,7 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
       {inGame && roomGame && (
         <VideoOfContext.Provider value={videoOf}>
           <TileCtlContext.Provider value={tileCtl}>
-            <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />
+            {flags.game && <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />}
           </TileCtlContext.Provider>
         </VideoOfContext.Provider>
       )}
@@ -975,8 +988,9 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
 }
 
 /** On-screen join diagnostics (collapsible). The JS tick proves whether the JS thread is alive: if it stops, JS is frozen. */
-function LiveDiag({ lines, url, link, cam, beauty, error }: { lines: string[]; url: string; link: string; cam: string; beauty: boolean; error: string }) {
+function LiveDiag({ lines, url, link, cam, beauty, error, renders, flags }: { lines: string[]; url: string; link: string; cam: string; beauty: boolean; error: string; renders: number; flags: Record<LiveFlag, boolean> }) {
   const [open, setOpen] = useState(true);
+  const minimal = isMinimal(flags);
   const [tick, setTick] = useState(0);
   // Heartbeat every 1 s: the counter on screen + the native freeze watchdog (6 s without a beat = frozen → report + Close app).
   useEffect(() => {
@@ -988,13 +1002,24 @@ function LiveDiag({ lines, url, link, cam, beauty, error }: { lines: string[]; u
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', top: 96, left: 8, right: 8, zIndex: 30, alignItems: 'flex-start' }}>
       <Pressable accessibilityLabel="Toggle diagnostics" onPress={() => setOpen((v) => !v)} style={{ backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
-        <Text style={mono}>{open ? '▼' : '▶'} diag · JS alive {tick}s · {link} · cam {cam}</Text>
+        <Text style={mono}>{open ? '▼' : '▶'} diag · JS alive {tick}s · renders {renders} · {link} · cam {cam}{minimal ? ' · SAFE' : ''}</Text>
       </Pressable>
       {open && (
-        <View pointerEvents="none" style={{ marginTop: 4, backgroundColor: 'rgba(0,0,0,0.72)', borderRadius: 8, padding: 6, alignSelf: 'stretch' }}>
+        <View pointerEvents="box-none" style={{ marginTop: 4, backgroundColor: 'rgba(0,0,0,0.72)', borderRadius: 8, padding: 6, alignSelf: 'stretch' }}>
+          {/* Safe mode: minimal host = connect + mic/camera publish + End Live. Each feature can also be switched alone. */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: 4 }}>
+            <Pressable accessibilityLabel="Toggle safe mode" onPress={() => setMinimalHost(!minimal)} style={{ backgroundColor: minimal ? '#FF8A00' : 'rgba(255,255,255,0.15)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 }}>
+              <Text style={[mono, { color: minimal ? '#000' : '#fff' }]}>{minimal ? 'SAFE MODE ON' : 'Safe mode (minimal host)'}</Text>
+            </Pressable>
+            {LIVE_FLAGS.map((f) => (
+              <Pressable key={f.key} accessibilityLabel={`Toggle ${f.label}`} onPress={() => setLiveFlag(f.key, !flags[f.key])} style={{ backgroundColor: flags[f.key] ? 'rgba(159,232,112,0.25)' : 'rgba(255,80,80,0.35)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 }}>
+                <Text style={[mono, { color: '#fff' }]}>{f.label} {flags[f.key] ? 'on' : 'off'}</Text>
+              </Pressable>
+            ))}
+          </View>
           <Text style={mono}>{BUILD_TAG} · url {url || '—'} · beauty {beauty ? 'ON' : 'OFF'}</Text>
           {!!error && <Text style={[mono, { color: '#FF8A80' }]}>error: {error}</Text>}
-          {lines.map((l, i) => <Text key={i} style={mono}>{l}</Text>)}
+          {flags.diag && lines.map((l, i) => <Text key={i} style={mono}>{l}</Text>)}
         </View>
       )}
     </View>
