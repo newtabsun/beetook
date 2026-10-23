@@ -13,7 +13,7 @@ const lim = <T,>(p: Promise<T>, what: string, ms = 10_000) =>
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const maskUrl = (u: string) => u.replace(/^(wss?:\/\/)([^.]{0,4})[^.]*/, '$1$2…');
 import { fetchLiveToken, initLiveKit, reapLive, syncLivePermissions } from '../../lib/livekit';
-import { attachLiveBeauty, setLiveBeauty, type BeautyLevels } from '../../../modules/gpupixel-camera';
+import { attachLiveBeauty, jsMark, setLiveBeauty, type BeautyLevels } from '../../../modules/gpupixel-camera';
 import { useAppActive } from '../../lib/appActive';
 import { WebBeautyProcessor } from './webBeautyProcessor';
 import { hasLivePermissions } from '../../lib/livePermissions';
@@ -106,7 +106,8 @@ export function useLiveKit(o: Opts) {
   const [lkUrl, setLkUrl] = useState('');
   const t0 = useRef(Date.now());
   const log = useCallback((line: string) => {
-    logRef.current = [...logRef.current.slice(-11), `${((Date.now() - t0.current) / 1000).toFixed(1)}s ${line}`];
+    jsMark(line); // also kept natively: survives a frozen JS thread and goes into the freeze report
+    logRef.current = [...logRef.current.slice(-13), `${((Date.now() - t0.current) / 1000).toFixed(1)}s ${line}`];
     setDiagRev((n) => n + 1);
   }, []);
   const retry = useCallback(() => { setError(''); setLink('connecting'); setAttempt((n) => n + 1); }, []);
@@ -181,7 +182,10 @@ export function useLiveKit(o: Opts) {
         log(`token ok · role=${t.role} · url=${maskUrl(t.url)}${/^wss?:\/\//.test(t.url) ? '' : ' · INVALID URL'}`);
         step = 'Connect';
         log('connecting to LiveKit…');
-        await lim(r.connect(t.url, t.token, { autoSubscribe: true, websocketTimeout: 10_000, peerConnectionTimeout: 12_000 }), 'Connect', 16_000);
+        // Android: the experimental SCTP "snap" (WARP) that @livekit/react-native 3.1 switches on by default is turned off
+        // here; the freeze starts right after "signal connected", where the peer connections are created with it.
+        const rtcConfig = (IS_WEB ? undefined : { enableSctpSnap: false }) as RTCConfiguration | undefined;
+        await lim(r.connect(t.url, t.token, { autoSubscribe: true, websocketTimeout: 10_000, peerConnectionTimeout: 12_000, rtcConfig }), 'Connect', 16_000);
         if (dead) { void r.disconnect(); return; }
         log('connected');
         await lim(r.startAudio(), 'Audio', 3000).catch(() => undefined);
@@ -303,14 +307,21 @@ export function useLiveKit(o: Opts) {
         return;
       }
       if (cancelled) return;
-      void lim(lp.setMicrophoneEnabled(wantMic), 'Microphone').catch((e) => setError(wantMic ? `Microphone: ${(e as Error).message}` : ''));
+      // Step by step (audio first, then video), each step logged BEFORE it starts so a freeze shows the exact step.
+      log(`publish mic ${wantMic ? 'on' : 'off'}: start`);
+      try { await lim(lp.setMicrophoneEnabled(wantMic), 'Microphone'); log('publish mic: ok'); } catch (e) {
+        log(`publish mic FAILED: ${errText(e)}`); if (wantMic) setError(`Microphone: ${errText(e)}`);
+      }
+      if (cancelled) return;
       if (wantCam && !previewRef.current) setCamStatus('starting');
       const camP = (async () => {
         const pv = previewRef.current;
         if (wantCam && pv && !lp.getTrackPublication(Track.Source.Camera)) {
+          log('publish camera (preview track, no 2nd capture): start');
           await lp.publishTrack(pv, { source: Track.Source.Camera });
-          log('camera published');
+          log('publish camera: ok');
         }
+        log(`camera ${wantCam ? 'enable' : 'disable'}: start`);
         if (!wantCam && pv) { previewRef.current = null; setPreview(null); }
         return lp.setCameraEnabled(wantCam);
       })();

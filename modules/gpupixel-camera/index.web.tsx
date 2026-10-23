@@ -9,6 +9,9 @@ export type { BeautyLevels, BeautyCameraHandle } from './types';
 // LiveKit bridge is Android-only for now (web publishes the raw camera).
 export function setLiveBeauty(_l: BeautyLevels) { /* not on web */ }
 export function attachLiveBeauty(_track: unknown, _on = true) { /* not on web */ }
+export function jsBeat() { /* native only */ }
+export function jsBeatStop() { /* native only */ }
+export function jsMark(_line: string) { /* native only */ }
 
 export interface BeautyCameraProps extends ViewProps {
   facing: 'front' | 'back'; torch: boolean; levels: BeautyLevels;

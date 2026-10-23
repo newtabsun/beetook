@@ -19,6 +19,10 @@ class GpuPixelCameraModule : Module() {
     OnActivityEntersBackground { GpuPixelCameraView.enterBackground() }
     OnActivityEntersForeground { GpuPixelCameraView.enterForeground() }
     Function("takeCrashReport") { appContext.reactContext?.let { CrashLog.take(it) } }
+    // Live-room freeze watchdog (see JsWatchdog): heartbeat, stop, and step marks recorded before risky sync calls.
+    Function("jsBeat") { appContext.reactContext?.let { c -> JsWatchdog.beat(c) { appContext.currentActivity } } }
+    Function("jsBeatStop") { JsWatchdog.stop() }
+    Function("jsMark") { line: String -> JsWatchdog.mark(line) }
     View(GpuPixelCameraView::class) {
       Events("onFirstFrame", "onCameraError")
       Prop("facing") { v: GpuPixelCameraView, f: String -> v.setFacing(f) }

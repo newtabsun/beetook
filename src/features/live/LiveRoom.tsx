@@ -33,6 +33,7 @@ import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '.
 import { NO_BEAUTY, levelsOf, toggleBeauty, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
 import { ensureLivePermissions } from '../../lib/livePermissions';
 import { BUILD_TAG } from '../../lib/buildTag';
+import { jsBeat, jsBeatStop } from '../../../modules/gpupixel-camera';
 import { Component } from 'react';
 import { BackHandler } from 'react-native';
 import { closeLiveRoom } from '../../lib/livekit';
@@ -977,12 +978,17 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
 function LiveDiag({ lines, url, link, cam, beauty, error }: { lines: string[]; url: string; link: string; cam: string; beauty: boolean; error: string }) {
   const [open, setOpen] = useState(true);
   const [tick, setTick] = useState(0);
-  useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  // Heartbeat every 1 s: the counter on screen + the native freeze watchdog (6 s without a beat = frozen → report + Close app).
+  useEffect(() => {
+    jsBeat();
+    const t = setInterval(() => { jsBeat(); setTick((n) => n + 1); }, 1000);
+    return () => { clearInterval(t); jsBeatStop(); };
+  }, []);
   const mono = { color: '#9FE870', fontSize: 9, fontFamily: Platform.OS === 'android' ? 'monospace' : undefined } as const;
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', top: 96, left: 8, right: 8, zIndex: 30, alignItems: 'flex-start' }}>
       <Pressable accessibilityLabel="Toggle diagnostics" onPress={() => setOpen((v) => !v)} style={{ backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
-        <Text style={mono}>{open ? '▼' : '▶'} diag · JS tick {tick} · {link} · cam {cam}</Text>
+        <Text style={mono}>{open ? '▼' : '▶'} diag · JS alive {tick}s · {link} · cam {cam}</Text>
       </Pressable>
       {open && (
         <View pointerEvents="none" style={{ marginTop: 4, backgroundColor: 'rgba(0,0,0,0.72)', borderRadius: 8, padding: 6, alignSelf: 'stretch' }}>

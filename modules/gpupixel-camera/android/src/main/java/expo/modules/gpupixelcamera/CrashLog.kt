@@ -33,6 +33,11 @@ object CrashLog {
     try { File(ctx.applicationContext.filesDir, STAGE).writeText("$s @ ${System.currentTimeMillis()}") } catch (_: Throwable) { }
   }
 
+  /** Report written by the JS freeze watchdog; shown on the next launch like a crash. */
+  fun writeReport(ctx: Context, text: String) {
+    try { File(ctx.applicationContext.filesDir, CRASH).writeText(text) } catch (_: Throwable) { }
+  }
+
   fun clearStage(ctx: Context) { try { File(ctx.applicationContext.filesDir, STAGE).delete() } catch (_: Throwable) { } }
 
   /** Report from the previous run (or null), then cleared. Must be called before the camera opens. */
