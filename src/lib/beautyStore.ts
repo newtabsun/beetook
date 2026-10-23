@@ -45,6 +45,22 @@ export const selectPreset = (id: string) => save({ ...state, preset: id });
 /** Commit Adjust values (called on slider release, not while dragging). */
 export const commitCustom = (custom: BeautyLevels) => save({ ...state, custom });
 export const levelsOf = (s: BeautyState): BeautyLevels => PRESETS.find((p) => p.id === s.preset)?.levels ?? s.custom;
+export const isBeautyOn = (l: BeautyLevels) => l.smoothing > 0 || l.whitening > 0;
+
+// Live room on/off switch: "off" = None, "on" = the last look that was on (Natural the first time). Persisted per device.
+const LAST_KEY = 'bee.beauty.last';
+let lastOn = 'natural';
+void AsyncStorage.getItem(LAST_KEY).then((v) => { if (v && PRESETS.some((p) => p.id === v)) lastOn = v; }).catch(() => undefined);
+export function toggleBeauty() {
+  if (isBeautyOn(levelsOf(state))) {
+    lastOn = state.preset;
+    void AsyncStorage.setItem(LAST_KEY, lastOn).catch(() => undefined);
+    save({ ...state, preset: 'none' });
+    return;
+  }
+  const next = { ...state, preset: lastOn };
+  save(isBeautyOn(levelsOf(next)) ? next : { ...state, preset: 'natural' });
+}
 
 export function useBeauty(): BeautyState {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state, () => state);

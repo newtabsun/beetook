@@ -463,6 +463,14 @@ export async function lastLiveSetup(): Promise<{ title: string; cover_url: strin
   return (data as { title: string; cover_url: string | null } | null) ?? null;
 }
 export async function endLiveRoom(id: string) { must(await supabase.from(T.live).update({ is_live: false }).eq('id', id)); }
+/** Lives of mine still marked live (app killed / end request lost): closed before a new live starts. Returns their ids. */
+export async function endMyStaleLives(): Promise<string[]> {
+  const me = await uid();
+  const { data } = await supabase.from(T.live).select('id').eq('host_id', me).eq('is_live', true);
+  const ids = ((data ?? []) as { id: string }[]).map((r) => r.id);
+  if (ids.length) await supabase.from(T.live).update({ is_live: false }).in('id', ids);
+  return ids;
+}
 
 export async function getWallet(): Promise<number> {
   const w = must(await supabase.rpc(RPC.wallet)) as { purchased?: number; earnings?: number } | null;

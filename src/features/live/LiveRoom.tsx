@@ -30,7 +30,8 @@ import { colors } from '../../theme';
 import { useKeyboardHeight } from '../../components/KeyboardInset';
 import { GameInviteSheet, LiveGameStage } from '../games/LiveGame';
 import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '../../lib/games';
-import { levelsOf, useBeauty } from '../../lib/beautyStore';
+import { isBeautyOn, levelsOf, toggleBeauty, useBeauty } from '../../lib/beautyStore';
+import { ensureLivePermissions } from '../../lib/livePermissions';
 import { closeLiveRoom } from '../../lib/livekit';
 import { useLiveKit } from './useLiveKit';
 import { usePeerVideo } from './usePeerVideo';
@@ -297,6 +298,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
   // LiveKit carries all audio + video + speaking state; Supabase keeps seats, chat, gifts and game state.
   const beautyState = useBeauty();
   const beautyLv = useMemo(() => levelsOf(beautyState), [beautyState]);
+  const beautyOn = isBeautyOn(beautyLv);
   const lk = useLiveKit({
     // Once the "Live ended" screen shows, leave LiveKit at once: mic and camera of hosts / seated guests are released.
     roomId: room.id, me: me && (isHost || gate?.paid) && !summary ? me : '', canPublish: hasMic, micOn, camOn: camOn && mode === 'video',
@@ -391,9 +393,16 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [events, me, onSeat]);
 
-  const takeSeat = (idx: number) => { setSheet(null); void run(patchSeat(room.id, idx, { user_id: me, muted: false, cam_off: true }), `You took seat ${idx + 1}`); };
+  // Camera + microphone are asked before taking a seat (or asking for one), never after publishing has started.
+  const takeSeat = (idx: number) => {
+    setSheet(null);
+    void ensureLivePermissions(mode === 'video').then((ok) => { if (ok) void run(patchSeat(room.id, idx, { user_id: me, muted: false, cam_off: true }), `You took seat ${idx + 1}`); });
+  };
   const leaveSeat = () => { if (mySeat < 0) return; setSheet(null); void run(patchSeat(room.id, seats[mySeat].idx, { user_id: null, muted: false, cam_off: false }), 'You left the seat'); };
-  const requestSeat = () => { if (isHost || onSeat || requested) return; void run(postLiveEvent(room.id, 'request', ''), 'Seat request sent to the host'); };
+  const requestSeat = () => {
+    if (isHost || onSeat || requested) return;
+    void ensureLivePermissions(mode === 'video').then((ok) => { if (ok) void run(postLiveEvent(room.id, 'request', ''), 'Seat request sent to the host'); });
+  };
   const setMyMic = (on: boolean) => confirm(on ? 'Turn microphone on?' : 'Mute microphone?', on ? 'Others in the room will hear you.' : 'Others will not hear you until you unmute.', 'OK', () => { setSheet(null); applyMic(on); });
   const applyMic = (on: boolean) => { if (mySeat >= 0) void run(patchSeat(room.id, seats[mySeat].idx, { muted: !on }), on ? 'Microphone on' : 'Microphone muted'); };
   const setMyCam = (on: boolean) => { if (mySeat >= 0) void run(patchSeat(room.id, seats[mySeat].idx, { cam_off: !on }), on ? 'Camera on' : 'Camera off'); };
@@ -432,7 +441,8 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
     } else spawn(64, 52);
     setLocalLikes((n) => n + 1);
     setTimeout(() => setLocalLikes((n) => Math.max(0, n - 1)), 6000);
-    void postLiveEvent(room.id, 'like', '').then(load).catch(() => undefined);
+    // No full reload per tap (fast tapping used to queue 5 queries each); Realtime refreshes the like count in one batch.
+    void postLiveEvent(room.id, 'like', '').catch(() => undefined);
   };
   const tapLike = (e: GestureResponderEvent) => like(e.nativeEvent.locationX, e.nativeEvent.locationY);
   // The chat list sits on top of the like layer: a short, still touch on it counts as a like too (scrolling does not).
@@ -454,15 +464,13 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       setGiftQty(1); return load();
     }).catch((e) => notify('Gift failed', friendlyError(e)));
   };
-  const endLive = async () => {
+  // End live never waits on the network: the screen leaves at once (LiveKit disconnects, camera + mic are released) and the
+  // server side is closed in the background with retries. A live that still stays open is closed on the next Go Live.
+  const endLive = () => {
     setSheet(null); setPanel(null); forfeitRef.current?.();
-    try {
-      await updateRoom(room.id, { peak_viewers: Math.max(state?.peak_viewers ?? 0, count) });
-      await endLiveRoom(room.id);
-      lk.send('live_ended', {}); // instant notice to everyone; the server repeats it and then closes the LiveKit room
-      void closeLiveRoom(room.id).catch(() => undefined); // disconnects everybody on LiveKit at once
-      setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) });
-    } catch (e) { notify('Error', friendlyError(e)); }
+    lk.send('live_ended', {}); // instant notice to everyone; the server repeats it and then closes the LiveKit room
+    setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) });
+    void finishLive(room.id, Math.max(state?.peak_viewers ?? 0, count));
   };
   useEffect(() => { if (!isHost) return; setHostingRoom(room.id); return () => setHostingRoom(null); }, [isHost, room.id]);
   useEffect(() => { if (!me || isHost) return; void liveJoin(room.id, false).then(setGate).catch(() => setGate({ fee: 0, paid: true })); }, [me, isHost, room.id]);
@@ -895,6 +903,7 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
         {!kbd && (<View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           <Action icon="comment" label="Comments" active={composer} onPress={() => { setComposer((c) => !c); setPanel(null); }} />
           {hasMic && <Action icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mute microphone' : 'Unmute microphone'} danger={!micOn} onPress={() => (onSeat ? setMyMic(!micOn) : notify('Microphone'))} />}
+          {hasMic && mode === 'video' && camOn && <Action icon="sparkles" label={beautyOn ? 'Beauty off' : 'Beauty on'} active={beautyOn} onPress={() => { toggleBeauty(); notify(beautyOn ? 'Beauty off' : 'Beauty on'); }} />}
           {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
           <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />
           {isHost && <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />}
@@ -912,6 +921,18 @@ export function LiveRoomView({ room, onClose }: { room: LiveRoom; onClose: () =>
       {inviteGame && isHost && <GameInviteSheet game={inviteGame} roomId={room.id} me={me} onClose={() => setInviteGame(null)} />}
     </View>
   );
+}
+
+/** Closes the live on the server: DB row + LiveKit room, each retried with back-off and bounded by a timeout. */
+async function finishLive(id: string, peak: number) {
+  const timeout = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  const retry = async (fn: () => Promise<unknown>) => {
+    for (let i = 0; i < 3; i++) {
+      try { await timeout(fn(), 8000); return; } catch { await new Promise((r) => setTimeout(r, 1500 * (i + 1))); }
+    }
+  };
+  void updateRoom(id, { peak_viewers: peak }).catch(() => undefined);
+  await Promise.all([retry(() => endLiveRoom(id)), retry(() => closeLiveRoom(id))]);
 }
 
 function GiftGrid({ onPick }: { onPick: (id: string) => void }) {

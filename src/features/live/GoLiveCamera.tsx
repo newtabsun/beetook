@@ -6,7 +6,9 @@ import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
-import { createLiveRoom, lastLiveSetup, type LiveRoom } from '../../lib/api';
+import { createLiveRoom, endMyStaleLives, lastLiveSetup, type LiveRoom } from '../../lib/api';
+import { closeLiveRoom } from '../../lib/livekit';
+import { ensureLivePermissions } from '../../lib/livePermissions';
 import { notify } from '../../lib/notify';
 import { colors } from '../../theme';
 import { BeautyCamera, type BeautyCameraHandle } from '../../../modules/gpupixel-camera';
@@ -58,7 +60,12 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [panel, setPanel] = useState<Panel>('none');
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [releasing, setReleasing] = useState(false); // preview camera closed so the live stream can open it
   const bg = useLiveBg();
+  // Camera + microphone (+ Bluetooth / notifications on Android) are asked here, before Go Live, never inside the room.
+  useEffect(() => {
+    void ensureLivePermissions(true, { quiet: true }).then((ok) => { if (ok) void askPerm().catch(() => undefined); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const bgAllowed = mode === 'audio' || layout !== 'fullscreen';
   useEffect(() => { if (!bgAllowed) setPanel((p) => (p === 'bg' ? 'none' : p)); }, [bgAllowed]);
   const toggle = (p: Panel) => setPanel((x) => (x === p ? 'none' : p));
@@ -78,10 +85,21 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
     if (!cover) { notify('Add a cover photo', 'Viewers see it in the Live list.'); return; }
     const joinFee = feeOn ? Math.floor(Number(fee) || 0) : 0;
     if (feeOn && joinFee < 1) { notify('Set a joining fee', 'Enter the coin amount or turn the joining fee off.'); setPanel('fee'); return; }
+    if (!(await ensureLivePermissions(mode === 'video'))) return;
     setBusy(true);
     for (let i = 3; i > 0; i--) { setCount(i); await new Promise((r) => setTimeout(r, 1000)); }
     setCount(0);
-    try { onCreated(await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null, feeOn ? Math.floor(Number(fee) || 0) : 0, await loadStickerKit())); } catch (e) { notify('Could not start live', friendlyError(e)); }
+    // Hand the camera over: the preview releases the device first, otherwise LiveKit can open a busy camera (black video).
+    setReleasing(true);
+    const released = Date.now();
+    try {
+      const stale = await endMyStaleLives().catch(() => [] as string[]);
+      stale.forEach((id) => { void closeLiveRoom(id).catch(() => undefined); });
+      const r = await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null, feeOn ? Math.floor(Number(fee) || 0) : 0, await loadStickerKit());
+      const left = 800 - (Date.now() - released);
+      if (left > 0) await new Promise((res) => setTimeout(res, left));
+      onCreated(r);
+    } catch (e) { setReleasing(false); notify('Could not start live', friendlyError(e)); }
     setBusy(false);
   };
 
@@ -103,7 +121,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
 
   return (
     <View style={s.root}>
-      {mode === 'video' && perm?.granted ? (
+      {mode === 'video' && perm?.granted && !releasing ? (
         <View style={StyleSheet.absoluteFill}>
           <BeautyCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={false} levels={levels} />
         </View>

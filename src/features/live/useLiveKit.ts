@@ -60,7 +60,16 @@ async function setAudioSession(on: boolean, publishing: boolean) {
 
 export function useLiveKit(o: Opts) {
   const { roomId, me, hostId, canPublish, micOn, camOn, video, muted, beauty } = o;
-  const appActive = useAppActive(); // backgrounded: release the camera and stop pulling video (battery + data)
+  const fgNow = useAppActive();
+  // Backgrounded: release the camera and stop pulling video (battery + data). Android reports "background" for every system
+  // dialog / notification shade too; reacting at once closed and reopened the camera in a loop (black video, frozen UI), so
+  // going to the background only counts after it lasted 2 s. Coming back is immediate.
+  const [appActive, setAppActive] = useState(fgNow);
+  useEffect(() => {
+    if (fgNow) { setAppActive(true); return undefined; }
+    const t = setTimeout(() => setAppActive(false), 2000);
+    return () => clearTimeout(t);
+  }, [fgNow]);
   const beautyRef = useRef(beauty);
   const webBeauty = useRef<WebBeautyProcessor | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
@@ -181,6 +190,10 @@ export function useLiveKit(o: Opts) {
         const pr = webBeauty.current ?? (webBeauty.current = new WebBeautyProcessor());
         pr.setLevels(lv);
         await track.setProcessor(pr as unknown as Parameters<typeof track.setProcessor>[0]);
+        if (pr.unsupported) {
+          await track.stopProcessor().catch(() => undefined); // raw camera keeps publishing, never a black frame
+          setError('Beauty is not supported on this browser — your normal camera is used.');
+        }
       } else if (!on && track.getProcessor()) await track.stopProcessor();
       else if (on) webBeauty.current?.setLevels(lv);
     }).catch((e) => { console.warn('beauty processor', e); }); // beauty is optional: on failure the raw camera keeps publishing
