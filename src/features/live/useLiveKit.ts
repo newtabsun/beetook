@@ -3,9 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import {
-  ConnectionQuality, ConnectionState, DisconnectReason, Room, RoomEvent, Track, VideoPresets,
+  ConnectionQuality, ConnectionState, DisconnectReason, Room, RoomEvent, Track, VideoPresets, createLocalVideoTrack,
   type LocalVideoTrack, type RemoteParticipant, type RemoteTrack, type VideoTrack,
 } from 'livekit-client';
+
+/** Rejects when `p` does not settle within `ms` (no await in the live flow may hang forever). */
+const lim = <T,>(p: Promise<T>, what: string, ms = 10_000) =>
+  Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`${what}: no answer after ${ms / 1000}s`)), ms))]);
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const maskUrl = (u: string) => u.replace(/^(wss?:\/\/)([^.]{0,4})[^.]*/, '$1$2…');
 import { fetchLiveToken, initLiveKit, reapLive, syncLivePermissions } from '../../lib/livekit';
 import { attachLiveBeauty, setLiveBeauty, type BeautyLevels } from '../../../modules/gpupixel-camera';
 import { useAppActive } from '../../lib/appActive';
@@ -88,17 +94,39 @@ export function useLiveKit(o: Opts) {
   const listeners = useRef<Record<string, Set<DataCb>>>({});
   const pub = useRef(canPublish); pub.current = canPublish;
   const hostRef = useRef(hostId); hostRef.current = hostId;
+  const roomRef = useRef<Room | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // Local camera opened BEFORE the LiveKit connection: the host sees himself even if the server cannot be reached,
+  // and the same track is published once connected (no second camera open).
+  const [preview, setPreview] = useState<LocalVideoTrack | null>(null);
+  const previewRef = useRef<LocalVideoTrack | null>(null);
+  // On-screen diagnostics: every step of the join (audio, token, signal, WebRTC, camera) with its time and error.
+  const logRef = useRef<string[]>([]);
+  const [diagRev, setDiagRev] = useState(0);
+  const [lkUrl, setLkUrl] = useState('');
+  const t0 = useRef(Date.now());
+  const log = useCallback((line: string) => {
+    logRef.current = [...logRef.current.slice(-11), `${((Date.now() - t0.current) / 1000).toFixed(1)}s ${line}`];
+    setDiagRev((n) => n + 1);
+  }, []);
+  const retry = useCallback(() => { setError(''); setLink('connecting'); setAttempt((n) => n + 1); }, []);
 
   useEffect(() => {
     if (!me) return undefined;
     initLiveKit();
     let dead = false;
     const r = new Room(ROOM_OPTS);
+    roomRef.current = r;
     const bump = () => setRev((n) => n + 1);
     const audioEls = new Map<string, HTMLMediaElement>();
     r.on(RoomEvent.ActiveSpeakersChanged, (s) => setSpeaking(new Set(s.map((p) => p.identity))))
       .on(RoomEvent.ConnectionQualityChanged, (q, p) => { if (p.isLocal) setQuality(q); })
-      .on(RoomEvent.ConnectionStateChanged, (s) => setLink(s === ConnectionState.Connected ? 'connected' : s === ConnectionState.Disconnected ? 'offline' : 'reconnecting'))
+      .on(RoomEvent.ConnectionStateChanged, (s) => {
+        log(`state: ${s}`);
+        setLink(s === ConnectionState.Connected ? 'connected' : s === ConnectionState.Disconnected ? 'offline' : s === ConnectionState.Connecting ? 'connecting' : 'reconnecting');
+      })
+      .on(RoomEvent.SignalConnected, () => log('signal connected (websocket ok)'))
+      .on(RoomEvent.MediaDevicesError, (e: Error) => log(`media device error: ${errText(e)}`))
       .on(RoomEvent.TrackSubscribed, (t: RemoteTrack) => {
         // Browsers never play remote audio on their own: every remote audio track needs an element (native plays it itself).
         if (IS_WEB && t.kind === Track.Kind.Audio) {
@@ -116,6 +144,7 @@ export function useLiveKit(o: Opts) {
       .on(RoomEvent.ParticipantPermissionsChanged, (_prev, p) => { if (p.isLocal) setPermRev((n) => n + 1); })
       .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
         if (dead) return; // our own cleanup
+        log(`disconnected: ${reason !== undefined ? DisconnectReason[reason] ?? reason : 'unknown'}`);
         if (reason === DisconnectReason.ROOM_DELETED) setEnded(true); else setDropped((n) => n + 1);
       })
       .on(RoomEvent.DataReceived, (payload, p: RemoteParticipant | undefined, _k, topic) => {
@@ -126,24 +155,66 @@ export function useLiveKit(o: Opts) {
       })
       .on(RoomEvent.AudioPlaybackStatusChanged, () => { if (!r.canPlaybackAudio) void r.startAudio().catch(() => undefined); });
     void (async () => {
+      log(`join attempt ${attempt + 1} (${Platform.OS})`);
+      void hasLivePermissions(true).then((ok) => log(`permissions camera+mic: ${ok ? 'granted' : 'MISSING'}`));
+      if (pub.current && video && camOn && !previewRef.current) {
+        void (async () => {
+          if (!(await hasLivePermissions(true))) { log('camera preview skipped: permission missing'); return; }
+          log('camera preview: opening…');
+          try {
+            const tr = await lim(createLocalVideoTrack(ROOM_OPTS.videoCaptureDefaults), 'Camera preview', 8000);
+            if (dead) { tr.stop(); return; }
+            previewRef.current = tr; setPreview(tr); setCamStatus('on');
+            log('camera preview ok');
+          } catch (e) { if (!dead) log(`camera preview FAILED: ${errText(e)}`); }
+        })();
+      }
+      // Audio routing is best effort and must never hold up the join (a hanging native call used to stall here).
+      await lim(setAudioSession(true, pub.current), 'Audio session', 4000).then(() => log('audio session ok'), (e) => log(`audio session: ${errText(e)}`));
+      if (dead) return;
+      let step = 'Token';
       try {
-        await setAudioSession(true, pub.current);
-        const t = await fetchLiveToken(roomId);
+        log('token: requesting…');
+        const t = await lim(fetchLiveToken(roomId), 'Token', 12_000);
         if (dead) return;
-        r.prepareConnection(t.url, t.token);
-        await r.connect(t.url, t.token, { autoSubscribe: true });
+        setLkUrl(maskUrl(t.url));
+        log(`token ok · role=${t.role} · url=${maskUrl(t.url)}${/^wss?:\/\//.test(t.url) ? '' : ' · INVALID URL'}`);
+        step = 'Connect';
+        log('connecting to LiveKit…');
+        await lim(r.connect(t.url, t.token, { autoSubscribe: true, websocketTimeout: 10_000, peerConnectionTimeout: 12_000 }), 'Connect', 16_000);
         if (dead) { void r.disconnect(); return; }
-        await r.startAudio().catch(() => undefined);
+        log('connected');
+        await lim(r.startAudio(), 'Audio', 3000).catch(() => undefined);
         setRoom(r); setError(''); setLink('connected');
-      } catch (e) { if (!dead) { setError(e instanceof Error ? e.message : 'Could not join the live'); setLink('offline'); } }
+      } catch (e) {
+        if (dead) return;
+        log(`${step} FAILED: ${errText(e)}`);
+        void r.disconnect().catch(() => undefined);
+        setError(`${step === 'Token' ? 'Could not get a live token' : 'Could not connect to the live server'}: ${errText(e)}`);
+        setLink('offline');
+      }
     })();
     return () => {
-      dead = true; setRoom(null);
+      dead = true; setRoom(null); roomRef.current = null;
+      const pv = previewRef.current; previewRef.current = null; setPreview(null);
+      if (pv && !r.localParticipant.getTrackPublication(Track.Source.Camera)) pv.stop(); // unpublished preview: release camera
       audioEls.forEach((e) => e.remove()); audioEls.clear();
       void r.disconnect(true).catch(() => undefined); // stops mic + camera tracks and frees listeners
       void setAudioSession(false, false);
     };
-  }, [roomId, me]);
+  }, [roomId, me, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Never an endless "connecting / reconnecting": after 20 s the join is abandoned with a clear error and a Try again button.
+  useEffect(() => {
+    if (!me || link === 'connected' || link === 'offline') return undefined;
+    const t = setTimeout(() => {
+      log(`still ${link} after 20s → stopped`);
+      setError('Could not connect to the live server (timeout). Check your internet, then tap Try again.');
+      setLink('offline');
+      void roomRef.current?.disconnect().catch(() => undefined);
+    }, 20_000);
+    return () => clearTimeout(t);
+  }, [link, me, attempt, log]);
 
   // Browser autoplay policy: if audio is blocked, the first tap / key press anywhere on the page unlocks it (no extra UI).
   useEffect(() => {
@@ -233,8 +304,17 @@ export function useLiveKit(o: Opts) {
       }
       if (cancelled) return;
       void lim(lp.setMicrophoneEnabled(wantMic), 'Microphone').catch((e) => setError(wantMic ? `Microphone: ${(e as Error).message}` : ''));
-      if (wantCam) setCamStatus('starting');
-      void lim(lp.setCameraEnabled(wantCam), 'Camera').then((p) => {
+      if (wantCam && !previewRef.current) setCamStatus('starting');
+      const camP = (async () => {
+        const pv = previewRef.current;
+        if (wantCam && pv && !lp.getTrackPublication(Track.Source.Camera)) {
+          await lp.publishTrack(pv, { source: Track.Source.Camera });
+          log('camera published');
+        }
+        if (!wantCam && pv) { previewRef.current = null; setPreview(null); }
+        return lp.setCameraEnabled(wantCam);
+      })();
+      void lim(camP, 'Camera').then((p) => {
         setCamStatus(wantCam ? (p?.track ? 'on' : 'error') : 'off');
         if (!p?.track) return;
         if (IS_WEB) applyWebBeauty(); else applyNativeBeauty();
@@ -252,12 +332,13 @@ export function useLiveKit(o: Opts) {
   }, [room, appActive, rev]);
 
   const videoOf = useCallback((uid: string): VideoTrack | undefined => {
-    if (!room) return undefined;
+    if (!room) return uid === me && preview ? preview : undefined;
     const p = uid === me ? room.localParticipant : room.getParticipantByIdentity(uid);
     const pubn = p?.getTrackPublication(Track.Source.Camera);
-    return pubn && !pubn.isMuted ? (pubn.videoTrack as VideoTrack | undefined) : undefined;
+    const live = pubn && !pubn.isMuted ? (pubn.videoTrack as VideoTrack | undefined) : undefined;
+    return live ?? (uid === me ? preview ?? undefined : undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, me, rev]);
+  }, [room, me, rev, preview]);
 
   const send = useCallback((topic: string, msg: Record<string, unknown>, reliable = true) => {
     if (!room || link !== 'connected') return;
@@ -270,5 +351,6 @@ export function useLiveKit(o: Opts) {
   }, []);
 
   const count = useMemo(() => (room ? room.numParticipants : 0), [room, rev]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus };
+  const diag = useMemo(() => ({ lines: logRef.current, url: lkUrl }), [diagRev, lkUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus, retry, diag };
 }

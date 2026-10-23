@@ -752,13 +752,17 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
         : room.cover_url && mode === 'video' && !seated && !isHost ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike} />
-      {hasMic && mode === 'video' && camOn && lk.camStatus !== 'on' && (
-        <View pointerEvents="none" style={{ position: 'absolute', top: '42%', left: 24, right: 24, alignItems: 'center' }}>
-          <Text style={[s.rowS, { textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 }]}>
-            {lk.camStatus === 'error' ? (lk.error || 'Camera could not start') : lk.link !== 'connected' ? `Connecting… (${lk.link})` : 'Starting camera…'}
+      {((hasMic && mode === 'video' && camOn && lk.camStatus !== 'on') || lk.link !== 'connected') && (
+        <View pointerEvents="box-none" style={{ position: 'absolute', top: '40%', left: 24, right: 24, alignItems: 'center', gap: 10, zIndex: 25 }}>
+          <Text pointerEvents="none" style={[s.rowS, { textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 }]}>
+            {lk.link === 'offline' && lk.error ? lk.error : lk.camStatus === 'error' ? (lk.error || 'Camera could not start') : lk.link !== 'connected' ? `Connecting… (${lk.link})` : 'Starting camera…'}
           </Text>
+          {lk.link === 'offline' && (
+            <Pressable accessibilityLabel="Try again" onPress={lk.retry} style={[s.smallBtn, { paddingHorizontal: 22, paddingVertical: 10 }]}><Text style={s.smallBtnT}>Try again</Text></Pressable>
+          )}
         </View>
       )}
+      <LiveDiag lines={lk.diag.lines} url={lk.diag.url} link={lk.link} cam={lk.camStatus} beauty={beautyOn} error={lk.error} />
       <Text pointerEvents="none" style={{ position: 'absolute', left: 6, bottom: 2, fontSize: 8, color: 'rgba(255,255,255,0.35)' }}>{BUILD_TAG}</Text>
       <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />
 
@@ -965,6 +969,28 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
       {renderSheet()}
       {stickerSheet && isHost && <StickerEditor stickers={state?.stickers ?? []} onChange={changeStickers} onClose={() => setStickerSheet(false)} />}
       {inviteGame && isHost && <GameInviteSheet game={inviteGame} roomId={room.id} me={me} onClose={() => setInviteGame(null)} />}
+    </View>
+  );
+}
+
+/** On-screen join diagnostics (collapsible). The JS tick proves whether the JS thread is alive: if it stops, JS is frozen. */
+function LiveDiag({ lines, url, link, cam, beauty, error }: { lines: string[]; url: string; link: string; cam: string; beauty: boolean; error: string }) {
+  const [open, setOpen] = useState(true);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const mono = { color: '#9FE870', fontSize: 9, fontFamily: Platform.OS === 'android' ? 'monospace' : undefined } as const;
+  return (
+    <View pointerEvents="box-none" style={{ position: 'absolute', top: 96, left: 8, right: 8, zIndex: 30, alignItems: 'flex-start' }}>
+      <Pressable accessibilityLabel="Toggle diagnostics" onPress={() => setOpen((v) => !v)} style={{ backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
+        <Text style={mono}>{open ? '▼' : '▶'} diag · JS tick {tick} · {link} · cam {cam}</Text>
+      </Pressable>
+      {open && (
+        <View pointerEvents="none" style={{ marginTop: 4, backgroundColor: 'rgba(0,0,0,0.72)', borderRadius: 8, padding: 6, alignSelf: 'stretch' }}>
+          <Text style={mono}>{BUILD_TAG} · url {url || '—'} · beauty {beauty ? 'ON' : 'OFF'}</Text>
+          {!!error && <Text style={[mono, { color: '#FF8A80' }]}>error: {error}</Text>}
+          {lines.map((l, i) => <Text key={i} style={mono}>{l}</Text>)}
+        </View>
+      )}
     </View>
   );
 }
