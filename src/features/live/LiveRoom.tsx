@@ -10,11 +10,11 @@ import { bgSource } from './liveBackgrounds';
 import { StickerLayer } from './LiveStickers';
 import { StickerEditor } from './StickerEditor';
 import { saveStickerKit } from './liveStickers';
-import { Animated, Easing, FlatList, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Animated, Easing, FlatList, Image, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
 import { T } from '../../lib/supabase';
 import { useActiveInterval } from '../../lib/appActive';
 import {
-  endLiveRoom, fetchFriends, fetchLiveEvents, fetchLiveEventsSince, fetchMiniProfiles, subscribeTables, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
+  endLiveRoom, fetchFriends, fetchLiveRoomById, fetchLiveRooms, fetchLiveEvents, fetchLiveEventsSince, fetchMiniProfiles, subscribeTables, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
   fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
   type LiveEvent, type LiveRoom, type LiveRoomState, type LiveSticker, type LiveSeat, type LiveViewer, type MiniProfile,
   nameHtmlOf,
@@ -32,12 +32,10 @@ import { GameInviteSheet, LiveGameStage } from '../games/LiveGame';
 import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '../../lib/games';
 import { NO_BEAUTY, levelsOf, toggleBeauty, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
 import { ensureLivePermissions } from '../../lib/livePermissions';
-import { BUILD_TAG } from '../../lib/buildTag';
-import { jsBeat, jsBeatStop, jsMark } from '../../../modules/gpupixel-camera';
-import { LIVE_FLAGS, fxMark, isMinimal, liveFlag, setLiveFlag, setMinimalHost, useLiveFlags, type LiveFlag } from '../../lib/liveFlags';
+import { announceLiveEnded, markLiveEnded, onLiveEnded } from '../../lib/presence';
 import { Component } from 'react';
 import { BackHandler } from 'react-native';
-import { closeLiveRoom } from '../../lib/livekit';
+import { closeLiveRoom, reapLive } from '../../lib/livekit';
 import { useLiveKit } from './useLiveKit';
 import { usePeerVideo } from './usePeerVideo';
 import { LiveVideo, TileCtlContext, VideoOfContext, type TileCtl } from './LiveVideo';
@@ -123,6 +121,8 @@ type LivePart = 'state' | 'seats' | 'events' | 'viewers' | 'gifts';
 const LIVE_PARTS: readonly LivePart[] = ['state', 'seats', 'events', 'viewers', 'gifts'];
 const LIVE_HEARTBEAT_MS = 15_000;
 const LIVE_FALLBACK_MS = 30_000;
+/** Viewer: the host has been missing from the LiveKit room this long → the live is treated as over (server re-checks). */
+const HOST_GONE_MS = 10_000;
 
 /** New events first, de-duplicated, capped like the original 200-row query. */
 function mergeEvents(fresh: LiveEvent[], prev: LiveEvent[]): LiveEvent[] {
@@ -151,25 +151,104 @@ class LiveBoundary extends Component<{ onClose: () => void; children: ReactNode 
         <Text style={[s.h, { fontSize: 18 }]}>Live could not be shown</Text>
         <Text style={[s.muted, { textAlign: 'center' }]}>{this.state.msg}</Text>
         <Pressable onPress={this.props.onClose} style={[s.btn, { backgroundColor: OR, alignSelf: 'stretch', flex: 0, height: 48 }]}><Text style={[s.btnW, { color: '#000' }]}>Close</Text></Pressable>
-        <Text style={s.rowS}>{BUILD_TAG}</Text>
       </View>
     );
   }
 }
 
-export function LiveRoomView(p: { room: LiveRoom; onClose: () => void }) {
-  return <LiveBoundary onClose={p.onClose}><LiveRoomInner {...p} /></LiveBoundary>;
+const roomHost = (r: LiveRoom) => r.host?.display_name || r.host?.username || 'Live';
+/** Vertical swipe (TikTok-style) → next / previous live. Scroll views (chat) keep their own gesture; taps still like. */
+function useSwipe(cb?: (dir: 1 | -1) => void) {
+  const ref = useRef(cb); ref.current = cb;
+  return useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_e, g) => !!ref.current && Math.abs(g.dy) > 24 && Math.abs(g.dy) > Math.abs(g.dx) * 2,
+    onPanResponderRelease: (_e, g) => { if (Math.abs(g.dy) > 90 || Math.abs(g.vy) > 0.8) ref.current?.(g.dy < 0 ? 1 : -1); },
+    onPanResponderTerminationRequest: () => true,
+  }).panHandlers, []);
 }
 
-function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void }) {
+/** Live room entry: the live is checked BEFORE any live UI (a stale ring / link to an ended live shows "This live has ended",
+ *  never the cover + fake controls). Switching lives remounts the room (keyed), so the old LiveKit room is closed first. */
+export function LiveRoomView(p: { room: LiveRoom; onClose: () => void }) {
+  const [cur, setCur] = useState(p.room);
+  const [status, setStatus] = useState<'check' | 'live' | 'ended'>('check');
+  const [others, setOthers] = useState<LiveRoom[]>([]);
+  const [hostP, setHostP] = useState<MiniProfile | undefined>();
+  useEffect(() => {
+    let alive = true;
+    setStatus('check');
+    void fetchLiveRooms('All').then((l) => { if (alive) setOthers(l); }).catch(() => undefined);
+    void fetchLiveRoomById(cur.id).then((r) => {
+      if (!alive) return;
+      if (r && r.is_live !== false) { setStatus('live'); return; }
+      markLiveEnded(cur.host_id, cur.id);
+      setStatus('ended');
+      void fetchMiniProfiles([cur.host_id]).then((m) => { if (alive) setHostP(m[cur.host_id]); }).catch(() => undefined);
+    }).catch(() => { if (alive) setStatus('live'); }); // offline: the room shows its own connection state
+    return () => { alive = false; };
+  }, [cur.id, cur.host_id]);
+  const list = useMemo(() => others.filter((r) => r.id !== cur.id), [others, cur.id]);
+  const swipe = useCallback((dir: 1 | -1) => {
+    const i = others.findIndex((r) => r.id === cur.id);
+    const next = i < 0 ? (dir === 1 ? list[0] : list[list.length - 1]) : others[(i + dir + others.length) % others.length];
+    if (next && next.id !== cur.id) setCur(next); else notify('No other lives right now');
+  }, [others, list, cur.id]);
+  if (status === 'check') return <View style={[s.root, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator color={OR} /></View>;
+  if (status === 'ended') return <LiveEndedView hostP={hostP} hostName={hostP ? nameOf(hostP) : roomHost(cur)} others={list} onPick={setCur} onClose={p.onClose} onSwipe={swipe} />;
+  return <LiveBoundary key={cur.id} onClose={p.onClose}><LiveRoomInner room={cur} onClose={p.onClose} others={list} onPick={setCur} onSwipe={swipe} /></LiveBoundary>;
+}
+
+/** Shown to viewers the moment a live is over (host ended, server closed it, host gone, or opened from a stale link). */
+function LiveEndedView({ hostP, hostName, others, onPick, onClose, onSwipe }: { hostP?: MiniProfile; hostName: string; others: LiveRoom[]; onPick: (r: LiveRoom) => void; onClose: () => void; onSwipe: (dir: 1 | -1) => void }) {
+  const pan = useSwipe(others.length ? onSwipe : undefined);
+  const next = others[0];
+  return (
+    <View style={[s.root, { paddingHorizontal: 22, paddingTop: 84 }]} {...pan}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,165,0,0.06)' }]} />
+      <Pressable accessibilityLabel="Close" onPress={onClose} style={[s.xBtn, { position: 'absolute', top: 48, right: 16 }]}><Icon name="x" size={18} /></Pressable>
+      <View style={{ alignItems: 'center' }}>
+        <View style={{ padding: 4, borderRadius: 64, borderWidth: 2, borderColor: 'rgba(255,255,255,0.18)', opacity: 0.9 }}><Avatar p={hostP} name={hostName} size={92} /></View>
+        <View style={{ marginTop: 14, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 99, paddingHorizontal: 12, paddingVertical: 4 }}>
+          <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '900', letterSpacing: 1.2 }}>LIVE ENDED</Text>
+        </View>
+        <Text style={[s.h, { fontSize: 22, marginTop: 12, textAlign: 'center' }]}>This live has ended</Text>
+        <Text style={[s.muted, { textAlign: 'center', marginTop: 6 }]}>Thanks for watching {hostName}! Catch another live below.</Text>
+      </View>
+      <Text style={[s.h, { fontSize: 14, marginTop: 30, marginBottom: 10 }]}>Live now</Text>
+      {others.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }} style={{ flexGrow: 0 }}>
+          {others.slice(0, 10).map((r) => (
+            <Pressable key={r.id} accessibilityLabel={`Watch ${roomHost(r)}`} onPress={() => onPick(r)} style={{ width: 128, height: 172, borderRadius: 16, overflow: 'hidden', backgroundColor: '#1c1c22', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
+              {r.cover_url ? <Image source={{ uri: r.cover_url }} style={StyleSheet.absoluteFill} /> : null}
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.3)' }]} />
+              <View style={{ position: 'absolute', top: 8, left: 8, backgroundColor: RED, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 }}><Text style={{ color: '#fff', fontSize: 9, fontWeight: '900' }}>LIVE</Text></View>
+              <View style={{ position: 'absolute', left: 8, right: 8, bottom: 8 }}>
+                <Text numberOfLines={1} style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>{roomHost(r)}</Text>
+                <Text numberOfLines={1} style={{ color: OR, fontSize: 10, fontWeight: '700' }}>{r.category}</Text>
+              </View>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : (
+        <View style={{ borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.04)', padding: 18, alignItems: 'center' }}>
+          <Text style={[s.muted, { textAlign: 'center' }]}>No other lives right now. Check back soon!</Text>
+        </View>
+      )}
+      <View style={{ flex: 1 }} />
+      {next && <Text style={[s.rowS, { textAlign: 'center', marginBottom: 10 }]}>Swipe up for the next live</Text>}
+      {next && (
+        <Pressable accessibilityLabel="Watch next live" onPress={() => onPick(next)} style={[s.btn, { backgroundColor: OR, flex: 0, height: 50, marginBottom: 10 }]}><Text style={[s.btnW, { color: '#000' }]}>Watch next live</Text></Pressable>
+      )}
+      <Pressable accessibilityLabel="Back to home" onPress={onClose} style={[s.btn, { backgroundColor: 'rgba(255,255,255,0.1)', flex: 0, height: 48, marginBottom: 40 }]}><Text style={s.btnW}>Back to home</Text></Pressable>
+    </View>
+  );
+}
+
+function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveRoom; onClose: () => void; others: LiveRoom[]; onPick: (r: LiveRoom) => void; onSwipe: (dir: 1 | -1) => void }) {
   const [me, setMe] = useState('');
   const isHost = !!me && me === room.host_id;
   const seated = room.layout === 'seats' || room.layout === 'seats2' || room.layout === 'seats3';
   const mode = room.mode ?? 'video';
-  const flags = useLiveFlags();
-  // Render counter: synchronous mark per render (first 300, then every 100th) → a render loop shows up in the freeze report.
-  const renders = useRef(0); renders.current += 1;
-  if (renders.current <= 300 || renders.current % 100 === 0) jsMark(`render #${renders.current}`);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
     let m = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
@@ -281,8 +360,6 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
 
   // Realtime: batch bursts (likes, gifts) into one small refresh; viewer heartbeats are coalesced longer.
   useEffect(() => {
-    fxMark('realtime');
-    if (!flags.chat) return undefined; // safe mode: no Realtime socket (the 30 s poll still repairs the state)
     const pending = new Set<LivePart>();
     const timers: Record<'fast' | 'slow', ReturnType<typeof setTimeout> | null> = { fast: null, slow: null };
     const flush = (k: 'fast' | 'slow') => {
@@ -303,12 +380,11 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
       { table: T.gifts, filter: `room_id=eq.${room.id}` },
       { table: T.liveViewers, filter: `room_id=eq.${room.id}` },
     ], (row, table) => {
-      jsMark(`> rt ${table}`);
       if (table === T.liveViewers && row.user_id === meRef.current && row.kicked === true) return kicked();
       schedule(table === T.liveEvents ? 'events' : table === T.liveSeats ? 'seats' : table === T.live ? 'state' : table === T.gifts ? 'gifts' : 'viewers');
     });
     return () => { off(); if (timers.fast) clearTimeout(timers.fast); if (timers.slow) clearTimeout(timers.slow); };
-  }, [room.id, refresh, kicked, flags.chat]);
+  }, [room.id, refresh, kicked]);
 
   useActiveInterval(() => {
     void heartbeatViewer(room.id).then((ok) => { if (!ok) kicked(); }).catch(() => undefined);
@@ -317,10 +393,8 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
 
   const count = Math.max(viewers.length, 1);
   useEffect(() => {
-    fxMark('peakViewers');
-    if (!flags.meta) return;
     if (isHost && state && count > state.peak_viewers) void updateRoom(room.id, { peak_viewers: count }).catch(() => undefined);
-  }, [isHost, state, count, room.id, flags.meta]);
+  }, [isHost, state, count, room.id]);
 
   // Viewer: room ended by host → summary.
   useEffect(() => { if (!isHost && state && !state.is_live && !summary) setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) }); }, [isHost, state, summary]);
@@ -342,7 +416,7 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
   });
   const speakingIds = lk.speaking;
   // During a game the other competitor streams from another room: add a video-only link to it (viewers + players alike).
-  const peer = usePeerVideo(room.id, flags.seats && flags.game && !!me && (isHost || !!gate?.paid) && !summary && roomGame?.status === 'active');
+  const peer = usePeerVideo(room.id, !!me && (isHost || !!gate?.paid) && !summary && roomGame?.status === 'active');
   const lkVideoOf = lk.videoOf; const peerVideoOf = peer.videoOf;
   const videoOf = useCallback((uid: string) => lkVideoOf(uid) ?? peerVideoOf(uid), [lkVideoOf, peerVideoOf]);
   // The two game cards behave exactly like seats: same seat rows (mic / camera state), same LiveKit tracks, same seat sheet.
@@ -357,8 +431,8 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
   useEffect(() => { if (lk.dropped) void refresh(['state']).catch(() => undefined); }, [lk.dropped, refresh]);
   // Game start/stop is pushed over the data channel (instant); the DB row stays the source of truth for late joiners.
   const lkOn = lk.on; const lkSend = lk.send;
-  useEffect(() => { fxMark('gameListen'); if (!flags.game) return undefined; return lkOn('game', () => { jsMark('> data game'); void reloadGame(); }); }, [lkOn, reloadGame, flags.game]);
-  useEffect(() => { fxMark('gameAnnounce'); if (flags.game && isHost && roomGame) lkSend('game', { id: roomGame.id, st: roomGame.status }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, roomGame?.id, roomGame?.status, lk.link, flags.game]);
+  useEffect(() => lkOn('game', () => void reloadGame()), [lkOn, reloadGame]);
+  useEffect(() => { if (isHost && roomGame) lkSend('game', { id: roomGame.id, st: roomGame.status }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, roomGame?.id, roomGame?.status, lk.link]);
   const comments = state?.allow_comments ?? true;
   const giftsOn = state?.allow_gifts ?? true;
   const paused = state?.paused ?? false;
@@ -468,8 +542,6 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
   }, [likePulse]);
   /** Tap anywhere: a heart leaves the touched point and lands on the like counter in the top bar. */
   const like = (x: number, y: number) => {
-    if (!liveFlag('likes')) return;
-    jsMark('> like');
     const id = Date.now() + Math.random();
     const spawn = (tx: number, ty: number) => setHearts((h) => [...h.slice(-14), { id, x, y, tx, ty }]);
     const target = likeRef.current; const root = rootRef.current;
@@ -508,9 +580,21 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
   const endLive = () => {
     setSheet(null); setPanel(null); forfeitRef.current?.();
     lk.send('live_ended', {}); // instant notice to everyone; the server repeats it and then closes the LiveKit room
+    announceLiveEnded(room.id, room.host_id); // every open app: LIVE ring off + viewers outside LiveKit notified
     setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) });
     void finishLive(room.id, Math.max(state?.peak_viewers ?? 0, count));
   };
+  // Viewer side "live ended", from every source: Realtime broadcast from the host app (this hook), LiveKit data message /
+  // room deleted (lk.ended), DB row ended (state), or the host gone from the LiveKit room for HOST_GONE_MS.
+  const endNow = useCallback(() => setSummary((x) => x ?? { secs: Math.round((Date.now() - startedAt.current) / 1000) }), []);
+  useEffect(() => onLiveEnded((id) => { if (id === room.id && meRef.current !== room.host_id) endNow(); }), [room.id, room.host_id, endNow]);
+  useEffect(() => {
+    if (isHost || summary || lk.link !== 'connected' || lk.hostHere) return undefined;
+    const t = setTimeout(() => { void reapLive(room.id).catch(() => undefined); endNow(); }, HOST_GONE_MS);
+    return () => clearTimeout(t);
+  }, [isHost, summary, lk.link, lk.hostHere, room.id, endNow]);
+  useEffect(() => { if (summary && !isHost) { markLiveEnded(room.host_id, room.id); setSheet(null); setPanel(null); setComposer(false); } }, [summary, isHost, room.id, room.host_id]);
+  const swipe = useSwipe(!isHost && !sheet && !panel && !composer && !inGame ? onSwipe : undefined);
   useEffect(() => { if (!isHost) return; setHostingRoom(room.id); return () => setHostingRoom(null); }, [isHost, room.id]);
   // Android hardware back: host → "End this live?", everyone else leaves. Always works, even while the camera is starting.
   const backRef = useRef<() => void>(() => undefined);
@@ -565,7 +649,7 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
         style={[s.seat, { overflow: 'hidden' }, o.tall ? { flex: 1 } : { aspectRatio: 1 }, x.user_id ? s.seatOn : s.seatEmpty, moveFrom === idx && { borderColor: '#34D399', borderWidth: 2 }]}>
         {x.user_id ? (
           <>
-            {mode === 'video' && !x.cam_off && (flags.seats || x.user_id === room.host_id) ? <LiveVideo track={videoOf(x.user_id)} mirror={isMe} /> : null}
+            {mode === 'video' && !x.cam_off ? <LiveVideo track={videoOf(x.user_id)} mirror={isMe} /> : null}
             <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
             <View testID={`seat-gifts-${idx}`} style={[s.pill, { position: 'absolute', right: 4, top: idx === 0 ? 20 : 4, zIndex: 5 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
@@ -715,6 +799,7 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
 
   const openShare = () => { setPanel('share'); void fetchFriends().then(setFriends).catch(() => setFriends([])); };
 
+  if (summary && !isHost) return <LiveEndedView hostP={host} hostName={hostName} others={others} onPick={onPick} onClose={onClose} onSwipe={onSwipe} />;
   if (summary) {
     const peak = Math.max(state?.peak_viewers ?? 0, count, 1);
     return (
@@ -756,7 +841,7 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
   ) : null;
 
   return (
-    <View ref={rootRef} collapsable={false} style={s.root}>
+    <View ref={rootRef} collapsable={false} style={s.root} {...swipe}>
       {bgAllowed && bgSource(bgKey) != null && (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
           <Image source={bgSource(bgKey)} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />
@@ -776,9 +861,7 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
           )}
         </View>
       )}
-      <LiveDiag lines={lk.diag.lines} url={lk.diag.url} link={lk.link} cam={lk.camStatus} beauty={beautyOn} error={lk.error} renders={renders.current} flags={flags} />
-      <Text pointerEvents="none" style={{ position: 'absolute', left: 6, bottom: 2, fontSize: 8, color: 'rgba(255,255,255,0.35)' }}>{BUILD_TAG}</Text>
-      {flags.meta && <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />}
+      <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />
 
       {/* top bar */}
       <View style={s.top} pointerEvents="box-none">
@@ -836,7 +919,7 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
       {inGame && roomGame && (
         <VideoOfContext.Provider value={videoOf}>
           <TileCtlContext.Provider value={tileCtl}>
-            {flags.game && <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />}
+            <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />
           </TileCtlContext.Provider>
         </VideoOfContext.Provider>
       )}
@@ -983,45 +1066,6 @@ function LiveRoomInner({ room, onClose }: { room: LiveRoom; onClose: () => void 
       {renderSheet()}
       {stickerSheet && isHost && <StickerEditor stickers={state?.stickers ?? []} onChange={changeStickers} onClose={() => setStickerSheet(false)} />}
       {inviteGame && isHost && <GameInviteSheet game={inviteGame} roomId={room.id} me={me} onClose={() => setInviteGame(null)} />}
-    </View>
-  );
-}
-
-/** On-screen join diagnostics (collapsible). The JS tick proves whether the JS thread is alive: if it stops, JS is frozen. */
-function LiveDiag({ lines, url, link, cam, beauty, error, renders, flags }: { lines: string[]; url: string; link: string; cam: string; beauty: boolean; error: string; renders: number; flags: Record<LiveFlag, boolean> }) {
-  const [open, setOpen] = useState(true);
-  const minimal = isMinimal(flags);
-  const [tick, setTick] = useState(0);
-  // Heartbeat every 1 s: the counter on screen + the native freeze watchdog (6 s without a beat = frozen → report + Close app).
-  useEffect(() => {
-    jsBeat();
-    const t = setInterval(() => { jsBeat(); setTick((n) => n + 1); }, 1000);
-    return () => { clearInterval(t); jsBeatStop(); };
-  }, []);
-  const mono = { color: '#9FE870', fontSize: 9, fontFamily: Platform.OS === 'android' ? 'monospace' : undefined } as const;
-  return (
-    <View pointerEvents="box-none" style={{ position: 'absolute', top: 96, left: 8, right: 8, zIndex: 30, alignItems: 'flex-start' }}>
-      <Pressable accessibilityLabel="Toggle diagnostics" onPress={() => setOpen((v) => !v)} style={{ backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
-        <Text style={mono}>{open ? '▼' : '▶'} diag · JS alive {tick}s · renders {renders} · {link} · cam {cam}{minimal ? ' · SAFE' : ''}</Text>
-      </Pressable>
-      {open && (
-        <View pointerEvents="box-none" style={{ marginTop: 4, backgroundColor: 'rgba(0,0,0,0.72)', borderRadius: 8, padding: 6, alignSelf: 'stretch' }}>
-          {/* Safe mode: minimal host = connect + mic/camera publish + End Live. Each feature can also be switched alone. */}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: 4 }}>
-            <Pressable accessibilityLabel="Toggle safe mode" onPress={() => setMinimalHost(!minimal)} style={{ backgroundColor: minimal ? '#FF8A00' : 'rgba(255,255,255,0.15)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 }}>
-              <Text style={[mono, { color: minimal ? '#000' : '#fff' }]}>{minimal ? 'SAFE MODE ON' : 'Safe mode (minimal host)'}</Text>
-            </Pressable>
-            {LIVE_FLAGS.map((f) => (
-              <Pressable key={f.key} accessibilityLabel={`Toggle ${f.label}`} onPress={() => setLiveFlag(f.key, !flags[f.key])} style={{ backgroundColor: flags[f.key] ? 'rgba(159,232,112,0.25)' : 'rgba(255,80,80,0.35)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 }}>
-                <Text style={[mono, { color: '#fff' }]}>{f.label} {flags[f.key] ? 'on' : 'off'}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <Text style={mono}>{BUILD_TAG} · url {url || '—'} · beauty {beauty ? 'ON' : 'OFF'}</Text>
-          {!!error && <Text style={[mono, { color: '#FF8A80' }]}>error: {error}</Text>}
-          {flags.diag && lines.map((l, i) => <Text key={i} style={mono}>{l}</Text>)}
-        </View>
-      )}
     </View>
   );
 }

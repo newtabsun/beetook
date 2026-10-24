@@ -14,7 +14,7 @@ const RPC_ONLINE = 'app_9e1318caf6_online_ids';
 const HEARTBEAT_MS = 45_000;
 const RECHECK_MS = 60_000;
 /** Live list is pushed by Realtime; this slow poll only repairs a missed event. */
-const LIVE_RECHECK_MS = 300_000;
+const LIVE_RECHECK_MS = 60_000;
 /** Several live-table changes in a row (viewer peaks, settings) → one refresh. */
 const LIVE_DEBOUNCE_MS = 3_000;
 /** Only what avatars and openLive() need (no stickers/settings payload). */
@@ -27,6 +27,21 @@ const live = new Map<string, LiveRoom>();
 const subs = new Set<() => void>();
 let self: string | null = null;
 const emit = () => subs.forEach((f) => f());
+
+/** Instant "live ended" between apps (Realtime broadcast): the ring disappears at once, even where the DB row is hidden. */
+let bus: RealtimeChannel | null = null;
+const endedCbs = new Set<(roomId: string, hostId: string) => void>();
+/** Drops a host's LIVE ring at once (live ended / found ended). */
+export function markLiveEnded(hostId: string, roomId?: string) {
+  const r = live.get(hostId);
+  if (r && (!roomId || r.id === roomId)) { live.delete(hostId); emit(); }
+}
+export function onLiveEnded(cb: (roomId: string, hostId: string) => void): () => void { endedCbs.add(cb); return () => { endedCbs.delete(cb); }; }
+/** Host: tell every open app that this live ended (rings + viewers), then the DB / LiveKit close follows. */
+export function announceLiveEnded(roomId: string, hostId: string) {
+  markLiveEnded(hostId, roomId);
+  void bus?.send({ type: 'broadcast', event: 'ended', payload: { roomId, hostId } }).catch(() => undefined);
+}
 
 let liveHandler: ((room: LiveRoom) => void) | null = null;
 export function setLiveNavigator(h: (room: LiveRoom) => void): () => void {
@@ -84,7 +99,19 @@ export function startPresence(userId: string): () => void {
   ch.subscribe((status) => { if (status === 'SUBSCRIBED' && AppState.currentState !== 'background') goOnline(); });
 
   const liveCh = supabase.channel(`live-status-${Math.random().toString(36).slice(2, 8)}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: T.live }, () => refreshLiveSoon())
+    .on('postgres_changes', { event: '*', schema: 'public', table: T.live }, (payload) => {
+      const n = (payload as { new?: { id?: string; host_id?: string; is_live?: boolean } }).new;
+      if (n?.host_id && n.is_live === false) markLiveEnded(n.host_id, n.id); // ended: ring off now, no debounce
+      refreshLiveSoon();
+    })
+    .subscribe();
+  bus = supabase.channel('live-status-bus')
+    .on('broadcast', { event: 'ended' }, ({ payload }) => {
+      const p = payload as { roomId?: string; hostId?: string };
+      if (!p.roomId || !p.hostId) return;
+      markLiveEnded(p.hostId, p.roomId);
+      endedCbs.forEach((f) => f(p.roomId!, p.hostId!));
+    })
     .subscribe();
   void refreshLive();
 
@@ -99,6 +126,7 @@ export function startPresence(userId: string): () => void {
     if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
     goOffline();
     void supabase.removeChannel(ch); void supabase.removeChannel(liveCh);
+    if (bus) { void supabase.removeChannel(bus); bus = null; }
     if (self === userId) self = null;
     present.clear(); recent.clear(); live.clear(); emit();
   };

@@ -17,7 +17,7 @@ import { attachLiveBeauty, jsMark, setLiveBeauty, type BeautyLevels } from '../.
 import { useAppActive } from '../../lib/appActive';
 import { WebBeautyProcessor } from './webBeautyProcessor';
 import { hasLivePermissions } from '../../lib/livePermissions';
-import { fxMark, liveFlag, traced } from '../../lib/liveFlags';
+import { fxMark, traced } from '../../lib/liveFlags';
 
 export type LiveLink = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 type DataCb = (from: string, msg: Record<string, unknown>) => void;
@@ -36,6 +36,8 @@ interface Opts {
 const IS_WEB = Platform.OS === 'web';
 /** A viewer asks the server to close the live when the host has been gone this long (the server double-checks). */
 const HOST_GRACE_MS = 60_000;
+/** Disconnect of the previous live (switching lives): the next join waits for it, so two rooms never run at once. */
+let prevLeave: Promise<unknown> = Promise.resolve();
 
 // ~24 kbps speech Opus + DTX + RED; simulcast so viewers on weak links drop to a lower layer. maintain-framerate keeps motion
 // smooth (and latency low) by lowering resolution instead of frame rate when the link or CPU is short.
@@ -101,16 +103,10 @@ export function useLiveKit(o: Opts) {
   // and the same track is published once connected (no second camera open).
   const [preview, setPreview] = useState<LocalVideoTrack | null>(null);
   const previewRef = useRef<LocalVideoTrack | null>(null);
-  // On-screen diagnostics: every step of the join (audio, token, signal, WebRTC, camera) with its time and error.
-  const logRef = useRef<string[]>([]);
-  const [diagRev, setDiagRev] = useState(0);
-  const [lkUrl, setLkUrl] = useState('');
-  const t0 = useRef(Date.now());
-  const log = useCallback((line: string) => {
-    jsMark(line); // also kept natively: survives a frozen JS thread and goes into the freeze report
-    logRef.current = [...logRef.current.slice(-13), `${((Date.now() - t0.current) / 1000).toFixed(1)}s ${line}`];
-    if (liveFlag('diag')) setDiagRev((n) => n + 1); // diag off: lines are still kept natively, no re-render per line
-  }, []);
+  // Join steps go to the native freeze report in development builds only (no state, no re-render, nothing in production).
+  const log = useCallback((line: string) => { if (__DEV__) jsMark(line); }, []);
+  const [hostHere, setHostHere] = useState(true); // the host is in the LiveKit room (viewers: false for long = live is over)
+  const audioMode = useRef<boolean | null>(null); // audio session role already configured (publisher / viewer)
   const retry = useCallback(() => { setError(''); setLink('connecting'); setAttempt((n) => n + 1); }, []);
 
   useEffect(() => {
@@ -122,12 +118,11 @@ export function useLiveKit(o: Opts) {
     const bump = traced('ev bump', () => setRev((n) => n + 1));
     const audioEls = new Map<string, HTMLMediaElement>();
     r.on(RoomEvent.ActiveSpeakersChanged, traced('ev speakers', (s: { identity: string }[]) => {
-      if (!liveFlag('speakers')) return;
       const ids = s.map((p) => p.identity);
       // Only a real change re-renders (the event fires several times per second while somebody talks).
       setSpeaking((prev) => (prev.size === ids.length && ids.every((i) => prev.has(i)) ? prev : new Set(ids)));
     }))
-      .on(RoomEvent.ConnectionQualityChanged, traced('ev quality', (q: ConnectionQuality, p: { isLocal: boolean }) => { if (p.isLocal && liveFlag('speakers')) setQuality(q); }))
+      .on(RoomEvent.ConnectionQualityChanged, traced('ev quality', (q: ConnectionQuality, p: { isLocal: boolean }) => { if (p.isLocal) setQuality(q); }))
       .on(RoomEvent.ConnectionStateChanged, (s) => {
         log(`state: ${s}`);
         setLink(s === ConnectionState.Connected ? 'connected' : s === ConnectionState.Disconnected ? 'offline' : s === ConnectionState.Connecting ? 'connecting' : 'reconnecting');
@@ -167,7 +162,11 @@ export function useLiveKit(o: Opts) {
       // timer, render or beat could ever run again. Native plays remote audio by itself; web unlocks via a user gesture
       // (effect below). The status is only logged now, never answered with startAudio().
       .on(RoomEvent.AudioPlaybackStatusChanged, traced('ev audioPlayback', (ok: boolean) => { jsMark(`audio playback ${ok ? 'on' : 'blocked'}`); }));
+    const hostCheck = () => setHostHere(r.localParticipant.identity === hostRef.current || !!r.getParticipantByIdentity(hostRef.current));
+    r.on(RoomEvent.ParticipantConnected, hostCheck).on(RoomEvent.ParticipantDisconnected, hostCheck);
     void (async () => {
+      await lim(prevLeave, 'Previous live', 3000).catch(() => undefined);
+      if (dead) return;
       log(`join attempt ${attempt + 1} (${Platform.OS})`);
       void hasLivePermissions(true).then((ok) => log(`permissions camera+mic: ${ok ? 'granted' : 'MISSING'}`));
       if (pub.current && video && camOn && !previewRef.current) {
@@ -183,6 +182,7 @@ export function useLiveKit(o: Opts) {
         })();
       }
       // Audio routing is best effort and must never hold up the join (a hanging native call used to stall here).
+      audioMode.current = pub.current;
       await lim(setAudioSession(true, pub.current), 'Audio session', 4000).then(() => log('audio session ok'), (e) => log(`audio session: ${errText(e)}`));
       if (dead) return;
       let step = 'Token';
@@ -190,7 +190,6 @@ export function useLiveKit(o: Opts) {
         log('token: requesting…');
         const t = await lim(fetchLiveToken(roomId), 'Token', 12_000);
         if (dead) return;
-        setLkUrl(maskUrl(t.url));
         log(`token ok · role=${t.role} · url=${maskUrl(t.url)}${/^wss?:\/\//.test(t.url) ? '' : ' · INVALID URL'}`);
         step = 'Connect';
         log('connecting to LiveKit…');
@@ -203,7 +202,7 @@ export function useLiveKit(o: Opts) {
         // Web only: browsers need startAudio() for autoplay. Never on native (see the AudioPlaybackStatusChanged note above).
         if (IS_WEB) await lim(r.startAudio(), 'Audio', 3000).catch(() => undefined);
         log('room ready → UI');
-        setRoom(r); setError(''); setLink('connected');
+        setRoom(r); hostCheck(); setError(''); setLink('connected');
       } catch (e) {
         if (dead) return;
         log(`${step} FAILED: ${errText(e)}`);
@@ -217,8 +216,8 @@ export function useLiveKit(o: Opts) {
       const pv = previewRef.current; previewRef.current = null; setPreview(null);
       if (pv && !r.localParticipant.getTrackPublication(Track.Source.Camera)) pv.stop(); // unpublished preview: release camera
       audioEls.forEach((e) => e.remove()); audioEls.clear();
-      void r.disconnect(true).catch(() => undefined); // stops mic + camera tracks and frees listeners
-      void setAudioSession(false, false);
+      prevLeave = r.disconnect(true).catch(() => undefined); // stops mic + camera tracks and frees listeners
+      void setAudioSession(false, false); audioMode.current = null;
     };
   }, [roomId, me, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -267,7 +266,8 @@ export function useLiveKit(o: Opts) {
     fxMark('syncPermissions');
     if (!room) return;
     void syncLivePermissions(roomId).catch(() => undefined);
-    void setAudioSession(true, canPublish);
+    // The join already configured the audio session for this role: only a real role change (seat taken / left) redoes it.
+    if (audioMode.current !== canPublish) { audioMode.current = canPublish; void setAudioSession(true, canPublish); }
   }, [room, roomId, canPublish]);
 
   // Web beauty: "None" publishes the raw camera (no processor at all); any level inserts the beauty processor into the
@@ -305,12 +305,15 @@ export function useLiveKit(o: Opts) {
   useEffect(() => {
     fxMark('beauty');
     beautyRef.current = beauty;
-    if (!liveFlag('beauty')) return; // safe mode: the beauty module is never touched
     setLiveBeauty(beauty); // native: the frame effect reads these levels (0/0 = untouched frames)
     if (IS_WEB) applyWebBeauty(); else applyNativeBeauty();
   }, [beauty, applyWebBeauty, applyNativeBeauty]);
 
-  // Publish state follows the UI state; when publishing stops the hardware is released (battery + privacy).
+  // Publish state follows the UI state. ONE serialized, idempotent pass per change: each track is published once (the camera
+  // reuses the preview track, no 2nd capture); afterwards only mute/unmute (muting the camera also releases it).
+  // Before: the preview track was published and then setCameraEnabled(true) ran again ("camera enable"), and every state
+  // change re-ran setMicrophoneEnabled / setCameraEnabled even when nothing had to change.
+  const pubChain = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
     fxMark('publish');
     if (!room || link !== 'connected') return undefined;
@@ -318,39 +321,39 @@ export function useLiveKit(o: Opts) {
     const wantMic = canPublish && micOn && !muted;
     const wantCam = canPublish && video && camOn && !muted && appActive;
     let cancelled = false;
-    const lim = <T,>(p: Promise<T>, what: string) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`${what} did not start (timeout)`)), 10_000))]);
-    const t = setTimeout(() => { void (async () => { // small delay: the server-side permission update must land before publishing
+    const pass = async () => {
+      if (cancelled) return; // a newer pass is already queued
       // Never trigger an Android permission dialog inside the room (it pauses the activity → black camera): check only.
       if ((wantMic || wantCam) && !(await hasLivePermissions(wantCam))) {
         if (!cancelled) { setCamStatus('error'); setError('Camera / microphone permission is off. Allow it in Settings, then start the live again.'); }
         return;
       }
       if (cancelled) return;
-      // Step by step (audio first, then video), each step logged BEFORE it starts so a freeze shows the exact step.
-      log(`publish mic ${wantMic ? 'on' : 'off'}: start`);
-      try { await lim(lp.setMicrophoneEnabled(wantMic), 'Microphone'); log('publish mic: ok'); } catch (e) {
-        log(`publish mic FAILED: ${errText(e)}`); if (wantMic) setError(`Microphone: ${errText(e)}`);
-      }
+      const mic = lp.getTrackPublication(Track.Source.Microphone);
+      try {
+        if (!mic) { if (wantMic) { log('mic: publish'); await lim(lp.setMicrophoneEnabled(true), 'Microphone'); } }
+        else if (wantMic === mic.isMuted) { log(`mic: ${wantMic ? 'unmute' : 'mute'}`); await lim((wantMic ? mic.unmute() : mic.mute()) as Promise<unknown>, 'Microphone'); }
+      } catch (e) { log(`mic FAILED: ${errText(e)}`); if (wantMic) setError(`Microphone: ${errText(e)}`); }
       if (cancelled) return;
-      if (wantCam && !previewRef.current) setCamStatus('starting');
-      const camP = (async () => {
+      try {
+        const cam = lp.getTrackPublication(Track.Source.Camera);
         const pv = previewRef.current;
-        if (wantCam && pv && !lp.getTrackPublication(Track.Source.Camera)) {
-          log('publish camera (preview track, no 2nd capture): start');
-          await lp.publishTrack(pv, { source: Track.Source.Camera });
-          log('publish camera: ok');
-        }
-        log(`camera ${wantCam ? 'enable' : 'disable'}: start`);
-        if (!wantCam && pv) { previewRef.current = null; setPreview(null); }
-        return lp.setCameraEnabled(wantCam);
-      })();
-      void lim(camP, 'Camera').then((p) => {
-        setCamStatus(wantCam ? (p?.track ? 'on' : 'error') : 'off');
-        log(`camera ${wantCam ? 'enable' : 'disable'}: ok`);
-        if (!p?.track || !liveFlag('beauty')) return;
-        if (IS_WEB) applyWebBeauty(); else applyNativeBeauty();
-      }).catch((e) => { if (wantCam) { setCamStatus('error'); setError(`Camera: ${(e as Error).message}`); } });
-    })(); }, canPublish ? 350 : 0);
+        if (!cam) {
+          if (wantCam) {
+            if (!pv) setCamStatus('starting');
+            log(pv ? 'camera: publish preview track' : 'camera: publish');
+            await lim((pv ? lp.publishTrack(pv, { source: Track.Source.Camera }) : lp.setCameraEnabled(true)) as Promise<unknown>, 'Camera');
+          } else if (pv) { pv.stop(); previewRef.current = null; setPreview(null); } // never published: release the camera
+        } else if (wantCam === cam.isMuted) { log(`camera: ${wantCam ? 'unmute' : 'mute'}`); await lim((wantCam ? cam.unmute() : cam.mute()) as Promise<unknown>, 'Camera'); }
+        const now = lp.getTrackPublication(Track.Source.Camera);
+        if (now?.track && previewRef.current === now.track) { previewRef.current = null; setPreview(null); } // the publication owns it now
+        const on = !!now?.track && !now.isMuted;
+        setCamStatus(wantCam ? (on ? 'on' : 'error') : 'off');
+        if (on) { if (IS_WEB) applyWebBeauty(); else applyNativeBeauty(); }
+      } catch (e) { log(`camera FAILED: ${errText(e)}`); if (wantCam) { setCamStatus('error'); setError(`Camera: ${errText(e)}`); } }
+    };
+    // Small delay: the server-side permission update must land before publishing.
+    const t = setTimeout(() => { pubChain.current = pubChain.current.then(pass).catch(() => undefined); }, canPublish ? 350 : 0);
     return () => { cancelled = true; clearTimeout(t); };
   }, [room, link, canPublish, micOn, camOn, video, muted, appActive, applyWebBeauty, permRev]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -384,7 +387,6 @@ export function useLiveKit(o: Opts) {
 
   // Stable API object: only changes when its parts change (screens may safely list `lk` in effect deps).
   const count = useMemo(() => (room ? room.numParticipants : 0), [room, rev]); // eslint-disable-line react-hooks/exhaustive-deps
-  const diag = useMemo(() => ({ lines: logRef.current, url: lkUrl }), [diagRev, lkUrl]); // eslint-disable-line react-hooks/exhaustive-deps
-  return useMemo(() => ({ room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus, retry, diag }),
-    [room, link, quality, speaking, videoOf, send, on, error, count, ended, dropped, camStatus, retry, diag]);
+  return useMemo(() => ({ room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus, retry, hostHere }),
+    [room, link, quality, speaking, videoOf, send, on, error, count, ended, dropped, camStatus, retry, hostHere]);
 }

@@ -22,9 +22,9 @@ try { Native = requireNativeViewManager('GpuPixelCamera'); } catch { Native = nu
 let NativeMod: { setLiveBeauty(s: number, w: number): void; jsBeat?(): void; jsBeatStop?(): void; jsMark?(l: string): void } | null = null;
 try { NativeMod = requireNativeModule('GpuPixelCamera'); } catch { NativeMod = null; }
 /** Freeze watchdog (native): heartbeat while a live is open, and step marks that survive a frozen JS thread. */
-export function jsBeat() { try { NativeMod?.jsBeat?.(); } catch { /* optional */ } }
+export function jsBeat() { if (!__DEV__) return; try { NativeMod?.jsBeat?.(); } catch { /* optional */ } }
 export function jsBeatStop() { try { NativeMod?.jsBeatStop?.(); } catch { /* optional */ } }
-export function jsMark(line: string) { try { NativeMod?.jsMark?.(line); } catch { /* optional */ } }
+export function jsMark(line: string) { if (!__DEV__) return; try { NativeMod?.jsMark?.(line); } catch { /* optional */ } }
 export function setLiveBeauty(l: BeautyLevels) { try { NativeMod?.setLiveBeauty(l.smoothing, l.whitening); } catch { /* beauty is optional */ } }
 /** on: the GPUPixel frame effect is inserted into the camera track; off: no processor at all (raw WebRTC camera). */
 export function attachLiveBeauty(track: unknown, on = true) {

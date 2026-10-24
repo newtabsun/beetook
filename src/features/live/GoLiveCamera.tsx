@@ -14,7 +14,6 @@ import { colors } from '../../theme';
 import { BeautyCamera, type BeautyCameraHandle } from '../../../modules/gpupixel-camera';
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { NO_BEAUTY, levelsOf, setLiveBeautyOn, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
-import { BUILD_TAG } from '../../lib/buildTag';
 import { CameraBlocked } from '../../components/CameraBlocked';
 import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 import { loadStickerKit } from './liveStickers';
@@ -187,7 +186,6 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
         <Pressable accessibilityLabel="Go Live" disabled={busy} onPress={() => void go()} style={[s.go, busy && { opacity: 0.7 }]}>
           {busy && !count ? <ActivityIndicator color="#fff" /> : <><Icon name="radio" size={20} /><Text style={s.goT}>Go Live</Text></>}
         </Pressable>
-        <Text style={{ alignSelf: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 10 }}>{BUILD_TAG}</Text>
       </View>
     </View>
   );
