@@ -103,10 +103,24 @@ export async function startChapa(orderId: string): Promise<PurchaseOutcome> {
   const returnUrl = Platform.OS === 'web' && typeof window !== 'undefined' ? `${window.location.origin}/?wallet=chapa&order=${orderId}` : undefined;
   const r = await callFn('verify-purchase', { action: 'chapa_init', orderId, returnUrl });
   if (r.status === 'checkout' && r.checkout_url) {
-    await Linking.openURL(r.checkout_url);
+    // Web: same tab, so Chapa's return_url brings the user back and the wallet verifies automatically.
+    if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(r.checkout_url);
+    else await Linking.openURL(r.checkout_url);
     return { status: 'pending', message: 'Complete the payment in Chapa, then tap "Check payment".' };
   }
   return toOutcome(r);
+}
+
+/** Cancels an unpaid Chapa order (re-checks first, so a payment that just arrived is still credited). */
+export async function cancelChapa(orderId: string): Promise<PurchaseOutcome> {
+  const r = await callFn('verify-purchase', { action: 'chapa_cancel', orderId });
+  return r.status === 'cancelled' ? { status: 'cancelled' } : toOutcome(r);
+}
+
+/** Re-checks the user's pending Chapa orders (covers a missed webhook / closed tab). Returns coins added. */
+export async function syncChapa(): Promise<number> {
+  const r = await callFn('verify-purchase', { action: 'chapa_sync' });
+  return r.status === 'ok' ? Number(r.coins) || 0 : 0;
 }
 
 export async function checkOrder(order: PurchaseOrder, txHash?: string): Promise<PurchaseOutcome> {

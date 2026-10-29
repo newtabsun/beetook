@@ -21,7 +21,7 @@ const modeOf = (k: string): Mode => {
 /** Single registry of every secret / flag the wallet integrations need (see docs/wallet-integration.md). */
 export const SECRETS = {
   google_play: { flag: 'PAYMENTS_GOOGLE_PLAY_MODE', required: ['GOOGLE_PLAY_SERVICE_ACCOUNT'], optional: ['GOOGLE_PLAY_PACKAGE_NAME', 'GOOGLE_PLAY_RTDN_SECRET'] },
-  chapa: { flag: 'PAYMENTS_CHAPA_MODE', required: ['CHAPA_SECRET_KEY', 'CHAPA_WEBHOOK_SECRET'], optional: [] as string[] },
+  chapa: { flag: 'PAYMENTS_CHAPA_MODE', required: ['CHAPA_SECRET_KEY'], optional: ['CHAPA_WEBHOOK_SECRET', 'CHAPA_CALLBACK_URL', 'PAYMENTS_CRON_SECRET'] as string[] },
   usdt_bep20: { flag: 'PAYMENTS_USDT_MODE', required: ['BSC_RPC_URL', 'USDT_RECEIVER_ADDRESS'], optional: ['USDT_BEP20_CONTRACT', 'USDT_MIN_CONFIRMATIONS'] },
   payout: {
     flag: 'PAYOUT_MODE', // off | manual | live
@@ -54,7 +54,7 @@ const notConfigured = (id: ProviderId) => {
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, chapa-signature, x-chapa-signature, x-payout-signature',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
 };
 const reply = (body: Json, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
@@ -67,7 +67,7 @@ async function currentUser(req: Request) {
   return data.user ?? null;
 }
 
-type Order = { id: string; user_id: string; provider: ProviderId; product_id: string; coins: number; amount: number; currency: string; status: string; created_at: string };
+type Order = { id: string; user_id: string; provider: ProviderId; product_id: string; coins: number; amount: number; currency: string; status: string; created_at: string; raw?: Json | null };
 
 async function loadOrder(orderId: string, userId?: string): Promise<Order | null> {
   if (!/^[0-9a-f-]{36}$/i.test(orderId ?? '')) return null;
@@ -249,6 +249,44 @@ function chapaKeyProblem(mode: Mode) {
   return null;
 }
 
+// Hosted checkout (transaction/initialize): Chapa shows every method enabled on the merchant account
+// (telebirr, CBE Birr, M-Pesa, Awash Birr, Amole, Coopay-eBirr, bank transfer, cards, PayPal ...).
+// Coins are credited only after transaction/verify confirms status, amount, currency, tx_ref and mode.
+type ChapaTx = { status?: string; amount?: string | number; currency?: string; reference?: string; tx_ref?: string; mode?: string; method?: string; checkout_url?: string };
+type ChapaBody = { status?: string; message?: unknown; data?: ChapaTx | null };
+
+/** Calls the Chapa API with a timeout. GET requests are retried once on network errors / 5xx. */
+async function chapaCall(path: string, init: RequestInit = {}): Promise<{ httpStatus: number; body: ChapaBody }> {
+  const attempts = (init.method ?? 'GET') === 'GET' ? 2 : 1;
+  let last: { httpStatus: number; body: ChapaBody } = { httpStatus: 0, body: {} };
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(`${CHAPA}/${path}`, {
+        ...init,
+        signal: AbortSignal.timeout(15_000),
+        headers: { Authorization: `Bearer ${env('CHAPA_SECRET_KEY')}`, 'Content-Type': 'application/json' },
+      });
+      last = { httpStatus: res.status, body: await res.json().catch(() => ({})) as ChapaBody };
+      if (res.status < 500) return last;
+    } catch {
+      last = { httpStatus: 0, body: {} };
+    }
+  }
+  return last;
+}
+
+/** Chapa validation errors come back as an object of arrays; flatten them into one readable line. */
+function chapaMsg(b: ChapaBody, fallback: string): string {
+  const m = b.message;
+  if (typeof m === 'string' && m) return m;
+  if (m && typeof m === 'object') return (Object.values(m as Record<string, unknown>) as unknown[]).flat().join(' ');
+  return fallback;
+}
+
+const ageMin = (o: Order) => (Date.now() - new Date(o.created_at).getTime()) / 60_000;
+const RETURN_URL_OK = /^https?:\/\/\S+$/i;
+const emailOk = (e?: string) => !!e && e.length <= 50 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
 async function chapaInit(userId: string, email: string | undefined, body: Json) {
   const r = readiness('chapa');
   if (!r.ready) return notConfigured('chapa');
@@ -257,47 +295,155 @@ async function chapaInit(userId: string, email: string | undefined, body: Json) 
   const order = await loadOrder(String(body.orderId), userId);
   if (!order || order.provider !== 'chapa') return { status: 'failed', message: 'Order not found' };
   if (order.status === 'paid') return { status: 'paid', coins: order.coins, duplicate: true };
-  const res = await fetch(`${CHAPA}/transaction/initialize`, {
+  if (order.status !== 'pending' || order.currency !== 'ETB') return { status: 'failed', message: 'This payment has ended. Start a new payment.' };
+  // A tx_ref can be initialised only once: reopen the saved checkout link instead of creating a second one.
+  const saved = (order.raw as Json | null | undefined)?.chapa_checkout_url;
+  if (typeof saved === 'string' && ageMin(order) < 120) return { status: 'checkout', checkout_url: saved };
+
+  const returnUrl = typeof body.returnUrl === 'string' && RETURN_URL_OK.test(body.returnUrl) ? body.returnUrl : undefined;
+  const { httpStatus, body: j } = await chapaCall('transaction/initialize', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${env('CHAPA_SECRET_KEY')}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      amount: String(order.amount), currency: 'ETB', tx_ref: order.id, email,
-      callback_url: env('CHAPA_CALLBACK_URL') || `${env('SUPABASE_URL')}/functions/v1/verify-purchase?fn=chapa-webhook`,
-      return_url: typeof body.returnUrl === 'string' ? body.returnUrl : undefined,
-      customization: { title: 'Bee Took coins', description: `${order.coins} coins` },
+      amount: String(Number(order.amount)), currency: 'ETB', tx_ref: order.id,
+      email: emailOk(email) ? email : undefined,
+      // Chapa calls this URL (GET ?trx_ref=…&status=…) after payment; the webhook function must be deployed with --no-verify-jwt.
+      callback_url: env('CHAPA_CALLBACK_URL') || `${env('SUPABASE_URL')}/functions/v1/chapa-webhook`,
+      return_url: returnUrl,
+      customization: { title: 'Bee Took Coins', description: `${order.coins} coins` },
     }),
   });
-  const j = await res.json().catch(() => ({})) as { status?: string; message?: string; data?: { checkout_url?: string } };
-  if (j.status !== 'success' || !j.data?.checkout_url) return { status: 'failed', message: `Chapa: ${j.message ?? res.status}` };
-  return { status: 'checkout', checkout_url: j.data.checkout_url };
+  const url = j.data?.checkout_url;
+  if (j.status !== 'success' || !url) {
+    const msg = chapaMsg(j, `HTTP ${httpStatus}`);
+    return { status: 'failed', message: /already|used before|duplicate/i.test(msg) ? 'This payment reference was already used. Start a new payment.' : `Chapa: ${msg}` };
+  }
+  await admin().from(`${P}purchase_orders`)
+    .update({ raw: { ...(order.raw ?? {}), chapa_checkout_url: url, chapa_init_at: new Date().toISOString() } }).eq('id', order.id);
+  return { status: 'checkout', checkout_url: url };
 }
 
+/** Single place that turns a Chapa payment into coins (client check, webhook, callback, sync). Idempotent. */
 async function chapaVerifyOrder(order: Order) {
   const r = readiness('chapa');
   if (!r.ready) return notConfigured('chapa');
   if (order.status === 'paid') return { status: 'paid', coins: order.coins, duplicate: true };
-  const res = await fetch(`${CHAPA}/transaction/verify/${encodeURIComponent(order.id)}`, { headers: { Authorization: `Bearer ${env('CHAPA_SECRET_KEY')}` } });
-  const j = await res.json().catch(() => ({})) as { data?: { status?: string; amount?: string | number; currency?: string; reference?: string } };
-  const d = j.data;
-  if (!d) return { status: 'pending', message: 'Payment not found yet in Chapa' };
-  if (d.status === 'failed') return fail(order, 'Chapa payment failed');
-  if (d.status !== 'success') return { status: 'pending', message: 'Payment not completed yet' };
-  if (String(d.currency).toUpperCase() !== 'ETB' || Number(d.amount) + 1e-9 < Number(order.amount)) return fail(order, 'Paid amount does not match the order');
-  return settle(order, d.reference || order.id, { chapa: d });
+  if (order.status === 'refunded') return { status: 'failed', message: 'This purchase was refunded' };
+  const { httpStatus, body } = await chapaCall(`transaction/verify/${encodeURIComponent(order.id)}`);
+  if (httpStatus === 0 || httpStatus >= 500) return { status: 'pending', message: 'Chapa is not responding. Try again in a moment.' };
+  const d = body.data;
+  const waited = ageMin(order);
+  const expired = waited > 24 * 60;
+  if (!d) return expired ? fail(order, 'Payment expired') : { status: 'pending', message: 'Payment not found yet in Chapa' };
+  const st = String(d.status ?? '').toLowerCase();
+  if (st === 'success') {
+    const mode = String(d.mode ?? '').toLowerCase();
+    if (d.tx_ref && String(d.tx_ref) !== order.id) return fail(order, 'Payment reference does not match the order');
+    if (mode && (r.mode === 'live') !== (mode === 'live')) return fail(order, `Chapa ${mode} payment received in ${r.mode} mode`);
+    if (String(d.currency).toUpperCase() !== 'ETB' || Number(d.amount) + 1e-9 < Number(order.amount)) return fail(order, 'Paid amount does not match the order');
+    return settle(order, d.reference || order.id, { chapa: d });
+  }
+  if (st === 'failed' || st === 'cancelled') {
+    // Chapa lets the customer retry for a while on the same link, so only close the order after that window.
+    return waited > 60 ? fail(order, `Chapa payment ${st}`) : { status: 'pending', message: 'Payment was not completed. You can retry on the Chapa page or cancel it.' };
+  }
+  return expired ? fail(order, 'Payment expired') : { status: 'pending', message: 'Payment not completed yet' };
 }
 
+/** Refund / reversal confirmed by Chapa: take the coins back once (Purchased first, then Earnings). */
+async function chapaVoid(order: Order, reason: string) {
+  if (order.status !== 'paid') return { status: 'ignored' };
+  const { httpStatus, body } = await chapaCall(`transaction/verify/${encodeURIComponent(order.id)}`);
+  if (httpStatus === 0 || httpStatus >= 500) throw new Error('Chapa is not reachable'); // non-200 makes Chapa retry the webhook
+  const st = String(body.data?.status ?? '').toLowerCase();
+  if (st !== 'refunded' && st !== 'reversed') return { status: 'ignored', message: `Chapa status: ${st || 'unknown'}` };
+  const { data, error } = await admin().rpc(`${P}purchase_void`, { p_order: order.id, p_reason: reason });
+  if (error) throw new Error(error.message);
+  return data as Json;
+}
+
+/** User cancels an unpaid order: re-check first (money may have arrived), then expire the Chapa link and close the order. */
+async function chapaCancel(order: Order) {
+  if (order.status === 'paid') return { status: 'paid', coins: order.coins, duplicate: true };
+  if (order.status !== 'pending') return { status: 'cancelled' };
+  const checked = await chapaVerifyOrder(order);
+  if (checked.status === 'paid' || checked.status === 'not_configured') return checked;
+  await chapaCall(`transaction/cancel/${encodeURIComponent(order.id)}`, { method: 'PUT' });
+  await fail(order, 'Cancelled by user');
+  return { status: 'cancelled' };
+}
+
+/** Re-checks pending Chapa orders (one user, or everybody for the cron / admin run) so a missed webhook never loses a payment. */
+async function chapaSync(userId?: string) {
+  let q = admin().from(`${P}purchase_orders`).select('*').eq('provider', 'chapa').eq('status', 'pending')
+    .order('created_at', { ascending: false }).limit(userId ? 10 : 100);
+  if (userId) q = q.eq('user_id', userId);
+  const { data } = await q;
+  const orders = (data ?? []) as Order[];
+  let paid = 0; let coins = 0;
+  for (const o of orders) {
+    const out = await chapaVerifyOrder(o) as Json;
+    if (out.status === 'not_configured') return out;
+    if (out.status === 'paid' && !out.duplicate) { paid++; coins += Number(out.coins ?? 0); }
+  }
+  return { status: 'ok', checked: orders.length, paid, coins };
+}
+
+/**
+ * Chapa signs webhooks with HMAC-SHA256. `x-chapa-signature` signs the payload, `chapa-signature` signs the secret itself;
+ * either header is enough. Both the raw body and the re-serialised JSON are tried, with the webhook secret hash and the secret key.
+ */
+async function chapaSignatureOk(raw: string, h: Headers) {
+  const secrets = [env('CHAPA_WEBHOOK_SECRET'), env('CHAPA_SECRET_KEY')].filter(Boolean);
+  const got = ['x-chapa-signature', 'chapa-signature'].map((k) => (h.get(k) ?? '').toLowerCase()).filter(Boolean);
+  if (!got.length) return false;
+  let canonical = raw;
+  try { canonical = JSON.stringify(JSON.parse(raw)); } catch { /* not JSON: keep raw */ }
+  for (const s of secrets) {
+    for (const text of new Set([raw, canonical, s])) {
+      const expected = await hmacHex(s, text);
+      if (got.some((g) => safeEqual(g, expected))) return true;
+    }
+  }
+  return false;
+}
+
+/** Audit trail of every Chapa event (table from migration 047; ignored when it does not exist yet). No personal data is stored. */
+async function logChapaEvent(orderId: string, event: string, p: Json) {
+  try {
+    const slim = { event, status: p.status, tx_ref: p.tx_ref ?? p.trx_ref, reference: p.reference ?? p.ref_id, amount: p.amount, currency: p.currency, method: p.payment_method ?? p.method };
+    await admin().from(`${P}purchase_events`).insert({ provider: 'chapa', order_id: orderId, event, status: String(p.status ?? ''), payload: slim });
+  } catch { /* optional table */ }
+}
+
+/**
+ * Chapa webhook (POST, signed) and callback_url (GET ?trx_ref=…&status=…, unsigned). Neither is trusted for credit:
+ * both only trigger a check, and coins are added after Chapa's verify API confirms the payment. Errors return 5xx so Chapa retries.
+ */
 async function chapaWebhook(req: Request) {
-  const raw = await req.text();
-  const secret = env('CHAPA_WEBHOOK_SECRET');
-  if (!secret) return reply(notConfigured('chapa'), 503);
-  const expected = await hmacHex(secret, raw);
-  const sigs = [req.headers.get('x-chapa-signature'), req.headers.get('chapa-signature')].map((s) => (s ?? '').toLowerCase());
-  if (!sigs.some((s) => safeEqual(s, expected))) return reply({ status: 'failed', message: 'Invalid signature' }, 401);
-  const evt = JSON.parse(raw || '{}') as { tx_ref?: string; trx_ref?: string };
-  const order = await loadOrder(String(evt.tx_ref ?? evt.trx_ref ?? ''));
+  if (!readiness('chapa').ready) return reply(notConfigured('chapa'), 503);
+  let payload: Json = {};
+  let event = 'callback';
+  if (req.method === 'GET') {
+    payload = Object.fromEntries(new URL(req.url).searchParams.entries());
+  } else {
+    const raw = await req.text();
+    if (env('CHAPA_WEBHOOK_SECRET') && !(await chapaSignatureOk(raw, req.headers))) return reply({ status: 'failed', message: 'Invalid signature' }, 401);
+    try { payload = JSON.parse(raw || '{}') as Json; } catch { return reply({ status: 'failed', message: 'Bad payload' }, 400); }
+    event = String(payload.event ?? 'webhook');
+    if (payload.type === 'Payout' || event.startsWith('payout')) return reply({ status: 'ignored' });
+  }
+  const order = await loadOrder(String(payload.tx_ref ?? payload.trx_ref ?? ''));
   if (!order || order.provider !== 'chapa') return reply({ status: 'ignored' });
-  // The webhook only triggers a check: credit happens after Chapa's verify API confirms the payment.
+  await logChapaEvent(order.id, event, payload);
+  if (/refund|revers/i.test(event)) return reply(await chapaVoid(order, `Chapa ${event}`));
   return reply(await chapaVerifyOrder(order));
+}
+
+async function isCronOrAdmin(req: Request) {
+  const cron = env('PAYMENTS_CRON_SECRET') || env('GOOGLE_PLAY_RTDN_SECRET');
+  if (cron && safeEqual(req.headers.get('x-cron-secret') ?? '', cron)) return true;
+  const user = await currentUser(req);
+  return !!user && await isAdmin(user.id);
 }
 
 // ---------------- PaymentProvider: USDT BEP20 ----------------
@@ -432,15 +578,19 @@ async function payout(req: Request, body: Json) {
 // ?fn=chapa-webhook | ?fn=usdt-verify | ?fn=payout (see docs/wallet-integration.md).
 export async function handle(slug: 'verify-purchase' | 'chapa-webhook' | 'usdt-verify' | 'payout' | 'google-play-rtdn', req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
-  if (req.method !== 'POST') return reply({ status: 'failed', message: 'POST only' }, 405);
   const fn = new URL(req.url).searchParams.get('fn');
   const route = fn === 'chapa-webhook' || fn === 'usdt-verify' || fn === 'payout' || fn === 'google-play-rtdn' ? fn : slug;
+  // Chapa's callback_url is a GET; everything else is POST.
+  if (req.method !== 'POST' && !(req.method === 'GET' && route === 'chapa-webhook')) return reply({ status: 'failed', message: 'POST only' }, 405);
   try {
     if (route === 'chapa-webhook') return await chapaWebhook(req);
     if (route === 'google-play-rtdn') return await googlePlayRtdn(req);
     const body = await req.json().catch(() => ({})) as Json;
     if (route === 'payout') return await payout(req, body);
     if (body.action === 'google_play_sync_voided') return reply(await googlePlaySyncVoided(req));
+    if (body.action === 'chapa_reconcile') {
+      return (await isCronOrAdmin(req)) ? reply(await chapaSync()) : reply({ status: 'failed', message: 'Admins only' }, 403);
+    }
     const user = await currentUser(req);
     if (!user) return reply({ status: 'failed', message: 'Please sign in' }, 401);
     if (route === 'usdt-verify' || body.action === 'usdt_prepare' || body.action === 'usdt_verify') {
@@ -448,7 +598,7 @@ export async function handle(slug: 'verify-purchase' | 'chapa-webhook' | 'usdt-v
     }
     switch (body.action) {
       case 'status':
-        return reply({ status: 'ok', providers: { google_play: readiness('google_play'), chapa: readiness('chapa'), usdt_bep20: readiness('usdt_bep20') } });
+        return reply({ status: 'ok', providers: { google_play: readiness('google_play'), chapa: { ...readiness('chapa'), webhook_signature: !!env('CHAPA_WEBHOOK_SECRET') }, usdt_bep20: readiness('usdt_bep20') } });
       case 'google_play_verify': return reply(await googlePlayVerify(user.id, body));
       case 'chapa_init': return reply(await chapaInit(user.id, user.email, body));
       case 'chapa_verify': {
@@ -456,6 +606,12 @@ export async function handle(slug: 'verify-purchase' | 'chapa-webhook' | 'usdt-v
         if (!order || order.provider !== 'chapa') return reply({ status: 'failed', message: 'Order not found' });
         return reply(await chapaVerifyOrder(order));
       }
+      case 'chapa_cancel': {
+        const order = await loadOrder(String(body.orderId), user.id);
+        if (!order || order.provider !== 'chapa') return reply({ status: 'failed', message: 'Order not found' });
+        return reply(await chapaCancel(order));
+      }
+      case 'chapa_sync': return reply(await chapaSync(user.id));
       default: return reply({ status: 'failed', message: 'Unknown action' }, 400);
     }
   } catch (e) {

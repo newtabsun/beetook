@@ -12,7 +12,7 @@ import {
   type CoinPack, type RedeemFields, type RedeemMethod, type RedeemRequest, type Txn, type WalletConfig,
 } from '../../lib/wallet';
 import {
-  buyGooglePlay, checkOrder, createOrder, myOrders, paymentStatus, providersForPlatform, restoreGooglePlay, startChapa, usdtInstructions,
+  buyGooglePlay, cancelChapa, checkOrder, createOrder, syncChapa, myOrders, paymentStatus, providersForPlatform, restoreGooglePlay, startChapa, usdtInstructions,
   type PaymentProviderId, type PaymentStatusMap, type PurchaseOrder, type PurchaseOutcome, type UsdtInstructions,
 } from '../../lib/payments';
 import { BottomSheet, Btn, Chip, Field, O, Page, u } from '../profile/menuUi';
@@ -85,6 +85,16 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     if (Platform.OS === 'android') {
       void restoreGooglePlay().then((coins) => {
         if (coins > 0) { notify(`${formatCoins(coins)} coins from an earlier purchase were added`); void Promise.all([refresh(), loadAll()]); }
+      }).catch(() => undefined);
+    }
+    // Web: after Chapa redirects back (or a webhook was missed) verify pending Chapa orders and refresh the balance.
+    if (Platform.OS !== 'android') {
+      const back = Platform.OS === 'web' && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wallet') === 'chapa';
+      if (back) window.history.replaceState({}, '', window.location.pathname);
+      void syncChapa().then((coins) => {
+        if (coins > 0) notify(`${formatCoins(coins)} coins added to your Purchased balance`);
+        else if (back) notify('Payment pending', 'We are still waiting for Chapa to confirm. Tap "Check payment" in a moment.');
+        void Promise.all([refresh(), loadAll()]);
       }).catch(() => undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -388,6 +398,12 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
                   if ('address' in info) { setProvider('usdt_bep20'); setUsdt({ order: o, info }); setMode('buy'); } else await report(info);
                 } else await report(await checkOrder(o));
               })} style={s.small}><Text style={s.smallT}>Check payment</Text></Pressable>
+              {o.provider === 'chapa' && (
+                <Pressable accessibilityLabel="Cancel payment" onPress={() => void run(async () => {
+                  const out = await cancelChapa(o.id);
+                  if (out.status === 'cancelled') { notify('Payment cancelled'); await loadAll(); } else await report(out);
+                })} style={[s.small, { backgroundColor: 'rgba(255,255,255,0.12)' }]}><Text style={[s.smallT, { color: '#fff' }]}>Cancel</Text></Pressable>
+              )}
             </View>
           ))}
         </>
