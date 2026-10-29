@@ -81,6 +81,10 @@ function Main({ userId }: { userId: string }) {
   const posts = usePosts();
   const session = useSession();
   const [liveRoom, setLiveRoom] = useState<LiveRoom | null>(null);
+  // Chapa sends the buyer back to /?wallet=chapa: open the Wallet so the payment is verified and the balance refreshed.
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wallet') === 'chapa') setSub('wallet');
+  }, []);
   useEffect(() => startPresence(userId), [userId]);
   useEffect(() => startUnread(userId), [userId]);
   // https://beetook.com/abebe (or /@abebe) opens that profile.

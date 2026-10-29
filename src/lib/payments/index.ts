@@ -103,10 +103,24 @@ export function restoreGooglePlay(): Promise<number> {
 export async function startChapa(orderId: string): Promise<PurchaseOutcome> {
   const returnUrl = Platform.OS === 'web' && typeof window !== 'undefined' ? `${window.location.origin}/?wallet=chapa&order=${orderId}` : undefined;
   const r = await callFn('verify-purchase', { action: 'chapa_init', orderId, returnUrl });
+  // An expired link cannot be re-initialised (Chapa allows one checkout per tx_ref), so close the dead order right away.
+  if (r.status === 'failed' && /expired/i.test(r.message ?? '')) {
+    await cancelChapa(orderId).catch(() => undefined);
+    return { status: 'failed', message: 'This payment link expired. Start a new payment.' };
+  }
   if (r.status === 'checkout' && r.checkout_url) {
-    // Web: same tab, so Chapa's return_url brings the user back and the wallet verifies automatically.
-    if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(r.checkout_url);
-    else await Linking.openURL(r.checkout_url);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      // Chapa's checkout needs first-party cookies (CSRF session). Inside an iframe (app preview, embeds) they are blocked and
+      // Chapa answers "419 Page Expired", so it must open as a top-level page: a new tab, else the top window, else this tab.
+      let framed = false;
+      try { framed = window.self !== window.top; } catch { framed = true; }
+      if (framed) {
+        const tab = window.open(r.checkout_url, '_blank', 'noopener');
+        if (tab) return { status: 'pending', message: 'Chapa opened in a new tab. Finish the payment there; your balance updates when you come back.' };
+        try { window.top!.location.href = r.checkout_url; return { status: 'pending', message: 'Opening Chapa…' }; } catch { /* top navigation blocked */ }
+      }
+      window.location.assign(r.checkout_url);
+    } else await Linking.openURL(r.checkout_url);
     return { status: 'pending', message: 'Complete the payment in Chapa, then tap "Check payment".' };
   }
   return toOutcome(r);

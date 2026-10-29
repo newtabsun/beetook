@@ -88,15 +88,24 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
       }).catch(() => undefined);
     }
     // Web: after Chapa redirects back (or a webhook was missed) verify pending Chapa orders and refresh the balance.
+    let offFocus = () => {};
     if (Platform.OS !== 'android') {
       const back = Platform.OS === 'web' && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wallet') === 'chapa';
       if (back) window.history.replaceState({}, '', window.location.pathname);
-      void syncChapa().then((coins) => {
+      const check = (announce: boolean) => void syncChapa().then((coins) => {
         if (coins > 0) notify(`${formatCoins(coins)} coins added to your Purchased balance`);
-        else if (back) notify('Payment pending', 'We are still waiting for Chapa to confirm. Tap "Check payment" in a moment.');
+        else if (announce) notify('Payment pending', 'We are still waiting for Chapa to confirm. Tap "Check payment" in a moment.');
         void Promise.all([refresh(), loadAll()]);
       }).catch(() => undefined);
+      check(back);
+      // Chapa opens in its own tab: when the user returns to this tab, verify again.
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const onFocus = () => check(false);
+        window.addEventListener('focus', onFocus);
+        offFocus = () => window.removeEventListener('focus', onFocus);
+      }
     }
+    return () => offFocus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -132,7 +141,17 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     if (providerReady && !providerReady.ready) return report({ status: 'not_configured', message: `${provider} payments are not configured yet`, missing: providerReady.missing });
     const order = p ? await createOrder(provider, p.productId, newIdempotencyKey()) : await createOrder(provider, 'custom', newIdempotencyKey(), customN);
     if (provider === 'google_play') return report(await buyGooglePlay(p!.productId, order.id));
-    if (provider === 'chapa') { const o = await startChapa(order.id); await loadAll(); return report(o); }
+    if (provider === 'chapa') {
+      let o = await startChapa(order.id);
+      // Chapa allows one checkout per tx_ref. When the saved link expired, the old order was just closed, so open a fresh one.
+      if (o.status === 'failed' && /expired/i.test(o.message)) {
+        const retry = p ? await createOrder(provider, p.productId, newIdempotencyKey())
+          : await createOrder(provider, 'custom', newIdempotencyKey(), customN);
+        o = await startChapa(retry.id);
+      }
+      await loadAll();
+      return report(o);
+    }
     const info = await usdtInstructions(order.id);
     if ('address' in info) { setUsdt({ order, info }); await loadAll(); } else await report(info);
   });
@@ -398,6 +417,12 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
                   if ('address' in info) { setProvider('usdt_bep20'); setUsdt({ order: o, info }); setMode('buy'); } else await report(info);
                 } else await report(await checkOrder(o));
               })} style={s.small}><Text style={s.smallT}>Check payment</Text></Pressable>
+              {o.provider === 'chapa' && (
+                <Pressable accessibilityLabel="Open Chapa" onPress={() => void run(async () => { await report(await startChapa(o.id)); })}
+                  style={[s.small, { backgroundColor: 'rgba(255,255,255,0.12)' }]}>
+                  <Text style={[s.smallT, { color: '#fff' }]}>Open Chapa</Text>
+                </Pressable>
+              )}
               {o.provider === 'chapa' && (
                 <Pressable accessibilityLabel="Cancel payment" onPress={() => void run(async () => {
                   const out = await cancelChapa(o.id);

@@ -325,9 +325,13 @@ async function chapaInit(userId: string, email: string | undefined, body: Json, 
   if (!order || order.provider !== 'chapa') return { status: 'failed', message: 'Order not found' };
   if (order.status === 'paid') return { status: 'paid', coins: order.coins, duplicate: true };
   if (order.status !== 'pending' || order.currency !== 'ETB') return { status: 'failed', message: 'This payment has ended. Start a new payment.' };
-  // A tx_ref can be initialised only once: reopen the saved checkout link instead of creating a second one.
+  // A tx_ref can be initialised only once. Reuse the saved link briefly; Chapa checkout sessions expire quickly and an
+  // expired link shows "419 Page Expired", so older orders are asked to start a new payment instead.
   const saved = (order.raw as Json | null | undefined)?.chapa_checkout_url;
-  if (typeof saved === 'string' && ageMin(order) < 120) return { status: 'checkout', checkout_url: saved };
+  const savedAt = Date.parse(String((order.raw as Json | null | undefined)?.chapa_init_at ?? '')) || 0;
+  const fresh = savedAt ? (Date.now() - savedAt) / 60_000 : ageMin(order);
+  if (typeof saved === 'string' && fresh < 20) return { status: 'checkout', checkout_url: saved };
+  if (typeof saved === 'string') return { status: 'failed', message: 'This payment link expired. Cancel it and start a new payment.' };
 
   const returnUrl = typeof body.returnUrl === 'string' && RETURN_URL_OK.test(body.returnUrl) ? body.returnUrl : undefined;
   const { httpStatus, body: j } = await chapaCall('transaction/initialize', {
