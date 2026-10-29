@@ -18,6 +18,31 @@ const modeOf = (k: string): Mode => {
   return v === 'live' || v === 'sandbox' ? v : 'off';
 };
 
+/** First non-empty env value among the accepted names, so a key saved under any common label still works. */
+const envFirst = (...keys: string[]) => keys.map(env).find(Boolean) ?? '';
+/** Finds a secret by name pattern or by value shape, so a key saved under a different label still works. */
+function envScan(byName: (k: string) => boolean, byValue?: (v: string) => boolean) {
+  for (const [k, v] of Object.entries(Deno.env.toObject())) {
+    if (v && v.trim() && (byName(k.toUpperCase()) || (byValue ? byValue(v.trim()) : false))) return v.trim();
+  }
+  return '';
+}
+const CHAPA_KEY_KEYS = ['CHAPA_SECRET_KEY', 'CHAPA_TEST_SECRET_KEY', 'CHAPA_LIVE_SECRET_KEY', 'CHAPA_SECRET'];
+const CHAPA_HASH_KEYS = ['CHAPA_WEBHOOK_SECRET', 'CHAPA_WEBHOOK_HASH', 'CHAPA_SECRET_HASH', 'CHAPA_WEBHOOK_KEY'];
+/** Chapa secret key: the known names, else any Chapa key value (secret keys start with CHASECK), else any CHAPA_*KEY secret. */
+const chapaKey = () => envFirst(...CHAPA_KEY_KEYS)
+  || envScan((k) => /CHAPA/.test(k) && /SECRET/.test(k) && !/WEBHOOK|HASH|ENCRYPT|ENC_|PUBLIC/.test(k), (v) => /^CHASECK/i.test(v));
+/** Chapa webhook secret hash (the string set in the Chapa dashboard), if one was saved. */
+const chapaHash = () => envFirst(...CHAPA_HASH_KEYS)
+  || envScan((k) => /CHAPA/.test(k) && /WEBHOOK|HASH|SIGN/.test(k) && !/ENCRYPT|PUBLIC/.test(k));
+/** Chapa mode: the explicit flag, or derived from the key itself (CHASECK_TEST-… = sandbox). */
+function chapaMode(): Mode {
+  const m = modeOf('PAYMENTS_CHAPA_MODE');
+  if (m !== 'off') return m;
+  const k = chapaKey();
+  return k ? (/_TEST/i.test(k) ? 'sandbox' : 'live') : 'off';
+}
+
 /** Single registry of every secret / flag the wallet integrations need (see docs/wallet-integration.md). */
 export const SECRETS = {
   google_play: { flag: 'PAYMENTS_GOOGLE_PLAY_MODE', required: ['GOOGLE_PLAY_SERVICE_ACCOUNT'], optional: ['GOOGLE_PLAY_PACKAGE_NAME', 'GOOGLE_PLAY_RTDN_SECRET'] },
@@ -39,8 +64,10 @@ type ProviderId = 'google_play' | 'chapa' | 'usdt_bep20';
 
 function readiness(id: ProviderId) {
   const s = SECRETS[id] as { flag: string; required: readonly string[] };
-  const mode = modeOf(s.flag);
-  const missing: string[] = s.required.filter((k) => !env(k));
+  const mode = id === 'chapa' ? chapaMode() : modeOf(s.flag);
+  const missing: string[] = id === 'chapa'
+    ? (chapaKey() ? [] : ['CHAPA_SECRET_KEY'])
+    : s.required.filter((k) => !env(k));
   if (id === 'usdt_bep20' && mode === 'sandbox' && !env('USDT_BEP20_CONTRACT')) missing.push('USDT_BEP20_CONTRACT');
   if (mode === 'off') missing.unshift(s.flag);
   return { mode, ready: mode !== 'off' && missing.length === 0, missing };
@@ -53,7 +80,7 @@ const notConfigured = (id: ProviderId) => {
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, chapa-signature, x-chapa-signature, x-payout-signature',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-client-platform, chapa-signature, x-chapa-signature, x-payout-signature',
   'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
 };
 const reply = (body: Json, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
@@ -243,7 +270,7 @@ async function googlePlaySyncVoided(req: Request) {
 // ---------------- PaymentProvider: Chapa ----------------
 const CHAPA = 'https://api.chapa.co/v1';
 function chapaKeyProblem(mode: Mode) {
-  const test = /_TEST/i.test(env('CHAPA_SECRET_KEY'));
+  const test = /_TEST/i.test(chapaKey());
   if (mode === 'live' && test) return 'CHAPA_SECRET_KEY is a test key but PAYMENTS_CHAPA_MODE=live';
   if (mode === 'sandbox' && !test) return 'PAYMENTS_CHAPA_MODE=sandbox needs a Chapa test key (CHASECK_TEST-…)';
   return null;
@@ -264,7 +291,7 @@ async function chapaCall(path: string, init: RequestInit = {}): Promise<{ httpSt
       const res = await fetch(`${CHAPA}/${path}`, {
         ...init,
         signal: AbortSignal.timeout(15_000),
-        headers: { Authorization: `Bearer ${env('CHAPA_SECRET_KEY')}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${chapaKey()}`, 'Content-Type': 'application/json' },
       });
       last = { httpStatus: res.status, body: await res.json().catch(() => ({})) as ChapaBody };
       if (res.status < 500) return last;
@@ -287,7 +314,9 @@ const ageMin = (o: Order) => (Date.now() - new Date(o.created_at).getTime()) / 6
 const RETURN_URL_OK = /^https?:\/\/\S+$/i;
 const emailOk = (e?: string) => !!e && e.length <= 50 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
-async function chapaInit(userId: string, email: string | undefined, body: Json) {
+async function chapaInit(userId: string, email: string | undefined, body: Json, platform = '') {
+  // Google Play policy: digital coins bought inside the Android app must use Google Play Billing.
+  if (platform === 'android') return { status: 'failed', message: 'Chapa is not available in the Android app. Please pay with Google Play.' };
   const r = readiness('chapa');
   if (!r.ready) return notConfigured('chapa');
   const problem = chapaKeyProblem(r.mode);
@@ -307,7 +336,7 @@ async function chapaInit(userId: string, email: string | undefined, body: Json) 
       amount: String(Number(order.amount)), currency: 'ETB', tx_ref: order.id,
       email: emailOk(email) ? email : undefined,
       // Chapa calls this URL (GET ?trx_ref=…&status=…) after payment; the webhook function must be deployed with --no-verify-jwt.
-      callback_url: env('CHAPA_CALLBACK_URL') || `${env('SUPABASE_URL')}/functions/v1/chapa-webhook`,
+      callback_url: env('CHAPA_CALLBACK_URL') || `${env('SUPABASE_URL')}/functions/v1/verify-purchase?fn=chapa-webhook`,
       return_url: returnUrl,
       customization: { title: 'Bee Took Coins', description: `${order.coins} coins` },
     }),
@@ -393,7 +422,7 @@ async function chapaSync(userId?: string) {
  * either header is enough. Both the raw body and the re-serialised JSON are tried, with the webhook secret hash and the secret key.
  */
 async function chapaSignatureOk(raw: string, h: Headers) {
-  const secrets = [env('CHAPA_WEBHOOK_SECRET'), env('CHAPA_SECRET_KEY')].filter(Boolean);
+  const secrets = [chapaHash(), chapaKey()].filter(Boolean);
   const got = ['x-chapa-signature', 'chapa-signature'].map((k) => (h.get(k) ?? '').toLowerCase()).filter(Boolean);
   if (!got.length) return false;
   let canonical = raw;
@@ -427,7 +456,7 @@ async function chapaWebhook(req: Request) {
     payload = Object.fromEntries(new URL(req.url).searchParams.entries());
   } else {
     const raw = await req.text();
-    if (env('CHAPA_WEBHOOK_SECRET') && !(await chapaSignatureOk(raw, req.headers))) return reply({ status: 'failed', message: 'Invalid signature' }, 401);
+    if (chapaHash() && !(await chapaSignatureOk(raw, req.headers))) return reply({ status: 'failed', message: 'Invalid signature' }, 401);
     try { payload = JSON.parse(raw || '{}') as Json; } catch { return reply({ status: 'failed', message: 'Bad payload' }, 400); }
     event = String(payload.event ?? 'webhook');
     if (payload.type === 'Payout' || event.startsWith('payout')) return reply({ status: 'ignored' });
@@ -598,9 +627,9 @@ export async function handle(slug: 'verify-purchase' | 'chapa-webhook' | 'usdt-v
     }
     switch (body.action) {
       case 'status':
-        return reply({ status: 'ok', providers: { google_play: readiness('google_play'), chapa: { ...readiness('chapa'), webhook_signature: !!env('CHAPA_WEBHOOK_SECRET') }, usdt_bep20: readiness('usdt_bep20') } });
+        return reply({ status: 'ok', providers: { google_play: readiness('google_play'), chapa: { ...readiness('chapa'), webhook_signature: !!chapaHash() }, usdt_bep20: readiness('usdt_bep20') } });
       case 'google_play_verify': return reply(await googlePlayVerify(user.id, body));
-      case 'chapa_init': return reply(await chapaInit(user.id, user.email, body));
+      case 'chapa_init': return reply(await chapaInit(user.id, user.email, body, (req.headers.get('x-client-platform') ?? '').toLowerCase()));
       case 'chapa_verify': {
         const order = await loadOrder(String(body.orderId), user.id);
         if (!order || order.provider !== 'chapa') return reply({ status: 'failed', message: 'Order not found' });

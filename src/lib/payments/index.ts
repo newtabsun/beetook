@@ -37,7 +37,8 @@ const NOT_DEPLOYED: FnResult = {
 };
 
 async function callFn(slug: string, body: Record<string, unknown>): Promise<FnResult> {
-  const { data, error } = await supabase.functions.invoke(slug, { body });
+  // The platform header lets the backend refuse non-store payment methods inside the Android app.
+  const { data, error } = await supabase.functions.invoke(slug, { body, headers: { 'x-client-platform': Platform.OS } });
   if (error) {
     const ctx = (error as { context?: Response }).context;
     const detail = ctx && typeof ctx.json === 'function' ? await ctx.json().catch(() => null) as FnResult | null : null;
