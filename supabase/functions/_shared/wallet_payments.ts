@@ -211,7 +211,8 @@ async function googlePlayRtdn(req: Request) {
 
   const voided = note.voidedPurchaseNotification;
   if (voided?.purchaseToken) {
-    return reply(voided.productType === 1 || voided.productType === undefined ? await voidByToken(voided.purchaseToken, 'Voided by Google Play') : { status: 'ignored' });
+    // productType: 1 = subscription, 2 = one-time product (our coin packs). Subscriptions are not sold here.
+    return reply(voided.productType === 2 || voided.productType === undefined ? await voidByToken(voided.purchaseToken, 'Voided by Google Play') : { status: 'ignored' });
   }
   const one = note.oneTimeProductNotification;
   if (!one?.purchaseToken || !one.sku) return reply({ status: 'ignored' });
