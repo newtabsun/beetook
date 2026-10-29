@@ -7,12 +7,12 @@ import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { giftSubLabel, loadGiftCatalog } from '../../lib/gifts';
 import {
-  coinsFor, convertEarnings, createRedeem, formatCoins, loadWalletConfig, myRedeems, newIdempotencyKey, packCoins, REDEEM_METHODS,
-  redeemQuote, usedToday, useWallet, validateCustom, validateRedeem, visiblePacks, walletHistory,
+  coinsFor, convertEarnings, createRedeem, formatCoins, loadWalletConfig, myRedeems, newIdempotencyKey, packCoins, packPrice, REDEEM_METHODS,
+  redeemQuote, supportsCustomAmount, usedToday, useWallet, validateCustom, validateRedeem, visiblePacks, walletHistory,
   type CoinPack, type RedeemFields, type RedeemMethod, type RedeemRequest, type Txn, type WalletConfig,
 } from '../../lib/wallet';
 import {
-  buyGooglePlay, buyGooglePlayCustom, checkOrder, createOrder, myOrders, paymentStatus, providersForPlatform, startChapa, usdtInstructions,
+  buyGooglePlay, checkOrder, createOrder, myOrders, paymentStatus, providersForPlatform, restoreGooglePlay, startChapa, usdtInstructions,
   type PaymentProviderId, type PaymentStatusMap, type PurchaseOrder, type PurchaseOutcome, type UsdtInstructions,
 } from '../../lib/payments';
 import { BottomSheet, Btn, Chip, Field, O, Page, u } from '../profile/menuUi';
@@ -36,6 +36,7 @@ const digits = (v: string) => v.replace(/\D/g, '');
 const txnTitle = (t: Txn) => (t.party ? `${t.title} ${t.kind === 'out' ? '→' : '· from'} ${t.party}` : t.title);
 
 function priceLabel(provider: PaymentProviderId, p: CoinPack) {
+  if (provider === 'google_play') return `$${packPrice(provider, p).toFixed(2)}`;
   if (provider === 'usdt_bep20') return `${p.priceUsdt} USDT`;
   return `${(p.priceEtb ?? 0).toLocaleString('en-US')} ETB`;
 }
@@ -80,6 +81,13 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     loadWalletConfig().then(setCfg).catch((e) => notify('Could not load wallet settings', friendlyError(e)));
     void paymentStatus().then(setReady);
+    // Android: credit any Google Play purchase that was paid but never reached the server (app closed, no network).
+    if (Platform.OS === 'android') {
+      void restoreGooglePlay().then((coins) => {
+        if (coins > 0) { notify(`${formatCoins(coins)} coins from an earlier purchase were added`); void Promise.all([refresh(), loadAll()]); }
+      }).catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const sync = () => Promise.all([refresh(), loadAll()]);
@@ -107,16 +115,13 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const limit = cfg?.purchase_limits[provider];
   const buy = () => run(async () => {
     const p = packs.find((x) => x.productId === pack);
+    if (!p && !customOk) return notify('Choose a coin pack');
     if (!p && !custom) return notify('Choose a coin pack or enter an amount');
     if (!p && customProblem) return notify(customProblem);
+    if (!p && provider === 'google_play') return notify('Choose a coin pack');
     if (providerReady && !providerReady.ready) return report({ status: 'not_configured', message: `${provider} payments are not configured yet`, missing: providerReady.missing });
-    if (!p && provider === 'google_play') {
-      const out = await buyGooglePlayCustom(customN, newIdempotencyKey);
-      if (out.status !== 'paid' && out.credited) await sync();
-      return report(out);
-    }
     const order = p ? await createOrder(provider, p.productId, newIdempotencyKey()) : await createOrder(provider, 'custom', newIdempotencyKey(), customN);
-    if (provider === 'google_play' && p) return report(await buyGooglePlay(p.productId, order.id));
+    if (provider === 'google_play') return report(await buyGooglePlay(p!.productId, order.id));
     if (provider === 'chapa') { const o = await startChapa(order.id); await loadAll(); return report(o); }
     const info = await usdtInstructions(order.id);
     if ('address' in info) { setUsdt({ order, info }); await loadAll(); } else await report(info);
@@ -178,8 +183,9 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const buyTotal = buySteps.length + (provider === 'usdt_bep20' ? 1 : 0);
   const selPack = packs.find((x) => x.productId === pack);
   const selCoins = cfg ? (selPack ? packCoins(cfg, provider, selPack) : custom && !customProblem ? coinsFor(cfg, provider, customN) : 0) : 0;
+  const customOk = supportsCustomAmount(provider);
   const selPrice = selPack ? priceLabel(provider, selPack) : `${Number(custom || 0).toLocaleString('en-US')} ${limit?.currency ?? ''}`;
-  const amountProblem = !selPack && !custom ? 'Choose a coin pack or enter an amount' : !selPack ? customProblem : null;
+  const amountProblem = !selPack && !custom ? (customOk ? 'Choose a coin pack or enter an amount' : 'Choose a coin pack') : !selPack ? customProblem : null;
   const providerLabel = providers.find((p) => p.id === provider)?.label ?? provider;
 
   const buySheet = usdt ? (
@@ -223,7 +229,8 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
               ))}
             </View>
           )}
-          {cfg && limit && (
+          {provider === 'google_play' && <Text style={[u.hint, { marginTop: 10 }]}>$1 = {formatCoins(cfg?.rates.coins_per_usd ?? 1600)} coins · paid securely through Google Play. Final price is shown by Google Play in your local currency.</Text>}
+          {cfg && limit && customOk && (
             <>
               <Field
                 label={`Custom amount (${limit.currency})`} value={custom} keyboardType="decimal-pad" error={!!customProblem}

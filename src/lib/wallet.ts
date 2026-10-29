@@ -17,11 +17,11 @@ export const formatCoins = (n: number) => Math.floor(n).toLocaleString('en-US');
 export type Balances = { purchased: number; earnings: number; coins: number };
 export type BalanceKind = 'purchased' | 'earnings' | 'mixed';
 
-export type CoinPack = { productId: string; priceEtb?: number; priceUsdt?: number; recommended?: boolean };
-export type PurchaseLimit = { currency: 'ETB' | 'USDT'; min: number; max: number; step: number; max_parts?: number };
+export type CoinPack = { productId: string; priceEtb?: number; priceUsdt?: number; priceUsd?: number; recommended?: boolean };
+export type PurchaseLimit = { currency: 'ETB' | 'USDT' | 'USD'; min: number; max: number; step?: number };
 export type RedeemMethod = 'telebirr' | 'cbe' | 'boa' | 'usdt_bep20';
 export type WalletConfig = {
-  rates: { coins_per_etb: number; coins_per_usdt: number; usdt_network: string };
+  rates: { coins_per_etb: number; coins_per_usdt: number; coins_per_usd: number; usdt_network: string };
   redeem: { min_coins: number; fee_pct: number; daily_max_coins: number; timezone: string; methods: RedeemMethod[] };
   coin_packs: { google_play: CoinPack[]; chapa: CoinPack[]; usdt_bep20: CoinPack[] };
   purchase_limits: { google_play: PurchaseLimit; chapa: PurchaseLimit; usdt_bep20: PurchaseLimit };
@@ -29,15 +29,24 @@ export type WalletConfig = {
 };
 type ProviderKey = keyof WalletConfig['coin_packs'];
 
+/** Price of a pack in the provider's own currency (Google Play: USD, USDT: USDT, Chapa: ETB). */
+export function packPrice(provider: ProviderKey, p: CoinPack): number {
+  return num(provider === 'google_play' ? p.priceUsd : provider === 'usdt_bep20' ? p.priceUsdt : p.priceEtb);
+}
+
 /** Packs a provider may sell: Chapa packs below its minimum are never offered. */
 export function visiblePacks(cfg: WalletConfig, provider: ProviderKey): CoinPack[] {
   const min = provider === 'chapa' ? cfg.purchase_limits.chapa.min : 0;
-  return cfg.coin_packs[provider].filter((p) => num(provider === 'usdt_bep20' ? p.priceUsdt : p.priceEtb) >= min);
+  return cfg.coin_packs[provider].filter((p) => packPrice(provider, p) >= min);
 }
 
-/** Coins for a price in the provider's currency — the same rate the server uses. */
+/** Google Play sells fixed packs only; Chapa and USDT also accept a custom amount. */
+export const supportsCustomAmount = (provider: ProviderKey) => provider !== 'google_play';
+
+/** Coins for a price in the provider's currency — the same rate the server uses ($1 = 1,600 coins). */
 export function coinsFor(cfg: WalletConfig, provider: ProviderKey, price: number): number {
-  return Math.round(price * (provider === 'usdt_bep20' ? cfg.rates.coins_per_usdt : cfg.rates.coins_per_etb));
+  const rate = provider === 'usdt_bep20' ? cfg.rates.coins_per_usdt : provider === 'google_play' ? cfg.rates.coins_per_usd : cfg.rates.coins_per_etb;
+  return Math.round(price * rate);
 }
 
 /** Instant preview of the server-side custom amount checks. */
@@ -46,7 +55,7 @@ export function validateCustom(cfg: WalletConfig, provider: ProviderKey, amount:
   if (!amount || amount <= 0) return 'Enter an amount';
   if (amount < l.min) return `Minimum is ${l.min.toLocaleString('en-US')} ${l.currency}`;
   if (amount > l.max) return `Maximum is ${l.max.toLocaleString('en-US')} ${l.currency}`;
-  if (l.currency === 'ETB' && amount % Math.max(1, l.step) !== 0) return `Use a multiple of ${l.step} ETB`;
+  if (l.currency === 'ETB' && amount % Math.max(1, l.step ?? 1) !== 0) return `Use a multiple of ${l.step} ETB`;
   return null;
 }
 
@@ -63,7 +72,7 @@ export const convertEarnings = async (coins: number) => toBalances(await rpc<Bal
 
 /** Coins a pack is worth: Chapa/USDT packs are derived from the shared rate so purchase and redeem match. */
 export function packCoins(cfg: WalletConfig, provider: ProviderKey, p: CoinPack): number {
-  return coinsFor(cfg, provider, num(provider === 'usdt_bep20' ? p.priceUsdt : p.priceEtb));
+  return coinsFor(cfg, provider, packPrice(provider, p));
 }
 
 // ---------- redeem ----------

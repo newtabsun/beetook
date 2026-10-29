@@ -20,7 +20,7 @@ const modeOf = (k: string): Mode => {
 
 /** Single registry of every secret / flag the wallet integrations need (see docs/wallet-integration.md). */
 export const SECRETS = {
-  google_play: { flag: 'PAYMENTS_GOOGLE_PLAY_MODE', required: ['GOOGLE_PLAY_SERVICE_ACCOUNT'], optional: ['GOOGLE_PLAY_PACKAGE_NAME'] },
+  google_play: { flag: 'PAYMENTS_GOOGLE_PLAY_MODE', required: ['GOOGLE_PLAY_SERVICE_ACCOUNT'], optional: ['GOOGLE_PLAY_PACKAGE_NAME', 'GOOGLE_PLAY_RTDN_SECRET'] },
   chapa: { flag: 'PAYMENTS_CHAPA_MODE', required: ['CHAPA_SECRET_KEY', 'CHAPA_WEBHOOK_SECRET'], optional: [] as string[] },
   usdt_bep20: { flag: 'PAYMENTS_USDT_MODE', required: ['BSC_RPC_URL', 'USDT_RECEIVER_ADDRESS'], optional: ['USDT_BEP20_CONTRACT', 'USDT_MIN_CONFIRMATIONS'] },
   payout: {
@@ -126,24 +126,117 @@ async function googleAccessToken(): Promise<string> {
   return j.access_token;
 }
 
+const GP_API = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications';
+const gpPackage = () => env('GOOGLE_PLAY_PACKAGE_NAME') || 'com.beetook.app';
+let gpTokenCache: { token: string; exp: number } | null = null;
+async function gpToken() {
+  if (!gpTokenCache || gpTokenCache.exp < Date.now() + 60_000) gpTokenCache = { token: await googleAccessToken(), exp: Date.now() + 3_000_000 };
+  return gpTokenCache.token;
+}
+const gpFetch = async (path: string, init: RequestInit = {}) =>
+  fetch(`${GP_API}/${gpPackage()}/${path}`, { ...init, headers: { Authorization: `Bearer ${await gpToken()}` } });
+
+type GpProduct = {
+  purchaseState?: number; purchaseType?: number; quantity?: number; obfuscatedExternalProfileId?: string; orderId?: string;
+};
+
+async function gpProduct(sku: string, token: string): Promise<{ ok: true; p: GpProduct } | { ok: false; status: number }> {
+  const res = await gpFetch(`purchases/products/${encodeURIComponent(sku)}/tokens/${encodeURIComponent(token)}`);
+  return res.ok ? { ok: true, p: await res.json() as GpProduct } : { ok: false, status: res.status };
+}
+
+/** Consumes the purchase on Google's side so the same SKU can be bought again. Best effort; Google refunds unconsumed purchases after 3 days. */
+async function gpConsume(sku: string, token: string) {
+  await gpFetch(`purchases/products/${encodeURIComponent(sku)}/tokens/${encodeURIComponent(token)}:consume`, { method: 'POST' }).catch(() => undefined);
+}
+
+/** Single place that turns a Google Play purchase token into coins. Used by the app (verify) and by Google's server notifications. */
+async function gpCheckAndSettle(order: Order, token: string, mode: Mode) {
+  const res = await gpProduct(order.product_id, token);
+  if (!res.ok) return { status: 'failed', message: `Google Play rejected the purchase (${res.status})` };
+  const p = res.p;
+  if (p.obfuscatedExternalProfileId && p.obfuscatedExternalProfileId !== order.id) return { status: 'failed', message: 'Purchase belongs to another order' };
+  if (p.purchaseState === 2) return { status: 'pending', message: 'Payment is still pending in Google Play' };
+  if (p.purchaseState !== 0) return fail(order, 'Google Play purchase was cancelled');
+  if (p.purchaseType === 0 && mode === 'live') return { status: 'failed', message: 'Test purchases are not accepted in live mode' };
+  if ((p.quantity ?? 1) !== 1) return { status: 'failed', message: 'Only single-quantity purchases are supported' };
+  const out = await settle(order, token, { orderId: p.orderId, purchaseType: p.purchaseType ?? null });
+  if (out.status === 'paid') await gpConsume(order.product_id, token);
+  return out;
+}
+
 async function googlePlayVerify(userId: string, body: Json) {
   const r = readiness('google_play');
   if (!r.ready) return notConfigured('google_play');
   const order = await loadOrder(String(body.orderId), userId);
   if (!order || order.provider !== 'google_play') return { status: 'failed', message: 'Order not found' };
-  if (order.status === 'paid') return { status: 'paid', coins: order.coins, duplicate: true };
   const token = String(body.purchaseToken ?? '');
+  if (order.status === 'paid') {
+    // Already credited: make sure Google also has it consumed (covers an app that died after crediting).
+    const { data } = await admin().from(`${P}purchase_orders`).select('external_id').eq('id', order.id).maybeSingle();
+    if (token && data?.external_id === token) await gpConsume(order.product_id, token);
+    return { status: 'paid', coins: order.coins, duplicate: true };
+  }
+  if (order.status === 'refunded') return { status: 'failed', message: 'This purchase was refunded' };
   if (!token || String(body.productId) !== order.product_id) return { status: 'failed', message: 'Purchase does not match this order' };
-  const pkg = env('GOOGLE_PLAY_PACKAGE_NAME') || 'com.beetook.app';
-  const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${pkg}/purchases/products/${encodeURIComponent(order.product_id)}/tokens/${encodeURIComponent(token)}`;
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${await googleAccessToken()}` } });
-  if (!res.ok) return { status: 'failed', message: `Google Play rejected the purchase (${res.status})` };
-  const p = await res.json() as { purchaseState?: number; purchaseType?: number; obfuscatedExternalProfileId?: string; orderId?: string };
-  if (p.obfuscatedExternalProfileId && p.obfuscatedExternalProfileId !== order.id) return { status: 'failed', message: 'Purchase belongs to another order' };
-  if (p.purchaseState === 2) return { status: 'pending', message: 'Payment is still pending in Google Play' };
-  if (p.purchaseState !== 0) return fail(order, 'Google Play purchase was cancelled');
-  if (p.purchaseType === 0 && r.mode === 'live') return { status: 'failed', message: 'Test purchases are not accepted in live mode' };
-  return settle(order, token, { orderId: p.orderId, purchaseType: p.purchaseType ?? null });
+  return gpCheckAndSettle(order, token, r.mode);
+}
+
+async function orderByToken(token: string): Promise<Order | null> {
+  const { data } = await admin().from(`${P}purchase_orders`).select('*').eq('provider', 'google_play').eq('external_id', token).maybeSingle();
+  return (data as Order | null) ?? null;
+}
+
+async function voidByToken(token: string, reason: string) {
+  const order = await orderByToken(token);
+  if (!order) return { status: 'ignored' };
+  const { data, error } = await admin().rpc(`${P}purchase_void`, { p_order: order.id, p_reason: reason });
+  if (error) throw new Error(error.message);
+  return data as Json;
+}
+
+/** Google Play real-time developer notifications (Pub/Sub push). Credits even if the app died, and claws back refunds. */
+async function googlePlayRtdn(req: Request) {
+  const secret = env('GOOGLE_PLAY_RTDN_SECRET');
+  if (!secret || !safeEqual(new URL(req.url).searchParams.get('key') ?? '', secret)) return reply({ status: 'failed', message: 'Unauthorized' }, 401);
+  const r = readiness('google_play');
+  if (!r.ready) return reply(notConfigured('google_play'), 503);
+  const envelope = await req.json().catch(() => ({})) as { message?: { data?: string } };
+  const note = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(envelope.message?.data ?? ''), (c) => c.charCodeAt(0))) || '{}') as {
+    packageName?: string;
+    oneTimeProductNotification?: { notificationType?: number; purchaseToken?: string; sku?: string };
+    voidedPurchaseNotification?: { purchaseToken?: string; productType?: number };
+  };
+  if (note.packageName && note.packageName !== gpPackage()) return reply({ status: 'ignored' });
+
+  const voided = note.voidedPurchaseNotification;
+  if (voided?.purchaseToken) {
+    return reply(voided.productType === 1 || voided.productType === undefined ? await voidByToken(voided.purchaseToken, 'Voided by Google Play') : { status: 'ignored' });
+  }
+  const one = note.oneTimeProductNotification;
+  if (!one?.purchaseToken || !one.sku) return reply({ status: 'ignored' });
+  const res = await gpProduct(one.sku, one.purchaseToken);
+  if (!res.ok) return reply({ status: 'ignored', message: `lookup ${res.status}` });
+  const order = await loadOrder(res.p.obfuscatedExternalProfileId ?? '');
+  if (!order || order.provider !== 'google_play') return reply({ status: 'ignored' });
+  if (one.notificationType === 2) return reply(await fail(order, 'Google Play pending purchase was cancelled'));
+  if (one.notificationType === 1) return reply(await gpCheckAndSettle(order, one.purchaseToken, r.mode));
+  return reply({ status: 'ignored' });
+}
+
+/** Fallback to RTDN: pulls Google's voided purchases and claws back the matching paid orders. Admin user or x-cron-secret. */
+async function googlePlaySyncVoided(req: Request) {
+  const secret = env('GOOGLE_PLAY_RTDN_SECRET');
+  const user = await currentUser(req);
+  const byCron = !!secret && safeEqual(req.headers.get('x-cron-secret') ?? '', secret);
+  if (!byCron && !(user && await isAdmin(user.id))) return { status: 'failed', message: 'Admins only' };
+  if (!readiness('google_play').ready) return notConfigured('google_play');
+  const res = await gpFetch('purchases/voidedpurchases?type=0&maxResults=100');
+  if (!res.ok) return { status: 'failed', message: `Google Play ${res.status}` };
+  const j = await res.json() as { voidedPurchases?: { purchaseToken: string }[] };
+  const results: Json[] = [];
+  for (const v of j.voidedPurchases ?? []) results.push(await voidByToken(v.purchaseToken, 'Voided by Google Play (sync)'));
+  return { status: 'ok', checked: results.length, refunded: results.filter((x) => x.status === 'refunded' && !x.duplicate).length };
 }
 
 // ---------------- PaymentProvider: Chapa ----------------
@@ -336,15 +429,17 @@ async function payout(req: Request, body: Json) {
 // ---------------- router ----------------
 // Each slug can be deployed on its own, or `verify-purchase` alone can serve every route:
 // ?fn=chapa-webhook | ?fn=usdt-verify | ?fn=payout (see docs/wallet-integration.md).
-export async function handle(slug: 'verify-purchase' | 'chapa-webhook' | 'usdt-verify' | 'payout', req: Request): Promise<Response> {
+export async function handle(slug: 'verify-purchase' | 'chapa-webhook' | 'usdt-verify' | 'payout' | 'google-play-rtdn', req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return reply({ status: 'failed', message: 'POST only' }, 405);
   const fn = new URL(req.url).searchParams.get('fn');
-  const route = fn === 'chapa-webhook' || fn === 'usdt-verify' || fn === 'payout' ? fn : slug;
+  const route = fn === 'chapa-webhook' || fn === 'usdt-verify' || fn === 'payout' || fn === 'google-play-rtdn' ? fn : slug;
   try {
     if (route === 'chapa-webhook') return await chapaWebhook(req);
+    if (route === 'google-play-rtdn') return await googlePlayRtdn(req);
     const body = await req.json().catch(() => ({})) as Json;
     if (route === 'payout') return await payout(req, body);
+    if (body.action === 'google_play_sync_voided') return reply(await googlePlaySyncVoided(req));
     const user = await currentUser(req);
     if (!user) return reply({ status: 'failed', message: 'Please sign in' }, 401);
     if (route === 'usdt-verify' || body.action === 'usdt_prepare' || body.action === 'usdt_verify') {

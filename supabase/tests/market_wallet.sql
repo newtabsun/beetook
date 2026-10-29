@@ -63,7 +63,7 @@ BEGIN
   ok := ok || format('M4_internal_only %s; ', CASE WHEN NOT has_function_privilege('authenticated', 'app_9e1318caf6_mkt_refund(uuid,text)', 'EXECUTE')
     AND NOT has_function_privilege('authenticated', 'app_9e1318caf6_spend_purchased(uuid,bigint,text,text,text)', 'EXECUTE') THEN 'PASS' ELSE 'FAIL' END);
 
-  -- P1. Chapa custom below 50 ETB rejected, 75 ETB ok (750 coins); P2. idempotent; P3. Google Play plan
+  -- P1. Chapa custom below 50 ETB rejected, 75 ETB ok (750 coins); P2. idempotent; P3. USDT custom; P4. Google Play USD packs
   failed := false;
   BEGIN PERFORM app_9e1318caf6_purchase_create('chapa', 'custom', 't-c1', 40); EXCEPTION WHEN OTHERS THEN failed := true; END;
   r := app_9e1318caf6_purchase_create('chapa', 'custom', 't-c2', 75);
@@ -72,11 +72,17 @@ BEGIN
   ok := ok || format('P2_idempotent %s; ', CASE WHEN (r->>'duplicate')::boolean THEN 'PASS' ELSE 'FAIL' END);
   r := app_9e1318caf6_purchase_create('usdt_bep20', 'custom', 't-u1', 2.5);
   ok := ok || format('P3_usdt_custom coins=%s %s; ', r->>'coins', CASE WHEN (r->>'coins')::int = 4000 THEN 'PASS' ELSE 'FAIL' END);
-  r := app_9e1318caf6_purchase_gp_plan(1270);
-  ok := ok || format('P4_gp_plan parts=%s %s; ', r->'parts', CASE WHEN (r->>'coins')::int = 12700 AND r->'parts' = '["coins_1000","coins_200","coins_50","coins_20"]'::jsonb THEN 'PASS' ELSE 'FAIL' END);
+  -- $4.99 × 1,600 = 7,984 coins; cheapest pack $0.99 = 1,584 coins; no 17th pack; max pack inside the Google limit.
+  r := app_9e1318caf6_purchase_create('google_play', 'coins_499', 't-g1');
+  ok := ok || format('P4_gp_usd coins=%s amount=%s %s; ', r->>'coins', r->>'amount',
+    CASE WHEN (r->>'coins')::int = 7984 AND (r->>'amount')::numeric = 4.99 AND r->>'currency' = 'USD' THEN 'PASS' ELSE 'FAIL' END);
+  r := app_9e1318caf6_purchase_create('google_play', 'coins_099', 't-g2');
+  ok := ok || format('P4b_gp_min coins=%s %s; ', r->>'coins', CASE WHEN (r->>'coins')::int = 1584 THEN 'PASS' ELSE 'FAIL' END);
+  ok := ok || format('P4c_gp_pack_count %s; ', CASE WHEN jsonb_array_length(app_9e1318caf6_wallet_settings()->'coin_packs'->'google_play') <= 16 THEN 'PASS' ELSE 'FAIL' END);
+  -- Google Play no longer accepts a custom amount, and the old split planner is gone.
   failed := false;
-  BEGIN PERFORM app_9e1318caf6_purchase_gp_plan(25); EXCEPTION WHEN OTHERS THEN failed := true; END;
-  ok := ok || format('P5_gp_step %s; ', CASE WHEN failed THEN 'PASS' ELSE 'FAIL' END);
+  BEGIN PERFORM app_9e1318caf6_purchase_create('google_play', 'custom', 't-g3', 20); EXCEPTION WHEN OTHERS THEN failed := true; END;
+  ok := ok || format('P5_gp_no_custom %s; ', CASE WHEN failed AND to_regprocedure('app_9e1318caf6_purchase_gp_plan(numeric)') IS NULL THEN 'PASS' ELSE 'FAIL' END);
 
   RAISE EXCEPTION 'MARKET_TEST_REPORT %', ok;
 END $$;

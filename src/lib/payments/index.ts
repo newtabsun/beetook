@@ -2,8 +2,8 @@
 // coins are credited by edge functions after they verify the payment with Google / Chapa / BSC.
 import { Linking, Platform } from 'react-native';
 import { supabase } from '../supabase';
-import { buyWithGooglePlay, googlePlaySupported } from './googlePlay';
-import type { PaymentProviderId, PaymentStatusMap, PurchaseOrder, PurchaseOutcome, UsdtInstructions } from './types';
+import { buyWithGooglePlay, googlePlaySupported, restoreGooglePlayPurchases } from './googlePlay';
+import type { GooglePlayVerify, PaymentProviderId, PaymentStatusMap, PurchaseOrder, PurchaseOutcome, UsdtInstructions } from './types';
 
 export type { PaymentProviderId, PaymentStatusMap, PurchaseOrder, PurchaseOutcome, UsdtInstructions } from './types';
 
@@ -18,7 +18,7 @@ export interface PaymentProvider {
 }
 
 export const PROVIDERS: Record<PaymentProviderId, PaymentProvider> = {
-  google_play: { id: 'google_play', label: 'Google Play', detail: 'Pay with your Google Play account', supported: googlePlaySupported },
+  google_play: { id: 'google_play', label: 'Google Play', detail: 'Secure payment with your Google Play account', supported: googlePlaySupported },
   chapa: { id: 'chapa', label: 'Chapa', detail: 'telebirr, CBE Birr, M-Pesa, cards and more', supported: true },
   usdt_bep20: { id: 'usdt_bep20', label: 'USDT (BEP20)', detail: 'BNB Smart Chain only', supported: true },
 };
@@ -78,26 +78,6 @@ export async function createOrder(provider: PaymentProviderId, productId: string
   return data as PurchaseOrder;
 }
 
-/** Google Play sells only configured SKUs, so a custom ETB amount is split server-side into configured packs. */
-export async function googlePlayPlan(etb: number): Promise<{ parts: string[]; amount: number; coins: number }> {
-  const { data, error } = await supabase.rpc(`${P}purchase_gp_plan`, { p_etb: etb });
-  if (error) throw new Error(error.message);
-  return data as { parts: string[]; amount: number; coins: number };
-}
-
-/** Buys each planned pack in turn; stops at the first purchase that is not completed. */
-export async function buyGooglePlayCustom(etb: number, key: () => string): Promise<PurchaseOutcome & { credited?: number }> {
-  const plan = await googlePlayPlan(etb);
-  let credited = 0;
-  for (const sku of plan.parts) {
-    const order = await createOrder('google_play', sku, key());
-    const out = await buyGooglePlay(sku, order.id);
-    if (out.status !== 'paid') return { ...out, credited };
-    credited += out.coins;
-  }
-  return { status: 'paid', coins: credited };
-}
-
 export async function myOrders(): Promise<PurchaseOrder[]> {
   const { data, error } = await supabase.from(`${P}purchase_orders`)
     .select('id,provider,product_id,coins,amount,currency,status,created_at').order('created_at', { ascending: false }).limit(20);
@@ -105,9 +85,17 @@ export async function myOrders(): Promise<PurchaseOrder[]> {
   return (data ?? []) as PurchaseOrder[];
 }
 
+const verifyGooglePlay: GooglePlayVerify = async ({ productId, purchaseToken, orderId }) =>
+  toOutcome(await callFn('verify-purchase', { action: 'google_play_verify', orderId, productId, purchaseToken }));
+
+/** Google Play sells fixed packs only (no custom amount). The order is created first, then the store flow runs. */
 export function buyGooglePlay(productId: string, orderId: string): Promise<PurchaseOutcome> {
-  return buyWithGooglePlay(productId, orderId, async (purchaseToken, order) =>
-    toOutcome(await callFn('verify-purchase', { action: 'google_play_verify', orderId: order, productId, purchaseToken })));
+  return buyWithGooglePlay(productId, orderId, verifyGooglePlay);
+}
+
+/** Credits purchases that were paid in Google Play but never reached the server (app closed, network lost). Returns coins added. */
+export function restoreGooglePlay(): Promise<number> {
+  return restoreGooglePlayPurchases(verifyGooglePlay);
 }
 
 /** Opens Chapa checkout. Coins arrive via the Chapa webhook or the "Check payment" verification. */
