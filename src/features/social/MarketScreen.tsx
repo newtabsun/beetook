@@ -389,7 +389,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
   useActiveInterval(() => void load(), MARKET_FALLBACK_MS);
 
   const q = query.trim().toLowerCase();
-  const filtered = useMemo(() => (items ?? []).filter((l) => l.status !== 'sold' && (!q || l.title.toLowerCase().includes(q) || (l.seller ?? '').toLowerCase().includes(q))), [items, q]);
+  const filtered = useMemo(() => (items ?? []).filter((l) => l.status !== 'sold' && (!q || l.title.toLowerCase().includes(q) || (l.seller ?? '').toLowerCase().includes(q) || (l.address ?? '').toLowerCase().includes(q))), [items, q]);
   const mine = useMemo(() => (items ?? []).filter((l) => l.user_id === me), [items, me]);
   const listing = items?.find((l) => l.id === open);
   const buys = useMemo(() => orders.filter((o) => o.buyer_id === me), [orders, me]);
@@ -422,7 +422,7 @@ export function MarketScreen({ onBack, embedded }: { onBack?: () => void; embedd
           <View key="search" style={s.stick}>
             <View style={s.search}>
               <Icon name="search" size={16} color={PH} />
-              <TextInput value={query} onChangeText={(v) => { setQuery(v); setTab('browse'); }} placeholder="Search products or sellers" placeholderTextColor={PH} style={s.searchIn} />
+              <TextInput value={query} onChangeText={(v) => { setQuery(v); setTab('browse'); }} placeholder="Search products, sellers or location" placeholderTextColor={PH} style={s.searchIn} />
               {!!query && <Pressable accessibilityLabel="Clear search" onPress={() => setQuery('')}><Icon name="x" size={16} color="rgba(255,255,255,0.5)" /></Pressable>}
             </View>
           </View>,

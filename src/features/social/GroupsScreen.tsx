@@ -287,6 +287,7 @@ export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; i
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [formKey, setFormKey] = useState(0);
+  const [q, setQ] = useState('');
 
   const load = useCallback(async () => {
     try { const [g, id] = await Promise.all([fetchGroups(), myIdOrNull()]); setList(g); setMe(id); setError(''); }
@@ -308,7 +309,11 @@ export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; i
     } finally { setBusy(null); }
   };
 
-  const visible = useMemo(() => (list ?? []).filter((g) => tab !== 'mine' || g.owner_id === me || g.joined), [list, tab, me]);
+  // "All groups" lists every group; "Your groups" lists the ones the user created or joined.
+  // Search matches the group name and description inside the active tab.
+  const qt = q.trim().toLowerCase();
+  const visible = useMemo(() => (list ?? []).filter((g) => (tab !== 'mine' || g.owner_id === me || g.joined)
+    && (!qt || richToPlain(g.name).toLowerCase().includes(qt) || richToPlain(g.description ?? '').toLowerCase().includes(qt))), [list, tab, me, qt]);
   const open = list?.find((g) => g.id === openId);
   if (open) return <GroupDetail group={open} me={me} onBack={() => setOpenId(null)} onChanged={() => void load()} />;
 
@@ -319,6 +324,13 @@ export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; i
           <Pressable key={k} onPress={() => { if (k !== 'all' && !requireSignIn()) return; setTab(k); }} style={[s.segI, tab === k && { backgroundColor: A }]}><Text style={[s.segT, tab === k && { color: '#000' }]}>{l}</Text></Pressable>
         ))}
       </View>
+      {tab !== 'create' && (
+        <View style={s.searchRow}>
+          <Icon name="search" size={16} color="rgba(255,255,255,0.4)" />
+          <TextInput value={q} onChangeText={setQ} placeholder="Search groups" placeholderTextColor="rgba(255,255,255,0.4)" style={s.searchIn} accessibilityLabel="Search groups" />
+          {!!q && <Pressable accessibilityLabel="Clear group search" onPress={() => setQ('')}><Icon name="x" size={16} color="rgba(255,255,255,0.5)" /></Pressable>}
+        </View>
+      )}
       {!!error && <Text style={s.err}>{error}</Text>}
       {!!info && <Text style={{ color: A, fontWeight: '700' }}>{info}</Text>}
       {tab === 'create' ? (
@@ -327,7 +339,7 @@ export function GroupsScreen({ onBack, initialGroupId }: { onBack: () => void; i
       ) : (
         <>
           {list === null && <ActivityIndicator color={colors.primary} />}
-          {list !== null && visible.length === 0 && <Text style={[s.muted, { textAlign: 'center', paddingVertical: 40, fontSize: 14 }]}>You have not joined or created any group yet.</Text>}
+          {list !== null && visible.length === 0 && <Text style={[s.muted, { textAlign: 'center', paddingVertical: 40, fontSize: 14 }]}>{qt ? 'No groups match your search.' : tab === 'mine' ? 'Groups you create or join will appear here.' : 'No groups yet.'}</Text>}
           {visible.map((g) => (
             <View key={g.id} style={s.row}>
               <Pressable accessibilityLabel={`Open ${richToPlain(g.name)}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }} onPress={() => { if (requireSignIn()) setOpenId(g.id); }}>
@@ -398,6 +410,8 @@ export const s = StyleSheet.create({
   recT: { color: '#fff', fontWeight: '900', fontSize: 12 },
   msgIn: { flex: 1, minHeight: 42, maxHeight: 110, backgroundColor: '#1c1c1c', color: '#fff', borderRadius: 21, paddingHorizontal: 14, paddingVertical: 10 },
   sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: A, alignItems: 'center', justifyContent: 'center' },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 42, borderRadius: 99, paddingHorizontal: 14, backgroundColor: 'rgba(255,255,255,0.08)' },
+  searchIn: { flex: 1, color: '#fff', fontSize: 14 },
   earnCard: { borderRadius: 16, backgroundColor: A, padding: 16 },
   earnL: { color: 'rgba(0,0,0,0.7)', fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
   earnV: { color: '#000', fontSize: 30, fontWeight: '900', marginTop: 4 },

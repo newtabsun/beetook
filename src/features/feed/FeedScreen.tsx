@@ -20,6 +20,7 @@ import { Image as ExpoImage } from 'expo-image';
 import { isPlayed, setDownloadedOnly, useDownloadedOnly } from '../../lib/offline';
 import { Icon } from '../../components/Icons';
 import { MarketScreen } from '../social/MarketScreen';
+import { SearchScreen } from '../search/SearchScreen';
 import { FullscreenPlayer } from './FullscreenPlayer';
 import { dedupe, hydrate, isInvalidated, needsRefresh, peek, persist, PERSIST_LIMIT, put, STALE_MS, touch } from '../../lib/swr';
 import { isAppActive, onAppActiveChange } from '../../lib/appActive';
@@ -251,6 +252,8 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const itemsRef = useRef(items); itemsRef.current = items;
   const incomingRef = useRef(incoming); incomingRef.current = incoming;
   const [err, setErr] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [playPost, setPlayPost] = useState<Post | null>(null);
   const [tab, setTab] = useState<FeedTab>('For You');
   const following = useFollowingIds();
   const net = useNetwork();
@@ -386,8 +389,10 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
             </Pressable>
           ))}
         </View>
-        <Pressable accessibilityLabel="Search" style={s.search} onPress={() => notify('Search', 'Search is coming in the next build')}><Icon name="search" size={20} /></Pressable>
+        <Pressable accessibilityLabel="Search" style={s.search} onPress={() => setSearchOpen(true)}><Icon name="search" size={20} /></Pressable>
       </View>
+      {searchOpen && <SearchScreen onClose={() => setSearchOpen(false)} onUser={onUser} onPlay={setPlayPost} />}
+      {playPost && <FullscreenPlayer posts={[playPost]} index={0} onClose={() => setPlayPost(null)} onUser={onUser} onSound={onSound} />}
     </View>
   );
 }

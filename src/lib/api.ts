@@ -829,6 +829,41 @@ export async function reportPost(postId: string, reason: string) {
 export const soundOf = (p: Pick<Post, 'author'> & { sound_name?: string | null; edit?: MediaEdit | null }) =>
   p.edit?.soundTitle || p.sound_name || `Original sound · @${p.author?.username ?? 'user'}`;
 
+// ---------------- search (feed: people + videos) ----------------
+export type SearchResults = { profiles: Profile[]; posts: Post[] };
+
+const likePattern = (t: string) => `%${t.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+
+/**
+ * Feed search: people by name / @username, videos by caption, sound_name or sounds.title.
+ * Only public posts (or the viewer's own) are returned, exactly like the feed.
+ */
+export async function searchAll(term: string): Promise<SearchResults> {
+  const t = term.trim().replace(/[,()]/g, ' ');
+  if (!t) return { profiles: [], posts: [] };
+  const like = likePattern(t);
+  const { data: { session } } = await supabase.auth.getSession();
+  const me = session?.user.id;
+  const privacy = `privacy.is.null,privacy.eq.everyone${me ? `,user_id.eq.${me}` : ''}`;
+  const base = () => supabase.from(T.posts).select('*').in('status', ['published', 'scheduled'])
+    .lte('publish_at', new Date().toISOString()).or(privacy);
+  const [profiles, posts, soundsQ] = await Promise.all([
+    supabase.from(T.profiles).select('*').or(`username.ilike.${like},display_name.ilike.${like}`).limit(20),
+    base().or(`caption.ilike.${like},sound_name.ilike.${like}`).order('publish_at', { ascending: false }).limit(24),
+    supabase.from(T.sounds).select('id').ilike('title', like).limit(10),
+  ]);
+  // Videos whose sound title matches (sounds.title), merged with the caption / sound_name matches.
+  const ids = ((soundsQ.data ?? []) as { id: string }[]).map((x) => x.id);
+  let bySound: Post[] = [];
+  if (ids.length) {
+    const r = await base().in('sound_id', ids).order('publish_at', { ascending: false }).limit(24);
+    bySound = (r.data ?? []) as Post[];
+  }
+  const seen = new Set<string>();
+  const merged = [...((posts.data ?? []) as Post[]), ...bySound].filter((p) => (seen.has(p.id) ? false : seen.add(p.id)));
+  return { profiles: (profiles.data ?? []) as Profile[], posts: await attachAuthors(merged) };
+}
+
 export interface Sound {
   id: string; title: string; original_post_id: string | null; creator_user_id: string | null; audio_url: string;
   duration: number | null; use_count: number; creator?: Post['author'];
