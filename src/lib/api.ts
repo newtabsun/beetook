@@ -422,8 +422,16 @@ export async function fetchMyProfile(): Promise<Profile | null> {
   return must(await supabase.from(T.profiles).select('*').eq('id', me).maybeSingle()) as Profile | null;
 }
 export async function updateProfile(patch: Partial<Omit<Profile, 'id'>>) {
-  const me = await uid();
-  must(await supabase.from(T.profiles).upsert({ id: me, ...patch }));
+  await uid();
+  const r = await supabase.rpc('app_9e1318caf6_update_profile', { p_patch: patch });
+  if (r.error) {
+    console.warn('[profile] update_profile failed', r.error.code, r.error.message);
+    // Server function not installed yet (migration 049 not applied) → say so instead of a vague error.
+    if (r.error.code === 'PGRST202' || /could not find the function|schema cache/i.test(r.error.message)) {
+      throw new Error('Profile update is not enabled on the server yet. Please update the app backend.');
+    }
+    throw new Error(r.error.message);
+  }
   invalidate('me:profile');
 }
 /** Server-validated handle change (normalises, checks format, reserved words and uniqueness). Returns the saved handle. */
