@@ -6,8 +6,10 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, V
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { giftSubLabel, loadGiftCatalog } from '../../lib/gifts';
+import { supabase } from '../../lib/supabase';
+import { authMessage, createRedeemSecure, forgotReset, forgotSend, redeemVerify } from '../../lib/authEmail';
 import {
-  coinsFor, convertEarnings, createRedeem, formatCoins, loadWalletConfig, myRedeems, newIdempotencyKey, packCoins, packPrice, REDEEM_METHODS,
+  coinsFor, convertEarnings, formatCoins, loadWalletConfig, myRedeems, newIdempotencyKey, packCoins, packPrice, REDEEM_METHODS,
   redeemQuote, supportsCustomAmount, usedToday, useWallet, validateCustom, validateRedeem, visiblePacks, walletHistory,
   type CoinPack, type RedeemFields, type RedeemMethod, type RedeemRequest, type Txn, type WalletConfig,
 } from '../../lib/wallet';
@@ -66,6 +68,19 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [redeemKey, setRedeemKey] = useState(newIdempotencyKey);
   const [custom, setCustom] = useState('');
   const [step, setStep] = useState(0);
+  // Redeem asks for the normal LOGIN password; "Forgot password?" resets it with an emailed code (Resend).
+  const [pw, setPw] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [fg, setFg] = useState(false);
+  const [fgCode, setFgCode] = useState('');
+  const [fgPw, setFgPw] = useState('');
+  const [fgCool, setFgCool] = useState(0);
+  const [accEmail, setAccEmail] = useState('');
+  useEffect(() => {
+    if (fgCool <= 0) return undefined;
+    const t = setTimeout(() => setFgCool((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [fgCool]);
 
   const loadAll = useCallback(async () => {
     const [h, r, o, bs] = await Promise.allSettled([walletHistory(filter), myRedeems(), myOrders(), fetchMyPaidBoosts()]);
@@ -112,6 +127,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const sync = () => Promise.all([refresh(), loadAll()]);
   const close = () => {
     setMode(null); setPack(null); setUsdt(null); setConvertN(''); setRCoins(''); setFields({}); setCustom(''); setStep(0);
+    setPw(''); setShowPw(false); setFg(false); setFgCode(''); setFgPw(''); setFgCool(0);
     setRedeemKey(newIdempotencyKey());
   };
   const report = async (o: PurchaseOutcome) => {
@@ -183,10 +199,30 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const redeemProblem = cfg ? validateRedeem(cfg, method, rN, fields, balances?.earnings ?? 0, used) : 'Loading…';
   const doRedeem = () => run(async () => {
     if (redeemProblem) return notify(redeemProblem);
+    if (pw.length < 6) return notify('Enter your login password to confirm');
     const clean = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v ?? '').trim()]));
-    const r = await createRedeem(method, rN, clean, redeemKey);
+    let token: string;
+    try { token = await redeemVerify(pw); } catch (e) { return notify('Error', authMessage(e)); }
+    const r = await createRedeemSecure(method, rN, clean, redeemKey, token);
     await sync(); close();
     notify(r.duplicate ? 'This redeem request was already submitted' : 'Redeem requested — coins are held until it is paid');
+  });
+  const startForgot = () => run(async () => {
+    const { data } = await supabase.auth.getUser();
+    const em = data.user?.email;
+    if (!em) return notify('No email on this account');
+    try { await forgotSend(em); setAccEmail(em); setFg(true); setFgCode(''); setFgPw(''); setFgCool(45); notify('Code sent', `Check ${em}`); }
+    catch (e) { notify('Error', authMessage(e)); }
+  });
+  const resendForgot = () => run(async () => {
+    if (fgCool > 0) return;
+    try { await forgotSend(accEmail); setFgCool(45); notify('A new code was sent'); } catch (e) { notify('Error', authMessage(e)); }
+  });
+  const finishForgot = () => run(async () => {
+    if (!/^\d{6}$/.test(fgCode)) return notify('Enter the 6-digit code');
+    if (fgPw.length < 6) return notify('New password must be at least 6 characters');
+    try { await forgotReset(accEmail, fgCode, fgPw); setPw(fgPw); setFg(false); notify('Password changed', 'Now confirm your redeem with the new password.'); }
+    catch (e) { notify('Error', authMessage(e)); }
   });
 
   const visible = txns ?? [];
@@ -378,7 +414,27 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
             <Row l={`Fee (${cfg.redeem.fee_pct}%)`} r={`− ${formatCoins(quote.fee)} coins`} />
             <Row l="You receive" r={`${formatCoins(quote.netCoins)} coins ≈ ${quote.netAmount.toLocaleString('en-US')} ${quote.currency}`} strong />
           </View>
-          <Nav label={busy ? 'Submitting…' : 'Redeem'} next={() => void doRedeem()} />
+          {!fg ? (
+            <>
+              <Field label="Confirm with your login password" value={pw} secureTextEntry={!showPw} autoCapitalize="none" placeholder="Password" onChangeText={setPw} />
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
+                <Pressable onPress={() => setShowPw((v) => !v)}><Text style={s.conv}>{showPw ? 'Hide password' : 'Show password'}</Text></Pressable>
+                <Pressable disabled={busy} onPress={() => void startForgot()}><Text style={s.conv}>Forgot password?</Text></Pressable>
+              </View>
+              <Nav label={busy ? 'Confirming…' : 'Confirm & redeem'} next={() => void doRedeem()} />
+            </>
+          ) : (
+            <>
+              <Text style={[u.sub, { marginTop: 12 }]}>We sent a 6-digit code to {accEmail}. Choose a new login password.</Text>
+              <Field label="Verification code" value={fgCode} keyboardType="number-pad" placeholder="123456" onChangeText={(v) => setFgCode(digits(v).slice(0, 6))} />
+              <Field label="New password" value={fgPw} secureTextEntry={!showPw} autoCapitalize="none" placeholder="At least 6 characters" onChangeText={setFgPw} />
+              <Btn label={busy ? 'Saving…' : 'Change password'} busy={busy} onPress={() => void finishForgot()} />
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 }}>
+                <Pressable disabled={fgCool > 0 || busy} onPress={() => void resendForgot()}><Text style={[s.conv, fgCool > 0 && { opacity: 0.5 }]}>{fgCool > 0 ? `New code in ${fgCool}s` : 'Send a new code'}</Text></Pressable>
+                <Pressable onPress={() => setFg(false)}><Text style={s.conv}>Cancel</Text></Pressable>
+              </View>
+            </>
+          )}
         </>
       )}
     </>

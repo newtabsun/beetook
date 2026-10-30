@@ -13,6 +13,7 @@ import { CACHE_LIMIT_BYTES, clearMediaCache, mediaCacheBytes } from '../../lib/o
 import { fetchMyPosts, fetchMyProfile, formatNum, updateProfile, type Post, type Profile } from '../../lib/api';
 import { handleOf, normalizeUsername, profileUrl } from '../../lib/username';
 import { supabase } from '../../lib/supabase';
+import { authMessage, emailChangeConfirm, emailChangeSend, loadTwoStep, setTwoStep } from '../../lib/authEmail';
 import { formatCoins } from '../../lib/wallet';
 import {
   deleteAccount, fetchSupport, loadSettings, loadSocials, myBlocks, rankTop, saveSettings, saveSocials, sendSupport, unblock,
@@ -145,7 +146,7 @@ function VipPage({ onBack }: { onBack: () => void }) {
   );
 }
 
-type SMode = null | 'phone' | 'email' | 'password' | 'blocked' | 'remove';
+type SMode = null | 'phone' | 'email' | 'password' | 'blocked' | 'remove' | 'twostep';
 /** Data Saver: always low quality, and videos wait for a tap instead of autoplaying. Stored on the device. */
 function DataSaverRow() {
   const on = useDataSaver();
@@ -219,12 +220,22 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
   const [blocked, setBlocked] = useState<Blocked[]>([]);
   const [busy, setBusy] = useState(false);
   const [phone, setPhone] = useState('');
+  const [twoStep, setTwoStepOn] = useState(false);
+  const [emailCode, setEmailCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
 
   useEffect(() => {
     loadSettings().then(setSt).catch(err);
     myBlocks().then(setBlocked).catch(() => undefined);
+    loadTwoStep().then(setTwoStepOn).catch(() => undefined);
     void supabase.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? ''));
   }, []);
+  useEffect(() => {
+    if (cooldown <= 0) return undefined;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
   useEffect(() => { setPhone((me as { phone?: string } | null)?.phone ?? ''); }, [me]);
 
   const set = <K extends keyof Settings>(k: K, v: Settings[K], toast?: string) => {
@@ -232,17 +243,40 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
     const next = { ...st, [k]: v }; setSt(next);
     saveSettings(next).then(() => toast && notify(toast)).catch(err);
   };
-  const close = () => { setMode(null); setDraft(''); setOldPw(''); setNewPw(''); setConfirm(''); setReveal(false); };
-  const go = (m: SMode) => { setDraft(m === 'phone' ? phone : m === 'email' ? email : ''); setMode(m); };
+  const close = () => { setMode(null); setDraft(''); setOldPw(''); setNewPw(''); setConfirm(''); setReveal(false); setEmailCode(''); setCodeSent(false); setCooldown(0); };
+  const go = (m: SMode) => { setDraft(m === 'phone' ? phone : m === 'email' ? '' : ''); setMode(m); };
   const run = async (fn: () => Promise<void>) => { setBusy(true); try { await fn(); close(); } catch (e) { err(e); } finally { setBusy(false); } };
+  const fail = (e: unknown) => notify('Error', authMessage(e));
 
   const savePhone = () => {
     if (draft.replace(/\D/g, '').length < 9) return notify('Enter a valid phone number');
     void run(async () => { await updateProfile({ phone: draft.trim() } as Partial<Profile>); setPhone(draft.trim()); notify('Phone number updated'); });
   };
-  const saveEmail = () => {
-    if (!/^\S+@\S+\.\S+$/.test(draft)) return notify('Enter a valid email address');
-    void run(async () => { const { error } = await supabase.auth.updateUser({ email: draft.trim() }); if (error) throw error; notify('Verification link sent', `Confirm the change from ${draft.trim()}`); });
+  const sendEmailCode = async () => {
+    if (!/^\S+@\S+\.\S+$/.test(draft.trim())) return notify('Enter a valid email address');
+    if (cooldown > 0) return;
+    setBusy(true);
+    try { await emailChangeSend(draft.trim()); setCodeSent(true); setEmailCode(''); setCooldown(45); notify('Code sent', `Check ${draft.trim()}`); }
+    catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const confirmEmail = async () => {
+    if (!/^\d{6}$/.test(emailCode)) return notify('Enter the 6-digit code');
+    setBusy(true);
+    try { const r = await emailChangeConfirm(emailCode); setEmail(r.email); close(); notify('Email updated', `Your email is now ${r.email}`); }
+    catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const toggleTwoStep = async () => {
+    if (!twoStep) {
+      setBusy(true);
+      try { await setTwoStep(true); setTwoStepOn(true); notify('Two-step verification is on', 'A new device will need an email code at login.'); }
+      catch (e) { fail(e); } finally { setBusy(false); }
+    } else setMode('twostep');
+  };
+  const turnOffTwoStep = async () => {
+    if (oldPw.length < 6) return notify('Enter your password');
+    setBusy(true);
+    try { await setTwoStep(false, oldPw); setTwoStepOn(false); close(); notify('Two-step verification is off'); }
+    catch (e) { fail(e); } finally { setBusy(false); }
   };
   const savePw = () => {
     if (oldPw.length < 6) return notify('Enter your current password');
@@ -266,9 +300,25 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
         <Btn busy={busy} label={busy ? 'Saving…' : 'Save number'} onPress={savePhone} />
       </>)}
       {mode === 'email' && (<>
-        <Text style={u.h3}>Change email address</Text><Text style={u.sub}>We will email a link to verify the new address.</Text>
-        <Field value={draft} onChangeText={setDraft} autoCapitalize="none" keyboardType="email-address" placeholder="you@example.com" />
-        <Btn busy={busy} label={busy ? 'Saving…' : 'Send verification'} onPress={saveEmail} />
+        <Text style={u.h3}>Change email address</Text>
+        <Text style={u.sub}>Current: {email || '…'}. We email a 6-digit code to the new address to confirm it.</Text>
+        <Field label="New email" value={draft} onChangeText={setDraft} autoCapitalize="none" keyboardType="email-address" placeholder="you@example.com" editable={!codeSent} />
+        {codeSent ? (<>
+          <Field label="Verification code" value={emailCode} onChangeText={(v) => setEmailCode(v.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" placeholder="123456" />
+          <Btn busy={busy} label={busy ? 'Verifying…' : 'Confirm new email'} onPress={() => void confirmEmail()} />
+          <Pressable disabled={cooldown > 0 || busy} onPress={() => void sendEmailCode()}>
+            <Text style={[s.link, { marginTop: 12, textAlign: 'center' }, cooldown > 0 && { opacity: 0.5 }]}>{cooldown > 0 ? `Send a new code in ${cooldown}s` : 'Send a new code'}</Text>
+          </Pressable>
+          <Pressable onPress={() => { setCodeSent(false); setEmailCode(''); }}><Text style={[u.hint, { textAlign: 'center', marginTop: 10, fontWeight: '700' }]}>Use a different email</Text></Pressable>
+        </>) : <Btn busy={busy} label={busy ? 'Sending…' : 'Send code'} onPress={() => void sendEmailCode()} />}
+      </>)}
+      {mode === 'twostep' && (<>
+        <Text style={u.h3}>Turn off two-step verification?</Text>
+        <Text style={u.sub}>Enter your login password. New devices will no longer need an email code.</Text>
+        <Field secureTextEntry={!reveal} value={oldPw} onChangeText={setOldPw} placeholder="Password" />
+        <Pressable onPress={() => setReveal(!reveal)}><Text style={[s.link, { marginTop: 12 }]}>{reveal ? 'Hide password' : 'Show password'}</Text></Pressable>
+        <Btn danger busy={busy} label={busy ? 'Turning off…' : 'Turn off'} onPress={() => void turnOffTwoStep()} />
+        <Pressable onPress={close}><Text style={[u.hint, { textAlign: 'center', marginTop: 12, fontWeight: '700' }]}>Keep it on</Text></Pressable>
       </>)}
       {mode === 'password' && (<>
         <Text style={u.h3}>Change password</Text><Text style={u.sub}>Use at least 6 characters.</Text>
@@ -312,7 +362,7 @@ function SettingsPage({ onBack, onHelp }: { onBack: () => void; onHelp: () => vo
           <Row icon="phone" label="Phone number" value={phone} onPress={() => go('phone')} />
           <Row icon="send" label="Email address" value={email} onPress={() => go('email')} />
           <Row icon="lock" label="Change password" onPress={() => go('password')} />
-          <Row last icon="shield" label="Two-step verification" hint="Extra code at login" toggle={st.twoStep} onPress={() => set('twoStep', !st.twoStep)} />
+          <Row last icon="shield" label="Two-step verification" hint="Email code when logging in on a new device" toggle={twoStep} onPress={() => void toggleTwoStep()} />
         </Group>
         <Group icon="eye" title="Privacy">
           <Row icon="lock" label="Private account" hint="Only approved followers see your videos" toggle={st.privateAccount}

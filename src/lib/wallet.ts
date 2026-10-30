@@ -117,8 +117,7 @@ export type RedeemRequest = {
   id: string; method: RedeemMethod; coins: number; fee: number; net_coins: number; net_amount: number;
   currency: string; status: RedeemStatus; note: string | null; created_at: string;
 };
-export const createRedeem = (method: RedeemMethod, coins: number, fields: RedeemFields, key: string) =>
-  rpc<{ id: string; status: RedeemStatus; duplicate?: boolean }>('redeem_create', { p_method: method, p_coins: coins, p_fields: fields, p_idempotency: key });
+// Redeem requests go through `createRedeemSecure` in ./authEmail (needs the login-password confirmation token).
 
 export async function myRedeems(): Promise<RedeemRequest[]> {
   const { data, error } = await supabase.from(`${P}redeem_requests`)
