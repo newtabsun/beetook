@@ -59,7 +59,6 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [provider, setProvider] = useState<PaymentProviderId>(providers[0].id);
   const [pack, setPack] = useState<string | null>(null);
   const [usdt, setUsdt] = useState<{ order: PurchaseOrder; info: UsdtInstructions } | null>(null);
-  const [txHash, setTxHash] = useState('');
   const [convertN, setConvertN] = useState('');
   const [method, setMethod] = useState<RedeemMethod>('telebirr');
   const [rCoins, setRCoins] = useState('');
@@ -112,7 +111,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
 
   const sync = () => Promise.all([refresh(), loadAll()]);
   const close = () => {
-    setMode(null); setPack(null); setUsdt(null); setTxHash(''); setConvertN(''); setRCoins(''); setFields({}); setCustom(''); setStep(0);
+    setMode(null); setPack(null); setUsdt(null); setConvertN(''); setRCoins(''); setFields({}); setCustom(''); setStep(0);
     setRedeemKey(newIdempotencyKey());
   };
   const report = async (o: PurchaseOutcome) => {
@@ -164,8 +163,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   });
   const verifyUsdt = () => run(async () => {
     if (!usdt) return;
-    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash.trim())) return notify('Enter the transaction hash (0x + 64 hex characters)');
-    await report(await checkOrder(usdt.order, txHash.trim()));
+    await report(await checkOrder(usdt.order));
   });
 
   // ---------- convert ----------
@@ -229,13 +227,12 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
       <StepHead title="Buy coins" label="Send USDT" at={buyTotal - 1} total={buyTotal} />
       <View style={s.box}>
         <Text style={u.lbl}>Send exactly</Text>
-        <Text selectable style={s.big2}>{usdt.info.amount} USDT</Text>
-        <Text style={u.lbl}>Network</Text><Text style={u.rowT}>BEP20 (BNB Smart Chain) only</Text>
+        <Text selectable style={s.big2}>{usdt.info.amount} {usdt.info.currency}</Text>
+        <Text style={u.lbl}>Network</Text><Text style={u.rowT}>{usdt.info.network}</Text>
         <Text style={[u.lbl, { marginTop: 8 }]}>To address</Text><Text selectable style={s.mono}>{usdt.info.address}</Text>
-        <Text style={[u.hint, { marginTop: 8 }]}>Other networks (TRC20, ERC20) will be lost. Coins: {formatCoins(usdt.order.coins)}.</Text>
+        <Text style={[u.hint, { marginTop: 8 }]}>Other networks will be lost. Coins: {formatCoins(usdt.order.coins)}.</Text>
       </View>
-      <Field label="Transaction hash" value={txHash} autoCapitalize="none" placeholder="0x…" onChangeText={setTxHash} />
-      <Btn label={busy ? 'Checking…' : 'Verify payment'} busy={busy} onPress={() => void verifyUsdt()} />
+      <Btn label={busy ? 'Checking…' : 'Check payment'} busy={busy} onPress={() => void verifyUsdt()} />
     </>
   ) : (
     <>
@@ -265,12 +262,11 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
               ))}
             </View>
           )}
-          {provider === 'google_play' && <Text style={[u.hint, { marginTop: 10 }]}>$1 = {formatCoins(cfg?.rates.coins_per_usd ?? 1600)} coins · paid securely through Google Play. Final price is shown by Google Play in your local currency.</Text>}
           {cfg && limit && customOk && (
             <>
               <Field
                 label={`Custom amount (${limit.currency})`} value={custom} keyboardType="decimal-pad" error={!!customProblem}
-                placeholder={`${limit.min} – ${limit.max.toLocaleString('en-US')}`}
+                placeholder={limit.max ? `${limit.min.toLocaleString('en-US')} – ${limit.max.toLocaleString('en-US')}` : `Min ${limit.min.toLocaleString('en-US')}`}
                 onChangeText={(v) => { setCustom(limit.currency === 'USDT' ? decimal(v) : digits(v)); setPack(null); }}
               />
               {!!custom && (customProblem

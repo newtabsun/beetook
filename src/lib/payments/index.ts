@@ -20,7 +20,7 @@ export interface PaymentProvider {
 export const PROVIDERS: Record<PaymentProviderId, PaymentProvider> = {
   google_play: { id: 'google_play', label: 'Google Play', detail: 'Secure payment with your Google Play account', supported: googlePlaySupported },
   chapa: { id: 'chapa', label: 'Chapa', detail: 'telebirr, CBE Birr, M-Pesa, cards and more', supported: true },
-  usdt_bep20: { id: 'usdt_bep20', label: 'USDT (BEP20)', detail: 'BNB Smart Chain only', supported: true },
+  usdt_bep20: { id: 'usdt_bep20', label: 'USDT (BEP20)', detail: 'Crypto payment · BNB Smart Chain', supported: true },
 };
 
 /** Android app: Google Play Billing only. Web: Google Play (Android app) + Chapa + USDT BEP20. */
@@ -138,14 +138,14 @@ export async function syncChapa(): Promise<number> {
   return r.status === 'ok' ? Number(r.coins) || 0 : 0;
 }
 
-export async function checkOrder(order: PurchaseOrder, txHash?: string): Promise<PurchaseOutcome> {
+export async function checkOrder(order: PurchaseOrder): Promise<PurchaseOutcome> {
   if (order.provider === 'chapa') return toOutcome(await callFn('verify-purchase', { action: 'chapa_verify', orderId: order.id }));
-  if (order.provider === 'usdt_bep20') return toOutcome(await callFn('verify-purchase', { action: 'usdt_verify', orderId: order.id, txHash }));
+  if (order.provider === 'usdt_bep20') return toOutcome(await callFn('verify-purchase', { action: 'usdt_verify', orderId: order.id }));
   return { status: 'pending', message: 'Google Play purchases are confirmed automatically in the Android app.' };
 }
 
 export async function usdtInstructions(orderId: string): Promise<UsdtInstructions | PurchaseOutcome> {
   const r = await callFn('verify-purchase', { action: 'usdt_prepare', orderId });
-  if (r.status === 'ready') return { address: String(r.address), network: 'BEP20', amount: String(r.amount), contract: String(r.contract) };
+  if (r.status === 'ready') return { address: String(r.address), network: String(r.network), amount: String(r.amount), currency: String(r.currency) };
   return toOutcome(r);
 }

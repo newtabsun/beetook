@@ -20,4 +20,4 @@ export type PurchaseOrder = {
   currency: 'ETB' | 'USD'; status: 'pending' | 'paid' | 'failed' | 'refunded'; created_at: string;
 };
 
-export type UsdtInstructions = { address: string; network: 'BEP20'; amount: string; contract: string };
+export type UsdtInstructions = { address: string; network: string; amount: string; currency: string };

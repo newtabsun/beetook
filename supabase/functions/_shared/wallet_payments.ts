@@ -43,11 +43,18 @@ function chapaMode(): Mode {
   return k ? (/_TEST/i.test(k) ? 'sandbox' : 'live') : 'off';
 }
 
+/** USDT mode: the explicit flag, or derived from the NOWPayments key (no flag needed once the key exists). */
+function usdtMode(): Mode {
+  const m = modeOf('PAYMENTS_USDT_MODE');
+  if (m !== 'off') return m;
+  return envFirst('NOWPAYMENTS_API_KEY', 'NOWPAYMENTS_KEY', 'NOWPAYMENTS_TOKEN') ? 'live' : 'off';
+}
+
 /** Single registry of every secret / flag the wallet integrations need (see docs/wallet-integration.md). */
 export const SECRETS = {
   google_play: { flag: 'PAYMENTS_GOOGLE_PLAY_MODE', required: ['GOOGLE_PLAY_SERVICE_ACCOUNT'], optional: ['GOOGLE_PLAY_PACKAGE_NAME', 'GOOGLE_PLAY_RTDN_SECRET'] },
   chapa: { flag: 'PAYMENTS_CHAPA_MODE', required: ['CHAPA_SECRET_KEY'], optional: ['CHAPA_WEBHOOK_SECRET', 'CHAPA_CALLBACK_URL', 'PAYMENTS_CRON_SECRET'] as string[] },
-  usdt_bep20: { flag: 'PAYMENTS_USDT_MODE', required: ['BSC_RPC_URL', 'USDT_RECEIVER_ADDRESS'], optional: ['USDT_BEP20_CONTRACT', 'USDT_MIN_CONFIRMATIONS'] },
+  usdt_bep20: { flag: 'PAYMENTS_USDT_MODE', required: ['NOWPAYMENTS_API_KEY'], optional: ['NOWPAYMENTS_IPN_SECRET', 'NOWPAYMENTS_PAY_CURRENCY', 'NOWPAYMENTS_IPN_URL'] },
   payout: {
     flag: 'PAYOUT_MODE', // off | manual | live
     perMethod: {
@@ -64,11 +71,12 @@ type ProviderId = 'google_play' | 'chapa' | 'usdt_bep20';
 
 function readiness(id: ProviderId) {
   const s = SECRETS[id] as { flag: string; required: readonly string[] };
-  const mode = id === 'chapa' ? chapaMode() : modeOf(s.flag);
+  const mode = id === 'chapa' ? chapaMode() : id === 'usdt_bep20' ? usdtMode() : modeOf(s.flag);
   const missing: string[] = id === 'chapa'
     ? (chapaKey() ? [] : ['CHAPA_SECRET_KEY'])
-    : s.required.filter((k) => !env(k));
-  if (id === 'usdt_bep20' && mode === 'sandbox' && !env('USDT_BEP20_CONTRACT')) missing.push('USDT_BEP20_CONTRACT');
+    : id === 'usdt_bep20'
+      ? (usdtMode() === 'off' ? ['NOWPAYMENTS_API_KEY'] : [])
+      : s.required.filter((k) => !env(k));
   if (mode === 'off') missing.unshift(s.flag);
   return { mode, ready: mode !== 'off' && missing.length === 0, missing };
 }
@@ -118,8 +126,8 @@ async function fail(order: Order, reason: string) {
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
-async function hmacHex(secret: string, body: string) {
-  const key = await crypto.subtle.importKey('raw', utf8(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+async function hmacHex(secret: string, body: string, hash: 'SHA-256' | 'SHA-512' = 'SHA-256') {
+  const key = await crypto.subtle.importKey('raw', utf8(secret), { name: 'HMAC', hash }, false, ['sign']);
   const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, utf8(body)));
   return [...sig].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
@@ -444,10 +452,10 @@ async function chapaSignatureOk(raw: string, h: Headers) {
 }
 
 /** Audit trail of every Chapa event (table from migration 047; ignored when it does not exist yet). No personal data is stored. */
-async function logChapaEvent(orderId: string, event: string, p: Json) {
+async function logChapaEvent(orderId: string, event: string, p: Json, provider = 'chapa') {
   try {
-    const slim = { event, status: p.status, tx_ref: p.tx_ref ?? p.trx_ref, reference: p.reference ?? p.ref_id, amount: p.amount, currency: p.currency, method: p.payment_method ?? p.method };
-    await admin().from(`${P}purchase_events`).insert({ provider: 'chapa', order_id: orderId, event, status: String(p.status ?? ''), payload: slim });
+    const slim = { event, status: p.status ?? p.payment_status, tx_ref: p.tx_ref ?? p.trx_ref, reference: p.reference ?? p.ref_id ?? p.payment_id, amount: p.amount ?? p.price_amount, currency: p.currency ?? p.price_currency, method: p.payment_method ?? p.method ?? p.pay_currency };
+    await admin().from(`${P}purchase_events`).insert({ provider, order_id: orderId, event, status: String(p.status ?? p.payment_status ?? ''), payload: slim });
   } catch { /* optional table */ }
 }
 
@@ -482,52 +490,149 @@ async function isCronOrAdmin(req: Request) {
   return !!user && await isAdmin(user.id);
 }
 
-// ---------------- PaymentProvider: USDT BEP20 ----------------
-const USDT_MAINNET = '0x55d398326f99059ff775485246999027b3197955';
-const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-const usdtContract = () => (env('USDT_BEP20_CONTRACT') || USDT_MAINNET).toLowerCase();
+// ---------------- PaymentProvider: USDT (BEP20) via NOWPayments ----------------
+// Flow: usdt_prepare creates a NOWPayments payment (own deposit address + exact amount) for the order, the customer sends USDT,
+// and coins are credited only after NOWPayments reports `finished` for that payment (webhook / IPN, user check, or sync).
+const nowKey = () => envFirst('NOWPAYMENTS_API_KEY', 'NOWPAYMENTS_KEY', 'NOWPAYMENTS_TOKEN');
+const nowIpnSecret = () => envFirst('NOWPAYMENTS_IPN_SECRET', 'NOWPAYMENTS_IPN_KEY');
+const nowPayCurrency = () => (env('NOWPAYMENTS_PAY_CURRENCY') || 'usdtbsc').toLowerCase();
+const nowBase = () => (usdtMode() === 'sandbox' ? 'https://api-sandbox.nowpayments.io/v1' : 'https://api.nowpayments.io/v1');
 
-async function bsc<T>(method: string, params: unknown[]): Promise<T> {
-  const res = await fetch(env('BSC_RPC_URL'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-  const j = await res.json() as { result?: T; error?: { message: string } };
-  if (j.error) throw new Error(j.error.message);
-  return j.result as T;
+type NowPayment = {
+  payment_id?: number | string; payment_status?: string; pay_address?: string; pay_amount?: number | string; actually_paid?: number | string;
+  price_amount?: number | string; price_currency?: string; pay_currency?: string; order_id?: string; network?: string;
+  message?: string; code?: string;
+};
+
+/** Calls the NOWPayments API with a timeout. GET requests are retried once on network errors / 5xx. */
+async function nowCall(path: string, init: RequestInit = {}): Promise<{ httpStatus: number; body: NowPayment }> {
+  const attempts = (init.method ?? 'GET') === 'GET' ? 2 : 1;
+  let last: { httpStatus: number; body: NowPayment } = { httpStatus: 0, body: {} };
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(`${nowBase()}/${path}`, {
+        ...init,
+        signal: AbortSignal.timeout(15_000),
+        headers: { 'x-api-key': nowKey(), 'Content-Type': 'application/json' },
+      });
+      last = { httpStatus: res.status, body: await res.json().catch(() => ({})) as NowPayment };
+      if (res.status < 500) return last;
+    } catch {
+      last = { httpStatus: 0, body: {} };
+    }
+  }
+  return last;
 }
+
+const nowSaved = (o: Order) => ((o.raw as Json | null | undefined)?.nowpayments ?? null) as NowPayment | null;
+const nowInstructions = (p: NowPayment) => ({
+  status: 'ready', address: String(p.pay_address), amount: String(p.pay_amount),
+  network: 'USDT · BEP20 (BNB Smart Chain)', currency: 'USDT', payment_id: String(p.payment_id),
+});
 
 async function usdtPrepare(userId: string, body: Json) {
   if (!readiness('usdt_bep20').ready) return notConfigured('usdt_bep20');
   const order = await loadOrder(String(body.orderId), userId);
   if (!order || order.provider !== 'usdt_bep20') return { status: 'failed', message: 'Order not found' };
-  return { status: 'ready', address: env('USDT_RECEIVER_ADDRESS'), network: 'BEP20', amount: Number(order.amount).toFixed(2), contract: usdtContract() };
+  if (order.status === 'paid') return { status: 'paid', coins: order.coins, duplicate: true };
+  if (order.status !== 'pending') return { status: 'failed', message: 'This payment has ended. Start a new payment.' };
+  const saved = nowSaved(order);
+  if (saved?.payment_id && saved.pay_address) return nowInstructions(saved);
+
+  const { httpStatus, body: j } = await nowCall('payment', {
+    method: 'POST',
+    body: JSON.stringify({
+      price_amount: Number(order.amount), price_currency: 'usd', pay_currency: nowPayCurrency(),
+      order_id: order.id, order_description: `${order.coins} coins`,
+      ipn_callback_url: env('NOWPAYMENTS_IPN_URL') || `${env('SUPABASE_URL')}/functions/v1/verify-purchase?fn=usdt-webhook`,
+    }),
+  });
+  if (!j.payment_id || !j.pay_address) return { status: 'failed', message: `NOWPayments: ${j.message ?? `HTTP ${httpStatus}`}` };
+  const keep: NowPayment = { payment_id: j.payment_id, pay_address: j.pay_address, pay_amount: j.pay_amount, pay_currency: j.pay_currency, price_amount: j.price_amount };
+  await admin().from(`${P}purchase_orders`).update({ raw: { ...(order.raw ?? {}), nowpayments: keep } }).eq('id', order.id);
+  return nowInstructions(keep);
+}
+
+/** Single place that turns a NOWPayments payment into coins (user check, IPN, sync). Idempotent. */
+async function usdtCheck(order: Order, voidIfRefunded = false) {
+  if (!readiness('usdt_bep20').ready) return notConfigured('usdt_bep20');
+  const saved = nowSaved(order);
+  if (order.status === 'refunded') return { status: 'failed', message: 'This purchase was refunded' };
+  if (!saved?.payment_id) return order.status === 'paid' ? { status: 'paid', coins: order.coins, duplicate: true } : { status: 'pending', message: 'No payment started yet. Open the payment details first.' };
+  const { httpStatus, body: p } = await nowCall(`payment/${encodeURIComponent(String(saved.payment_id))}`);
+  if (httpStatus === 0 || httpStatus >= 500) return { status: 'pending', message: 'NOWPayments is not responding. Try again in a moment.' };
+  const st = String(p.payment_status ?? '').toLowerCase();
+
+  if (order.status === 'paid') {
+    if (voidIfRefunded && st === 'refunded') {
+      const { data, error } = await admin().rpc(`${P}purchase_void`, { p_order: order.id, p_reason: 'NOWPayments refund' });
+      if (error) throw new Error(error.message);
+      return data as Json;
+    }
+    return { status: 'paid', coins: order.coins, duplicate: true };
+  }
+  if (!st) return { status: 'pending', message: p.message ?? 'Payment not found yet' };
+  if (String(p.order_id ?? order.id) !== order.id) return fail(order, 'Payment reference does not match the order');
+
+  if (st === 'finished') {
+    if (String(p.pay_currency ?? '').toLowerCase() !== nowPayCurrency()) return fail(order, 'Payment currency does not match the order');
+    if (!(Number(p.price_amount) + 1e-9 >= Number(order.amount)) || !(Number(p.actually_paid) > 0)) return fail(order, 'Paid amount does not match the order');
+    return settle(order, `nowpayments:${saved.payment_id}`, { nowpayments: p });
+  }
+  if (st === 'failed' || st === 'expired' || st === 'refunded') return fail(order, `NOWPayments payment ${st}`);
+  if (st === 'partially_paid') return { status: 'pending', message: `Only part of the amount arrived (${p.actually_paid} of ${p.pay_amount} USDT). Send the rest to the same address.` };
+  if (st === 'confirming' || st === 'confirmed' || st === 'sending') return { status: 'pending', message: 'Payment received. Waiting for the network to finish confirming…' };
+  return { status: 'pending', message: 'Waiting for your USDT transfer…' };
 }
 
 async function usdtVerify(userId: string, body: Json) {
-  if (!readiness('usdt_bep20').ready) return notConfigured('usdt_bep20');
   const order = await loadOrder(String(body.orderId), userId);
   if (!order || order.provider !== 'usdt_bep20') return { status: 'failed', message: 'Order not found' };
-  if (order.status === 'paid') return { status: 'paid', coins: order.coins, duplicate: true };
-  const hash = String(body.txHash ?? '').trim().toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(hash)) return { status: 'failed', message: 'Enter a valid transaction hash (0x + 64 hex characters)' };
-  const receipt = await bsc<{ status: string; blockNumber: string; logs: { address: string; topics: string[]; data: string }[] } | null>('eth_getTransactionReceipt', [hash]);
-  if (!receipt) return { status: 'pending', message: 'Transaction not found or not mined yet' };
-  if (receipt.status !== '0x1') return { status: 'failed', message: 'Transaction failed on chain' };
-  const receiver = env('USDT_RECEIVER_ADDRESS').toLowerCase().replace(/^0x/, '');
-  const need = BigInt(Math.round(Number(order.amount) * 100)) * 10n ** 16n; // USDT on BSC has 18 decimals
-  const paid = receipt.logs
-    .filter((l) => l.address.toLowerCase() === usdtContract() && l.topics[0] === TRANSFER_TOPIC && (l.topics[2] ?? '').toLowerCase().endsWith(receiver))
-    .reduce((n, l) => n + BigInt(l.data), 0n);
-  if (paid < need) return { status: 'failed', message: 'No USDT (BEP20) transfer of the order amount to the Bee Took address in this transaction' };
-  const [head, block] = await Promise.all([
-    bsc<string>('eth_blockNumber', []),
-    bsc<{ timestamp: string }>('eth_getBlockByNumber', [receipt.blockNumber, false]),
-  ]);
-  const minConf = Number(env('USDT_MIN_CONFIRMATIONS') || 15);
-  const conf = Number(BigInt(head) - BigInt(receipt.blockNumber)) + 1;
-  if (conf < minConf) return { status: 'pending', message: `Waiting for confirmations (${conf}/${minConf})` };
-  if (Number(BigInt(block.timestamp)) * 1000 < new Date(order.created_at).getTime() - 10 * 60_000) {
-    return { status: 'failed', message: 'This transaction was sent before the order was created' };
+  return usdtCheck(order);
+}
+
+/** NOWPayments IPN: signed with HMAC-SHA512 over the key-sorted JSON. Only triggers a re-check; credit still comes from the API status. */
+const sortKeys = (v: unknown): unknown => Array.isArray(v) ? v.map(sortKeys)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as Json).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, sortKeys(x)])) : v;
+
+async function usdtWebhook(req: Request) {
+  if (!readiness('usdt_bep20').ready) return reply(notConfigured('usdt_bep20'), 503);
+  let payload: Json = {};
+  try { payload = JSON.parse(await req.text() || '{}') as Json; } catch { return reply({ status: 'failed', message: 'Bad payload' }, 400); }
+  const secret = nowIpnSecret();
+  if (secret) {
+    const got = (req.headers.get('x-nowpayments-sig') ?? '').toLowerCase();
+    if (!safeEqual(got, await hmacHex(secret, JSON.stringify(sortKeys(payload)), 'SHA-512'))) return reply({ status: 'failed', message: 'Invalid signature' }, 401);
   }
-  return settle(order, hash, { txHash: hash, block: receipt.blockNumber, amount: paid.toString() });
+  const order = await loadOrder(String(payload.order_id ?? ''));
+  if (!order || order.provider !== 'usdt_bep20') return reply({ status: 'ignored' });
+  await logChapaEvent(order.id, `nowpayments.${String(payload.payment_status ?? 'event')}`, payload, 'usdt_bep20');
+  return reply(await usdtCheck(order, true));
+}
+
+/** Re-checks pending USDT orders (one user, or everybody for the cron / admin run). */
+async function usdtSync(userId?: string) {
+  let q = admin().from(`${P}purchase_orders`).select('*').eq('provider', 'usdt_bep20').eq('status', 'pending')
+    .order('created_at', { ascending: false }).limit(userId ? 10 : 100);
+  if (userId) q = q.eq('user_id', userId);
+  const { data } = await q;
+  const orders = ((data ?? []) as Order[]).filter((o) => nowSaved(o)?.payment_id);
+  let paid = 0; let coins = 0;
+  for (const o of orders) {
+    const out = await usdtCheck(o) as Json;
+    if (out.status === 'not_configured') break;
+    if (out.status === 'paid' && !out.duplicate) { paid++; coins += Number(out.coins ?? 0); }
+  }
+  return { checked: orders.length, paid, coins };
+}
+
+/** Chapa + USDT in one call, used by the wallet screen and the cron reconcile. */
+async function paymentsSync(userId?: string) {
+  const c = await chapaSync(userId) as Json;
+  const n = await usdtSync(userId);
+  return {
+    status: 'ok', checked: Number(c.checked ?? 0) + n.checked, paid: Number(c.paid ?? 0) + n.paid, coins: Number(c.coins ?? 0) + n.coins,
+  };
 }
 
 // ---------------- PayoutProvider: Telebirr / CBE / BOA / USDT ----------------
@@ -612,20 +717,24 @@ async function payout(req: Request, body: Json) {
 // ---------------- router ----------------
 // Each slug can be deployed on its own, or `verify-purchase` alone can serve every route:
 // ?fn=chapa-webhook | ?fn=usdt-verify | ?fn=payout (see docs/wallet-integration.md).
-export async function handle(slug: 'verify-purchase' | 'chapa-webhook' | 'usdt-verify' | 'payout' | 'google-play-rtdn', req: Request): Promise<Response> {
+type Route = 'verify-purchase' | 'chapa-webhook' | 'usdt-verify' | 'usdt-webhook' | 'payout' | 'google-play-rtdn';
+const ROUTES: Route[] = ['chapa-webhook', 'usdt-verify', 'usdt-webhook', 'payout', 'google-play-rtdn'];
+export async function handle(slug: Route, req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
-  const fn = new URL(req.url).searchParams.get('fn');
-  const route = fn === 'chapa-webhook' || fn === 'usdt-verify' || fn === 'payout' || fn === 'google-play-rtdn' ? fn : slug;
+  const url = new URL(req.url);
+  const fn = url.searchParams.get('fn') ?? url.pathname.split('/').filter(Boolean).pop() ?? '';
+  const route: Route = (ROUTES as string[]).includes(fn) ? fn as Route : slug;
   // Chapa's callback_url is a GET; everything else is POST.
   if (req.method !== 'POST' && !(req.method === 'GET' && route === 'chapa-webhook')) return reply({ status: 'failed', message: 'POST only' }, 405);
   try {
     if (route === 'chapa-webhook') return await chapaWebhook(req);
+    if (route === 'usdt-webhook') return await usdtWebhook(req);
     if (route === 'google-play-rtdn') return await googlePlayRtdn(req);
     const body = await req.json().catch(() => ({})) as Json;
     if (route === 'payout') return await payout(req, body);
     if (body.action === 'google_play_sync_voided') return reply(await googlePlaySyncVoided(req));
     if (body.action === 'chapa_reconcile') {
-      return (await isCronOrAdmin(req)) ? reply(await chapaSync()) : reply({ status: 'failed', message: 'Admins only' }, 403);
+      return (await isCronOrAdmin(req)) ? reply(await paymentsSync()) : reply({ status: 'failed', message: 'Admins only' }, 403);
     }
     const user = await currentUser(req);
     if (!user) return reply({ status: 'failed', message: 'Please sign in' }, 401);
@@ -647,7 +756,7 @@ export async function handle(slug: 'verify-purchase' | 'chapa-webhook' | 'usdt-v
         if (!order || order.provider !== 'chapa') return reply({ status: 'failed', message: 'Order not found' });
         return reply(await chapaCancel(order));
       }
-      case 'chapa_sync': return reply(await chapaSync(user.id));
+      case 'chapa_sync': return reply(await paymentsSync(user.id));
       default: return reply({ status: 'failed', message: 'Unknown action' }, 400);
     }
   } catch (e) {
