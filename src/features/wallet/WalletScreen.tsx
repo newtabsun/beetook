@@ -53,6 +53,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [mode, setMode] = useState<Mode>(null);
   const [filter, setFilter] = useState<string>('all');
   const [busy, setBusy] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const providers = providersForPlatform();
   const [provider, setProvider] = useState<PaymentProviderId>(providers[0].id);
@@ -120,6 +121,12 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     else if (o.status === 'not_configured') notify('Not configured yet', `${o.message}${o.missing?.length ? `\nMissing: ${o.missing.join(', ')}` : ''}`);
     else if (o.status === 'unavailable') notify('Not available here', o.message);
     else if (o.status === 'failed') notify('Payment failed', o.message);
+  };
+  // Per-button loading for the pending-payment actions: one action at a time, spinner on the pressed button.
+  const act = async (key: string, fn: () => Promise<void>) => {
+    if (busyKey) return;
+    setBusyKey(key);
+    try { await fn(); } catch (e) { notify('Error', friendlyError(e)); } finally { setBusyKey(null); }
   };
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -409,26 +416,40 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
         <>
           <View style={s.sec}><Text style={u.ght}>Pending payments</Text><View style={s.line} /></View>
           {pendingOrders.map((o) => (
-            <View key={o.id} style={s.txn}>
-              <View style={{ flex: 1 }}><Text style={u.rowT}>{o.provider === 'chapa' ? 'Chapa' : 'USDT (BEP20)'} · {formatCoins(o.coins)} coins</Text><Text style={u.hint}>{o.amount} {o.currency === 'USD' ? 'USDT' : 'ETB'} · {new Date(o.created_at).toLocaleString()}</Text></View>
-              <Pressable accessibilityLabel="Check payment" onPress={() => void run(async () => {
-                if (o.provider === 'usdt_bep20') {
-                  const info = await usdtInstructions(o.id);
-                  if ('address' in info) { setProvider('usdt_bep20'); setUsdt({ order: o, info }); setMode('buy'); } else await report(info);
-                } else await report(await checkOrder(o));
-              })} style={s.small}><Text style={s.smallT}>Check payment</Text></Pressable>
-              {o.provider === 'chapa' && (
-                <Pressable accessibilityLabel="Open Chapa" onPress={() => void run(async () => { await report(await startChapa(o.id)); })}
-                  style={[s.small, { backgroundColor: 'rgba(255,255,255,0.12)' }]}>
-                  <Text style={[s.smallT, { color: '#fff' }]}>Open Chapa</Text>
-                </Pressable>
-              )}
-              {o.provider === 'chapa' && (
-                <Pressable accessibilityLabel="Cancel payment" onPress={() => void run(async () => {
-                  const out = await cancelChapa(o.id);
-                  if (out.status === 'cancelled') { notify('Payment cancelled'); await loadAll(); } else await report(out);
-                })} style={[s.small, { backgroundColor: 'rgba(255,255,255,0.12)' }]}><Text style={[s.smallT, { color: '#fff' }]}>Cancel</Text></Pressable>
-              )}
+            <View key={o.id} style={s.pend}>
+              <View style={s.pendTop}>
+                <View style={s.pendIcon}><Icon name="wallet" size={16} color={O} /></View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={u.rowT}>{formatCoins(o.coins)} coins</Text>
+                  <Text numberOfLines={1} style={u.hint}>
+                    {o.provider === 'chapa' ? 'Chapa' : 'USDT (BEP20)'} · {new Date(o.created_at).toLocaleDateString()} {new Date(o.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={s.pendAmt}>{formatCoins(Number(o.amount))} {o.currency === 'USD' ? 'USDT' : 'ETB'}</Text>
+                  <Text style={s.pendTag}>Pending</Text>
+                </View>
+              </View>
+              <View style={s.pendActs}>
+                <PendBtn label="Check payment" primary loading={busyKey === `${o.id}:check`} disabled={!!busyKey}
+                  onPress={() => void act(`${o.id}:check`, async () => {
+                    if (o.provider === 'usdt_bep20') {
+                      const info = await usdtInstructions(o.id);
+                      if ('address' in info) { setProvider('usdt_bep20'); setUsdt({ order: o, info }); setMode('buy'); } else await report(info);
+                    } else await report(await checkOrder(o));
+                  })} />
+                {o.provider === 'chapa' && (
+                  <PendBtn label="Open Chapa" loading={busyKey === `${o.id}:open`} disabled={!!busyKey}
+                    onPress={() => void act(`${o.id}:open`, async () => { await report(await startChapa(o.id)); })} />
+                )}
+                {o.provider === 'chapa' && (
+                  <PendBtn label="Cancel" loading={busyKey === `${o.id}:cancel`} disabled={!!busyKey}
+                    onPress={() => void act(`${o.id}:cancel`, async () => {
+                      const out = await cancelChapa(o.id);
+                      if (out.status === 'cancelled') { notify('Payment cancelled'); await loadAll(); } else await report(out);
+                    })} />
+                )}
+              </View>
             </View>
           ))}
         </>
@@ -483,6 +504,17 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   );
 }
 
+/** Small pill button with its own spinner; keeps its width while loading so the row does not jump. */
+function PendBtn({ label, onPress, loading, disabled, primary }: { label: string; onPress: () => void; loading: boolean; disabled: boolean; primary?: boolean }) {
+  return (
+    <Pressable accessibilityLabel={label} accessibilityState={{ busy: loading, disabled }} disabled={disabled} onPress={onPress}
+      style={[s.pill, primary ? s.pillOn : s.pillOff, disabled && !loading && { opacity: 0.5 }]}>
+      {loading && <ActivityIndicator size="small" color={primary ? '#000' : '#fff'} style={{ transform: [{ scale: 0.7 }] }} />}
+      <Text numberOfLines={1} style={[s.smallT, !primary && { color: '#fff' }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 function StepHead({ title, label, at, total }: { title: string; label: string; at: number; total: number }) {
   return (
     <View style={{ marginBottom: 4 }}>
@@ -532,6 +564,15 @@ const s = StyleSheet.create({
   methodOn: { borderColor: 'rgba(255,165,0,0.6)', backgroundColor: 'rgba(255,165,0,0.08)' },
   mIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)', alignItems: 'center', justifyContent: 'center' },
   radio: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: 'rgba(255,255,255,0.25)' },
+  pend: { padding: 12, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,165,0,0.25)', backgroundColor: '#0D0D0F', marginBottom: 8, alignSelf: 'stretch' },
+  pendTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  pendIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: 'rgba(255,165,0,0.12)', alignItems: 'center', justifyContent: 'center' },
+  pendAmt: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  pendTag: { color: O, fontSize: 10, fontWeight: '800', marginTop: 2 },
+  pendActs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  pill: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 32, paddingHorizontal: 14, borderRadius: 99 },
+  pillOn: { backgroundColor: O },
+  pillOff: { backgroundColor: 'rgba(255,255,255,0.12)' },
   small: { backgroundColor: O, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 7 },
   nav: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   backBtn: { height: 48, paddingHorizontal: 18, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center', marginTop: 16 },

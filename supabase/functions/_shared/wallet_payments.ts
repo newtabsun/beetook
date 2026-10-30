@@ -400,6 +400,9 @@ async function chapaCancel(order: Order) {
   if (order.status !== 'pending') return { status: 'cancelled' };
   const checked = await chapaVerifyOrder(order);
   if (checked.status === 'paid' || checked.status === 'not_configured') return checked;
+  // Never close an order Chapa already reported as paid (webhook seen) while verify is still catching up.
+  const { data: seen } = await admin().from(`${P}purchase_events`).select('id').eq('order_id', order.id).eq('event', 'charge.success').limit(1);
+  if (seen?.length) return { status: 'pending', message: 'Chapa reported this payment as paid. Tap "Check payment" again in a moment.' };
   await chapaCall(`transaction/cancel/${encodeURIComponent(order.id)}`, { method: 'PUT' });
   await fail(order, 'Cancelled by user');
   return { status: 'cancelled' };
