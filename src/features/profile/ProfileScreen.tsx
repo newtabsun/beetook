@@ -164,7 +164,11 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
       await updateProfile(patch);
       const merged = { ...draft, ...patch, username: saved };
       setP(merged); put(PROFILE_KEY, merged); setDs({ ...st, usernameHtml: handleHtml(st.usernameHtml, saved) }); setEditing(false);
-    } catch (e) { setUsernameErr(usernameErrorFromServer((e as Error).message)); }
+    } catch (e) {
+      // USERNAME_* answers get the tailored copy; anything else (offline, storage, …) is not a username problem.
+      const raw = (e as Error).message ?? '';
+      setUsernameErr(/USERNAME_/.test(raw) ? usernameErrorFromServer(raw) : friendlyError(e));
+    }
     setBusy(false);
   };
   const openEdit = () => { if (p) { setDraft({ ...p, links: { ...(p.links ?? {}) } }); setDs(readStyle(p)); setEditing(true); } };
