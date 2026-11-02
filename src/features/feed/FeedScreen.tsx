@@ -6,6 +6,7 @@ import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useStableHeight } from './useStableHeight';
 import { fetchPostById, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, fetchForYou, formatNum, recordView, recordWatch, setFollow, subscribeTables, soundOf, toggleReaction, usernameHtmlOf, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, GiftSheet, ReportSheet } from '../social/Sheets';
@@ -249,7 +250,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const onViewable = useRef(({ viewableItems }: { viewableItems: { item: Post }[] }) => { if (viewableItems[0]) setActiveId(viewableItems[0].item.id); }).current;
   const [me, setMe] = useState<string>();
   useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
-  const [h, setH] = useState(0);
+  const { h, onLayout: onFeedLayout } = useStableHeight();
   const [items, setItems] = useState<Post[]>(cached?.items ?? []);
   const [loading, setLoading] = useState(!cached?.items.length);
   const [refreshing, setRefreshing] = useState(false);
@@ -349,7 +350,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const refresh = async () => { setRefreshing(true); await Promise.all([load(true), loadFollowing(true)]); setRefreshing(false); };
 
   return (
-    <View style={{ flex: 1 }} onLayout={(e) => setH(e.nativeEvent.layout.height)}>
+    <View style={{ flex: 1 }} onLayout={onFeedLayout}>
       {loading ? <View style={s.center}><ActivityIndicator size="large" color={colors.primary} /></View>
         : err && !items.length ? (
           <View style={s.center}><Text style={s.err}>{err}</Text><Pressable style={s.retry} onPress={() => { setLoading(true); void load(true).finally(() => setLoading(false)); }}><Text style={s.retryT}>Try again</Text></Pressable></View>
@@ -386,7 +387,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
       {tab === 'Market' && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', paddingTop: 56 }]}><MarketScreen embedded onBack={() => setTab('For You')} /></View>}
       <View style={s.header}>
         <View style={s.brand}>
-          <Image source={require('../../../assets/logo.png')} style={s.logo} resizeMode="contain" accessibilityLabel="Bee Took logo" />
+          <Image source={require('../../../assets/logo-b.png')} style={s.logo} resizeMode="contain" accessibilityLabel="Bee Took logo" />
           <Text numberOfLines={1} style={s.brandT}>Bee <Text style={{ color: '#FFA500' }}>Took</Text></Text>
         </View>
         <View style={s.tabs} pointerEvents="box-none">
