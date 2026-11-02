@@ -22,12 +22,12 @@ export type PartnerRow = {
   id: string; username: string | null; display_name: string | null; avatar_url: string | null;
   public_id: number | null; level: number; coins: number; joined_at: string;
 };
-export type PartnerPreview = { inviter: PartnerPerson; is_self: boolean; has_partner: boolean };
+export type PartnerPreview = { inviter: PartnerPerson; is_self: boolean; has_partner: boolean; ready: boolean; post_off: boolean };
 
 export const partnerOverview = () => rpc<PartnerOverview>('partner_overview');
 export const partnerList = (q?: string) => rpc<PartnerRow[]>('partner_list', { p_q: q?.trim() || null, p_limit: 100, p_offset: 0 });
-export const partnerPreview = (inviter: string) => rpc<PartnerPreview>('partner_preview', { p_inviter: inviter });
-export const partnerJoin = (inviter: string) => rpc<boolean>('partner_join', { p_inviter: inviter });
+export const partnerPreview = (inviter: string, post?: string) => rpc<PartnerPreview>('partner_preview', { p_inviter: inviter, p_post: post ?? null });
+export const partnerJoin = (inviter: string, post?: string) => rpc<boolean>('partner_join', { p_inviter: inviter, p_post: post ?? null });
 export const partnerSetMessage = (html: string) => rpc<boolean>('partner_set_message', { p_html: html });
 
 /** Level table (display + progress); the server owns the real numbers. */

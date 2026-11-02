@@ -1,7 +1,6 @@
 import { CrashNotice } from './modules/gpupixel-camera/CrashNotice';
 import { setStage } from './src/components/CrashGuard';
 import { DialogHost } from './src/components/DialogHost';
-import { NetworkBanner } from './src/components/NetworkBanner';
 import { Splash } from './src/components/Splash';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
@@ -202,7 +201,6 @@ export default function App() {
         {session.session ? <Main key={session.session.user.id} userId={session.session.user.id} /> : guest ? <GuestMain /> : <AuthScreen session={session} onGuest={() => setGuest(true)} />}
         </KeyboardAvoidingView>
         <DialogHost />
-        <NetworkBanner />
         <CrashNotice />
       </SafeAreaView>
     </SafeAreaProvider>

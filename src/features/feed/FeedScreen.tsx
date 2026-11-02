@@ -201,7 +201,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         <Pressable accessibilityLabel="Open sound" onPress={() => onSound(p)} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
       </View>
       <View style={s.meta}>
-        {!mine && (
+        {!mine && p.partner_enabled !== false && (
           <Pressable accessibilityLabel="Partner" testID="partner-label" onPress={() => { if (requireSignIn()) setPartnerOpen(true); }} style={s.partnerPill}>
             <Icon name="users" size={13} color="#000" />
             <Text style={s.partnerT}>Partner</Text>
@@ -214,7 +214,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         )}
         <FeedCaption html={p.caption_html || p.caption} />
       </View>
-      {partnerOpen && <PartnerJoinScreen inviterId={p.user_id} onClose={() => setPartnerOpen(false)} />}
+      {partnerOpen && <PartnerJoinScreen inviterId={p.user_id} postId={p.id} onClose={() => setPartnerOpen(false)} />}
       {open && <Comments post={p} onClose={() => setOpen(false)} onCount={setComments} />}
       {opts && <ReportSheet post={p} onClose={() => setOpts(false)} />}
       {giftOpen && <GiftSheet recipient={p.user_id} recipientName={`@${p.author?.username ?? 'user'}`} postId={p.id} onSent={(_l, q) => setGifts((x) => x + q)} onClose={() => setGiftOpen(false)} />}

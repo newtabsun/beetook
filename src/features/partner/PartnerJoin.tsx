@@ -13,23 +13,23 @@ import { PartnerBadge } from './PartnerBadge';
 const O = '#FFA500';
 const initials = (n: string) => (n.trim().slice(0, 2) || 'BT').toUpperCase();
 
-export function PartnerJoinScreen({ inviterId, onClose, onJoined }: { inviterId: string; onClose: () => void; onJoined?: () => void }) {
+export function PartnerJoinScreen({ inviterId, postId, onClose, onJoined }: { inviterId: string; postId?: string; onClose: () => void; onJoined?: () => void }) {
   const [pv, setPv] = useState<PartnerPreview | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
-    partnerPreview(inviterId).then((x) => { if (alive) setPv(x); }).catch((e: Error) => { if (alive) setErr(friendlyError(e)); });
+    partnerPreview(inviterId, postId).then((x) => { if (alive) setPv(x); }).catch((e: Error) => { if (alive) setErr(friendlyError(e)); });
     return () => { alive = false; };
-  }, [inviterId]);
+  }, [inviterId, postId]);
 
   const inv = pv?.inviter;
   const name = inv ? inv.display_name || inv.username || 'user' : '';
-  const blocked = !!pv && (pv.has_partner || pv.is_self);
+  const blocked = !!pv && (pv.has_partner || pv.is_self || !pv.ready || pv.post_off);
   const confirm = async () => {
     if (busy || blocked) return;
     setBusy(true);
-    try { await partnerJoin(inviterId); notify('You are now a partner 🎉'); onJoined?.(); onClose(); }
+    try { await partnerJoin(inviterId, postId); notify('You are now a partner 🎉'); onJoined?.(); onClose(); }
     catch (e) { setErr(friendlyError(e)); setPv((x) => (x && /already/i.test((e as Error).message) ? { ...x, has_partner: true } : x)); }
     setBusy(false);
   };
@@ -75,6 +75,8 @@ export function PartnerJoinScreen({ inviterId, onClose, onJoined }: { inviterId:
           </View>
 
           {pv?.is_self && <Text style={s.warn}>This is your own ID. You can't join your own partners.</Text>}
+          {pv && !pv.ready && !pv.is_self && !pv.has_partner && <Text style={s.warn}>This user has not joined a partner yet, so nobody can join them for now.</Text>}
+          {pv?.post_off && pv.ready && !pv.is_self && !pv.has_partner && <Text style={s.warn}>The owner turned Partner off for this video.</Text>}
           {pv?.has_partner && !pv.is_self && <Text style={s.warn}>You have already joined a partner. You can join only once, forever.</Text>}
           {!!err && !!pv && !blocked && <Text style={s.err}>{err}</Text>}
 
