@@ -25,7 +25,7 @@ export interface Post {
   allow_download?: boolean; allow_comments?: boolean; allow_duet?: boolean; age_restricted?: boolean; location?: string;
   liked?: boolean; saved?: boolean; pinned?: boolean; partner_enabled?: boolean;
 }
-export interface Comment { id: string; body: string; body_html?: string | null; parent_id?: string | null; reply_to_user?: string | null; created_at: string; user_id: string; author?: { username: string | null; avatar_url?: string | null } | null }
+export interface Comment { id: string; body: string; body_html?: string | null; parent_id?: string | null; reply_to_user?: string | null; created_at: string; user_id: string; author?: { username: string | null; display_name?: string | null; avatar_url?: string | null; links?: Record<string, string> | null } | null }
 export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2' | 'seats3'; bg?: string | null; join_fee?: number; host?: { display_name: string | null; username: string | null } | null }
 
 export function formatNum(n: number): string {
@@ -838,7 +838,7 @@ export async function reportPost(postId: string, reason: string) {
   if (r.error) throw new Error(r.error.message);
 }
 export const soundOf = (p: Pick<Post, 'author'> & { sound_name?: string | null; edit?: MediaEdit | null }) =>
-  p.edit?.soundTitle || p.sound_name || `Original sound · @${p.author?.username ?? 'user'}`;
+  p.edit?.soundTitle || p.sound_name || `Original sound · ${p.author?.display_name || p.author?.username || 'user'}`;
 
 // ---------------- search (feed: people + videos) ----------------
 export type SearchResults = { profiles: Profile[]; posts: Post[] };

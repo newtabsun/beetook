@@ -86,7 +86,7 @@ export function ShareSheet({ post, onClose, onShared, onBoost, onDuet, onReport,
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
             {friends.map((f, i) => {
               const on = picked.includes(f.id);
-              const h = f.username || f.display_name || 'user';
+              const h = f.display_name || f.username || 'user';
               return (
                 <Pressable key={f.id} accessibilityLabel={`Pick @${h}`} accessibilityState={{ selected: on }} style={s.friend}
                   onPress={() => setPicked((p) => (on ? p.filter((x) => x !== f.id) : [...p, f.id]))}>
@@ -94,7 +94,7 @@ export function ShareSheet({ post, onClose, onShared, onBoost, onDuet, onReport,
                     <Text style={s.fAvT}>{h[0]?.toUpperCase()}</Text>
                     {on && <View style={s.tick}><Icon name="check" size={10} color="#000" strokeWidth={3} /></View>}
                   </View>
-                  <Text style={s.fT} numberOfLines={1}>{handleOf(h)}</Text>
+                  <Text style={s.fT} numberOfLines={1}>{h}</Text>
                 </Pressable>
               );
             })}

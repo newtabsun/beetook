@@ -100,7 +100,7 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
               <Pressable style={[s.outline, { flex: 1 }]} onPress={() => setGift(true)}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="giftRound" size={16} color="#FF2D55" fill="rgba(255,45,85,0.18)" /><Text style={s.text}>Gift</Text></View></Pressable>
             </View>
           )}
-          {gift && <GiftSheet recipient={p.id} recipientName={`@${p.username ?? 'user'}`} onClose={() => setGift(false)} />}
+          {gift && <GiftSheet recipient={p.id} recipientName={p.display_name || p.username || 'user'} onClose={() => setGift(false)} />}
           {msgOpen && (
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput style={s.input} value={msg} onChangeText={setMsg} placeholder="Message…" placeholderTextColor="#777" />

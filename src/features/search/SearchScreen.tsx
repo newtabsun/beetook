@@ -77,7 +77,7 @@ export function SearchScreen({ onClose, onUser, onPlay }: {
                       ? <Image source={{ uri: p.thumbnail_url }} style={ss.thumb} resizeMode="cover" />
                       : <View style={[ss.thumb, ss.thumbEmpty]}><Icon name="video" size={22} color="rgba(255,255,255,0.4)" /></View>}
                     <Text numberOfLines={1} style={ss.cellT}>{richToPlain(p.caption) || p.sound_name || 'Video'}</Text>
-                    <Text numberOfLines={1} style={ss.cellS}>{formatNum(p.like_count)} likes{p.author?.username ? ` · @${p.author.username}` : ''}</Text>
+                    <Text numberOfLines={1} style={ss.cellS}>{formatNum(p.like_count)} likes{p.author?.display_name || p.author?.username ? ` · ${p.author.display_name || p.author.username}` : ''}</Text>
                   </Pressable>
                 ))}
               </View>

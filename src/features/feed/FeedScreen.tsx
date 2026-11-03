@@ -7,7 +7,7 @@ import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from '
 import { ShareSheet, OwnerSheet } from './VideoSheets';
 import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useStableHeight } from './useStableHeight';
-import { fetchPostById, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, fetchForYou, formatNum, recordView, recordWatch, setFollow, subscribeTables, soundOf, toggleReaction, usernameHtmlOf, type Comment, type Post } from '../../lib/api';
+import { fetchPostById, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, fetchForYou, formatNum, recordView, recordWatch, setFollow, subscribeTables, soundOf, toggleReaction, nameHtmlOf, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, GiftSheet, ReportSheet } from '../social/Sheets';
 import { loadFollowing, useFollowingIds, useIsFollowing } from '../../lib/follows';
@@ -37,7 +37,7 @@ function CommentRow({ c, reply, locked, mine, onReply, onDelete }: { c: Comment;
     <View style={[s.cRow, { flexDirection: 'row', gap: 10, marginLeft: reply ? 42 : 0 }]}>
       <VipAvatar userId={c.user_id} uri={c.author?.avatar_url} name={c.author?.username} size={size} />
       <View style={{ flex: 1 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={s.cUser}>@<RichTextView html={usernameHtmlOf(c.author)} style={s.cUser} numberOfLines={1} /></Text><CommentVip id={c.user_id} /></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><RichTextView html={nameHtmlOf(c.author)} style={s.cUser} numberOfLines={1} /><CommentVip id={c.user_id} /></View>
         <RichTextView html={c.body_html || c.body.replace(/&/g, '&').replace(/</g, '<')} style={s.cText} />
         <View style={{ flexDirection: 'row', gap: 14, marginTop: 3 }}>
           <Text style={s.cUser}>{new Date(c.created_at).toLocaleDateString()}</Text>
@@ -76,7 +76,7 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
   const startReply = (c: Comment) => {
     const root = c.parent_id ?? c.id;
     setReplyTo(c); setOpen((o) => ({ ...o, [root]: true }));
-    setHtml(`<span style="color: #3FA9FF; font-weight: bold;">@${c.author?.username ?? 'user'}</span> `); setKey((k) => k + 1);
+    setHtml(`<span style="color: #3FA9FF; font-weight: bold;">${(c.author?.display_name || c.author?.username || 'user').replace(/[<>&]/g, '')}</span> `); setKey((k) => k + 1);
   };
   const send = async () => {
     const plainText = richToPlain(html);
@@ -121,7 +121,7 @@ function Comments({ post, onClose, onCount }: { post: Post; onClose: () => void;
         ) : <>
         {replyTo && (
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingTop: 6 }}>
-            <Text style={s.cUser}>Replying to {handleOf(replyTo.author?.username ?? 'user')}</Text>
+            <Text style={s.cUser}>Replying to {replyTo.author?.display_name || replyTo.author?.username || 'user'}</Text>
             <Pressable onPress={() => { setReplyTo(null); setHtml(''); setKey((k) => k + 1); }}><Text style={[s.cUser, { fontWeight: '800' }]}>Cancel</Text></Pressable>
           </View>
         )}
@@ -219,7 +219,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       {partnerOpen && <PartnerJoinScreen inviterId={p.user_id} postId={p.id} onClose={() => setPartnerOpen(false)} />}
       {open && <Comments post={p} onClose={() => setOpen(false)} onCount={setComments} />}
       {opts && <ReportSheet post={p} onClose={() => setOpts(false)} />}
-      {giftOpen && <GiftSheet recipient={p.user_id} recipientName={`@${p.author?.username ?? 'user'}`} postId={p.id} onSent={(_l, q) => setGifts((x) => x + q)} onClose={() => setGiftOpen(false)} />}
+      {giftOpen && <GiftSheet recipient={p.user_id} recipientName={name} postId={p.id} onSent={(_l, q) => setGifts((x) => x + q)} onClose={() => setGiftOpen(false)} />}
       {boost && <BoostSheet post={p} onClose={() => setBoost(false)} />}
       {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} isOwner={mine} onBoost={() => setBoost(true)} onDuet={onDuet && p.kind === 'video' ? () => onDuet(p) : undefined} onReport={mine ? undefined : () => setOpts(true)} />}
       {orig && <FullscreenPlayer posts={[orig]} index={0} onClose={() => setOrig(null)} onUser={(id) => { setOrig(null); onUser(id); }} />}
