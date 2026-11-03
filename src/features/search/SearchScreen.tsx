@@ -2,7 +2,8 @@
 // videos (by caption, sound name or sound title). Tapping a person opens the main profile.
 import { friendlyError } from '../../lib/errors';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image } from '../../components/CachedImage';
 import { AppModal } from '../../components/AppModal';
 import { Icon } from '../../components/Icons';
 import { VipAvatar } from '../../components/Vip';

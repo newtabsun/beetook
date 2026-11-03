@@ -27,6 +27,7 @@ import { FullscreenPlayer } from './FullscreenPlayer';
 import { dedupe, hydrate, isInvalidated, needsRefresh, peek, persist, PERSIST_LIMIT, put, STALE_MS, touch } from '../../lib/swr';
 import { isAppActive, onAppActiveChange } from '../../lib/appActive';
 import { requireSignIn } from '../../lib/guest';
+import { FEED_KEY, type FeedCache } from '../../lib/feedWarm';
 
 function CommentVip({ id }: { id: string }) { return useIsVip(id) ? <VipBadge /> : null; }
 
@@ -220,7 +221,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       {opts && <ReportSheet post={p} onClose={() => setOpts(false)} />}
       {giftOpen && <GiftSheet recipient={p.user_id} recipientName={`@${p.author?.username ?? 'user'}`} postId={p.id} onSent={(_l, q) => setGifts((x) => x + q)} onClose={() => setGiftOpen(false)} />}
       {boost && <BoostSheet post={p} onClose={() => setBoost(false)} />}
-      {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} onBoost={() => setBoost(true)} onDuet={onDuet && p.kind === 'video' ? () => onDuet(p) : undefined} onReport={mine ? undefined : () => setOpts(true)} />}
+      {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} isOwner={mine} onBoost={() => setBoost(true)} onDuet={onDuet && p.kind === 'video' ? () => onDuet(p) : undefined} onReport={mine ? undefined : () => setOpts(true)} />}
       {orig && <FullscreenPlayer posts={[orig]} index={0} onClose={() => setOrig(null)} onUser={(id) => { setOrig(null); onUser(id); }} />}
       {owner && <OwnerSheet post={p} onClose={() => setOwner(false)} onChange={setP} onDeleted={() => { setGone(true); onRemoved?.(p.id); }} />}
     </View>
@@ -239,8 +240,6 @@ function WatchTracker({ id, active }: { id: string; active: boolean }) {
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 80, minimumViewTime: 120 };
 
-const FEED_KEY = 'feed:list';
-type FeedCache = { items: Post[]; more: boolean; activeId: string | null };
 
 export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser: (id: string) => void; onSound: (p: Post) => void; onDuet?: (p: Post) => void; visible?: boolean }) {
   // Last session's list, position and paging state: shown instantly when the user comes back to Home.
@@ -274,11 +273,16 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const cur = Math.max(0, shown.findIndex((x) => x.id === activeId));
   // Prefetch covers of the next 2 posts so a poster is shown instantly (no black screen).
   useEffect(() => {
-    shown.slice(cur + 1, cur + 3).forEach((x) => { if (x.thumbnail_url) void ExpoImage.prefetch(x.thumbnail_url, 'memory-disk').catch(() => undefined); });
+    shown.slice(cur, cur + 6).forEach((x) => {
+      if (x.thumbnail_url) void ExpoImage.prefetch(x.thumbnail_url, 'memory-disk').catch(() => undefined);
+      if (x.author?.avatar_url) void ExpoImage.prefetch(x.author.avatar_url, 'memory-disk').catch(() => undefined);
+    });
   }, [cur, shown]);
+  // Fetch the next page while the user still has several videos left, so fast scrolling never hits the end.
+  useEffect(() => { if (more && !refreshing && !loading && shown.length > 0 && cur >= shown.length - 4) void load(false); }, [cur, shown.length]); // eslint-disable-line react-hooks/exhaustive-deps
   // Warm up the first seconds of the next 2 videos (skipped offline, on slow networks and with Data Saver).
   // Low-RAM phones and mobile data warm up only the next video (fewer decoders, less data).
-  const ahead = isLowMemoryDevice || net.cellular ? 1 : 2;
+  const ahead = isLowMemoryDevice ? 1 : net.cellular ? 2 : 3;
   const preload = net.online && !net.slow && !saver && visible && tab !== 'Market'
     ? shown.slice(cur + 1, cur + 1 + ahead).filter((x) => x.kind === 'video' && x.media_urls[0]).map((x) => (x.edit?.lowUrl && net.slow ? x.edit.lowUrl : x.media_urls[0]))
     : [];

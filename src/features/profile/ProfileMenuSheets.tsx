@@ -2,7 +2,8 @@ import { friendlyError } from '../../lib/errors';
 import { refreshVip } from '../../components/Vip';
 // Profile ☰ menu pages (full screen) — mirror web Profile menu: Analytics, VIP, Settings, Help, About, Share, Rank, Follow us.
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image } from '../../components/CachedImage';
 import * as Clipboard from 'expo-clipboard';
 import QRCode from 'qrcode';
 import { SvgXml } from 'react-native-svg';
@@ -183,13 +184,14 @@ function CacheRow() {
   const [used, setUsed] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const measure = () => mediaCacheBytes().then(setUsed).catch(() => setUsed(0));
-  useEffect(() => { void measure(); }, []);
+  // Live meter: re-measured every 3 s while Settings is open, so freshly watched videos show up at once.
+  useEffect(() => { void measure(); const t = setInterval(() => void measure(), 3000); return () => clearInterval(t); }, []);
   const clear = async () => {
     setBusy(true);
-    await clearMediaCache();
+    const ok = await clearMediaCache();
     await measure();
     setBusy(false);
-    notify('Cache cleared');
+    notify(ok ? 'Cache cleared' : 'Some videos are still in use. Close the video and try again');
   };
   return (
     <View style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
