@@ -127,7 +127,7 @@ export function AuthScreen({ onBack, session, onGuest }: { onBack?: () => void; 
     return (data as string | null) ?? null;
   };
 
-  const needsConsent = (mode === 'login' && phase === 'form') || mode === 'register';
+  const needsConsent = mode === 'register';
 
   const submit = async () => {
     if (!validate()) return;

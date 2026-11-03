@@ -46,22 +46,25 @@ export function LegalView({ kind }: { kind: LegalKind }) {
 /** Full-screen reader opened from places that are not part of the profile menu (for example the sign-in form). */
 export function LegalModal({ kind, onClose }: { kind: LegalKind | null; onClose: () => void }) {
   return (
-    <Modal visible={kind !== null} animationType="slide" onRequestClose={onClose}>
-      <View style={s.modal}>
-        <View style={s.bar}>
-          <Pressable accessibilityLabel="Close" onPress={onClose} hitSlop={10} style={s.close}><Icon name="x" size={20} color="#fff" /></Pressable>
-          <Text style={s.barT}>{kind ? LEGAL[kind].title : ''}</Text>
+    <Modal visible={kind !== null} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={s.backdrop}>
+        <View style={s.modal}>
+          <View style={s.bar}>
+            <Pressable accessibilityLabel="Close" onPress={onClose} hitSlop={10} style={s.close}><Icon name="x" size={20} color="#fff" /></Pressable>
+            <Text style={s.barT}>{kind ? LEGAL[kind].title : ''}</Text>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} showsVerticalScrollIndicator={false}>
+            {kind && <LegalView kind={kind} />}
+          </ScrollView>
         </View>
-        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} showsVerticalScrollIndicator={false}>
-          {kind && <LegalView kind={kind} />}
-        </ScrollView>
       </View>
     </Modal>
   );
 }
 
 const s = StyleSheet.create({
-  modal: { flex: 1, backgroundColor: '#000' },
+  backdrop: { flex: 1, backgroundColor: '#000', alignItems: 'center' },
+  modal: { flex: 1, width: '100%', maxWidth: 430, backgroundColor: '#000' },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 44, paddingBottom: 12, borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
   close: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
   barT: { color: '#fff', fontSize: 18, fontWeight: '800' },
