@@ -22,6 +22,7 @@ const TAB_KEY = 'me:tab:';
 const PROFILE_TTL = 5 * 60_000;
 const POSTS_TTL = 5 * 60_000;
 import { APP_VERSION, type MenuSheet } from './ProfileMenuSheets';
+import { NoticeCard } from './NoticeCard';
 import { MarqueeRich, RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { PublicId } from '../../components/PublicId';
 import { PartnerBadge } from '../partner/PartnerBadge';
@@ -193,6 +194,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
           <Pressable accessibilityLabel="Menu" style={s.hBtn} onPress={() => setMenu(true)}><Icon name="menu" size={16} color={O} /></Pressable>
         </View>
         {!p && !err && <ActivityIndicator color={O} />}
+        <NoticeCard />
         {!!err && <Text style={{ color: '#E53935', textAlign: 'center' }}>{err}</Text>}
         {p && st && (
           <>
