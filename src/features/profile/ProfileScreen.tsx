@@ -8,7 +8,7 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, Te
 import { Image } from '../../components/CachedImage';
 import { SocialIcon } from '../../components/SocialIcon';
 import { Icon, type IconName } from '../../components/Icons';
-import { PHOTO_MAX, fetchMyTab, fetchMyProfile, fetchReactedPosts, formatNum, setUsername as saveUsername, subscribeTables, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
+import { onPostDeleted, PHOTO_MAX, fetchMyTab, fetchMyProfile, fetchReactedPosts, formatNum, setUsername as saveUsername, subscribeTables, updateProfile, uploadMedia, type Post, type Profile } from '../../lib/api';
 import { handleHtml, normalizeUsername, usernameError, usernameErrorFromServer } from '../../lib/username';
 import { colors } from '../../theme';
 import { getWallet } from '../../lib/api';
@@ -93,6 +93,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
   const [usernameErr, setUsernameErr] = useState('');
   const [tab, setTab] = useState<PTab>('videos');
   const [posts, setPosts] = useState<Post[] | null>(() => peek<Post[]>(`${TAB_KEY}videos`) ?? null);
+  useEffect(() => onPostDeleted((id) => setPosts((l) => (l ? l.filter((x) => x.id !== id) : l))), []);
   const [playAt, setPlayAt] = useState<number | null>(null);
   const [tabErr, setTabErr] = useState('');
   const [reload, setReload] = useState(0);

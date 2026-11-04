@@ -1,7 +1,7 @@
 // Admin panel API. Every call is enforced server-side (is_admin guard in each RPC / RLS policy).
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from './supabase';
-import { uploadStickerImage } from './api';
+import { uploadStickerImage, markPostDeleted } from './api';
 
 const P = 'app_9e1318caf6_';
 const rpc = async <T = any>(fn: string, args?: Record<string, unknown>): Promise<T> => {
@@ -25,7 +25,7 @@ export const adjustCoins = (user: string, amount: number, note: string) => rpc('
 export const notify = (user: string | null, title: string, body: string) => rpc<number>('adm_notify', { p_user: user, p_title: title, p_body: body });
 export const regCounts = () => rpc<Record<string, number>>('adm_reg');
 export const warnUser = (user: string, text: string) => rpc('adm_warn', { p_user: user, p_text: text });
-export const deletePost = (id: string) => rpc('adm_delete_post', { p_id: id });
+export const deletePost = async (id: string) => { await rpc('adm_delete_post', { p_id: id }); markPostDeleted(id); };
 
 /** Picks an image (GIF kept intact) and uploads it; returns the public URL or null if cancelled. */
 export async function pickAndUploadImage(): Promise<string | null> {

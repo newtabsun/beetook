@@ -1,14 +1,14 @@
 // Admin panel: 15 real tools, each backed by guarded Supabase RPCs / admin-only RLS tables.
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Image, Pressable, Text, View } from 'react-native';
-import { Btn, Chip, Field, Group, O, Page, Row, u } from '../profile/menuUi';
+import { Btn, Chip, Field, Group, O, Page, Row, reportFail, u } from '../profile/menuUi';
 import * as A from '../../lib/admin';
 import { loadSocials, saveSocials } from '../../lib/menu';
 
 type Sec = null | 'redeem' | 'live' | 'post' | 'coins' | 'notify' | 'auth' | 'banner' | 'boost' | 'user' | 'social' | 'reg' | 'bgs' | 'notice';
 const DUR: [string, number | null][] = [['24h', 1], ['3 days', 3], ['7 days', 7], ['1 month', 30], ['Unlimited', null]];
 const fmt = (d?: string) => (d ? new Date(d).toLocaleString() : '');
-const msg = (e: unknown) => Alert.alert('Admin', e instanceof Error ? e.message : String(e));
+const msg = (e: unknown) => { reportFail(); Alert.alert('Admin', e instanceof Error ? e.message : String(e)); };
 
 /** Finds a user by phone / id / email / username and reports the pick. */
 function UserPick({ sel, onSel, optional }: { sel: any; onSel: (x: any | null) => void; optional?: boolean }) {
