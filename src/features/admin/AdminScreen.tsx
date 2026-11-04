@@ -219,10 +219,10 @@ function Notice() {
 }
 
 const SECS: { k: Exclude<Sec, null>; label: string; icon: any }[] = [
-  { k: 'redeem', label: 'Withdrawal requests', icon: 'wallet' }, { k: 'live', label: 'Live access', icon: 'live' }, { k: 'post', label: 'Post access', icon: 'video' },
-  { k: 'coins', label: 'Add / subtract coins', icon: 'coin' }, { k: 'notify', label: 'Send notification', icon: 'bell' }, { k: 'auth', label: 'Login & sign-up access', icon: 'lock' },
-  { k: 'banner', label: 'Live-list banner ad', icon: 'image' }, { k: 'boost', label: 'Boost packages', icon: 'bolt' }, { k: 'user', label: 'User lookup, analytics & posts', icon: 'user' },
-  { k: 'social', label: 'Follow us links', icon: 'link' }, { k: 'reg', label: 'Registered users', icon: 'users' }, { k: 'bgs', label: 'Live backgrounds', icon: 'image' }, { k: 'notice', label: 'Notice card', icon: 'bell' },
+  { k: 'redeem', label: 'Withdrawal requests', icon: 'wallet' }, { k: 'live', label: 'Live access', icon: 'radio' }, { k: 'post', label: 'Post access', icon: 'video' },
+  { k: 'coins', label: 'Add / subtract coins', icon: 'coin' }, { k: 'notify', label: 'Send notification', icon: 'send' }, { k: 'auth', label: 'Login & sign-up access', icon: 'lock' },
+  { k: 'banner', label: 'Live-list banner ad', icon: 'image' }, { k: 'boost', label: 'Boost packages', icon: 'rocket' }, { k: 'user', label: 'User lookup, analytics & posts', icon: 'user' },
+  { k: 'social', label: 'Follow us links', icon: 'link' }, { k: 'reg', label: 'Registered users', icon: 'users' }, { k: 'bgs', label: 'Live backgrounds', icon: 'image' }, { k: 'notice', label: 'Notice card', icon: 'flag' },
 ];
 
 export default function AdminScreen({ onBack }: { onBack: () => void }) {
