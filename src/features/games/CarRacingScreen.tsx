@@ -19,7 +19,6 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
   const [phase, setPhase] = useState<'setup' | 'race' | 'done'>('setup');
   const [minutes, setMinutes] = useState(2);
   const [custom, setCustom] = useState('');
-  const [wager, setWager] = useState('100');
   const [names, setNames] = useState(['', '']);
   const [deposit, setDeposit] = useState<null | { key: 'gas' | 'brake'; p: 0 | 1; amt: string }>(null);
   const [notice, setNotice] = useState('');
@@ -75,12 +74,10 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
 
   const start = () => {
     const mins = minutes === 0 ? Math.max(2, parseInt(custom, 10) || 2) : minutes;
-    const w = Math.max(0, parseInt(wager, 10) || 0);
-    if (coins !== null && w * 2 > coins) return setNotice('Not enough coins for this stake');
     const s = g.current;
     s.p = [newCar((names[0].trim() || 'PLAYER 1').toUpperCase(), '#06b6d4', '#0284c7'), newCar((names[1].trim() || 'PLAYER 2').toUpperCase(), '#f59e0b', '#d97706')];
     s.p.forEach((c) => { c.y = size.h * 0.65; });
-    s.time = mins * 60; s.pot = w * 2; s.skids = []; s.running = true;
+    s.time = mins * 60; s.pot = 0; s.skids = []; s.running = true;
     setPhase('race');
   };
 
@@ -111,7 +108,6 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
         <View style={st.hudTop}>
           <View style={st.pill}><Text style={st.pillL}>TIME:</Text><Text testID="race-timer" style={[st.timer, s.time <= 10 && phase === 'race' && { color: '#f43f5e' }]}>{fmt(phase === 'setup' ? (minutes || 2) * 60 : s.time)}</Text></View>
           <Text testID="lead-banner" numberOfLines={1} style={[st.lead, { color: leadColor }]}>{lead}</Text>
-          <View style={[st.pill, { borderColor: 'rgba(245,158,11,0.4)' }]}><Text style={[st.pillL, { color: '#fbbf24' }]}>POT:</Text><Text style={st.pot}>{s.pot} 🪙</Text></View>
         </View>
         <View style={st.row2}>
           {s.p.map((c, i) => (
@@ -183,14 +179,6 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
               {minutes === 0 && <TextInput value={custom} onChangeText={setCustom} placeholder="2" placeholderTextColor="#71717a" keyboardType="number-pad" style={st.input} />}
             </View>
             <View style={st.box}>
-              <Text style={st.boxH}>🪙 COMPETITOR WAGER COINS · WINNER TAKES ALL</Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <TextInput accessibilityLabel="Line 1 coin" value={wager} onChangeText={setWager} keyboardType="number-pad" style={[st.input, { flex: 1 }]} />
-                <Text style={[st.input, { flex: 1, color: '#fcd34d' }]}>{wager || 0} (SYNC)</Text>
-              </View>
-              <Text style={st.sm}>TOTAL POT: {(parseInt(wager, 10) || 0) * 2}</Text>
-            </View>
-            <View style={st.box}>
               {[0, 1].map((i) => <TextInput key={i} value={names[i]} onChangeText={(t) => setNames((n) => n.map((x, j) => (j === i ? t : x)))} placeholder={`PLAYER ${i + 1} NAME`} placeholderTextColor="#71717a" style={[st.input, { marginBottom: 6 }]} />)}
             </View>
             <Pressable testID="start-race" onPress={start} style={st.startBtn}><Text style={st.startT}>🏎️ START RACE</Text></Pressable>
@@ -203,7 +191,6 @@ export function CarRacingScreen({ onClose }: { onClose: () => void }) {
           <View style={st.modal}>
             <Text style={st.badge}>🏆 RACE FINISHED</Text>
             <Text testID="winner-text" style={[st.h1, { color: winner ? winner.color : '#fde047' }]}>{winner ? `${winner.name} WINS!` : "IT'S A DEAD TIE!"}</Text>
-            <Text style={st.reward}>{winner ? `+${s.pot}` : `SPLIT ${s.pot / 2} EACH`}</Text>
             {s.p.map((c, i) => (
               <View key={i} style={[st.box, { flexDirection: 'row', justifyContent: 'space-between' }]}>
                 <Text style={{ color: c.color, fontWeight: '800' }}>{c.name}</Text>

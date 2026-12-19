@@ -35,7 +35,6 @@ const LOW = isLowEndDevice;
 const OR = colors.primary;
 const BLUE = '#06b6d4';
 const AMBER = '#22c55e'; // car 2 (green)
-const STAKES = [500, 1000, 2000, 5000, 10000];
 const DURATIONS = [1, 3, 5, 10, 15, 30];
 const nameOf = (p?: MiniProfile | null) => p?.display_name || p?.username || 'Player';
 const secsLeft = (iso?: string | null, now = Date.now()) => (iso ? Math.max(0, Math.ceil((Date.parse(iso) - now) / 1000)) : 0);
@@ -51,13 +50,10 @@ function useNow(ms = 250) {
 
 // ---------------- Host: invite sheet ----------------
 export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; roomId: string; me: string; onClose: () => void }) {
-  const { coins } = useWallet();
   const [q, setQ] = useState('');
   const [list, setList] = useState<Candidate[] | null>(null);
   const [err, setErr] = useState('');
   const [pick, setPick] = useState<Candidate | null>(null);
-  const [stake, setStake] = useState(500);
-  const [custom, setCustom] = useState('');
   const [dur, setDur] = useState(1);
   const [customDur, setCustomDur] = useState('');
   const [busy, setBusy] = useState(false);
@@ -73,15 +69,12 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
     return () => { alive = false; clearTimeout(t); };
   }, [q, me]);
 
-  const amount = custom ? Math.max(0, Math.floor(Number(custom) || 0)) : stake;
   const minutes = customDur ? Math.floor(Number(customDur) || 0) : dur;
   const badDur = minutes < 1 || minutes > 60;
-  const low = amount < 500;
-  const short = coins !== null && amount > coins;
   const send = async () => {
     if (!pick) return;
     setBusy(true);
-    try { setSent(await inviteToGame(game, pick.id, roomId, amount, minutes * 60)); } catch (e) { notify('Invite failed', friendlyError(e)); } finally { setBusy(false); }
+    try { setSent(await inviteToGame(game, pick.id, roomId, 0, minutes * 60)); } catch (e) { notify('Invite failed', friendlyError(e)); } finally { setBusy(false); }
   };
   useEffect(() => {
     if (!pending) return;
@@ -100,7 +93,7 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
       <View style={st.sheet}>
         <View style={st.sheetHead}>
           <SvgXml xml={GAME_SVG[game]} width={36} height={36} />
-          <View style={{ flex: 1 }}><Text style={st.h}>{gameName(game)}</Text><Text style={st.sub}>Challenge a player · winner takes the pot</Text></View>
+          <View style={{ flex: 1 }}><Text style={st.h}>{gameName(game)}</Text><Text style={st.sub}>Challenge a player · live duel</Text></View>
           <Pressable accessibilityLabel="Close" onPress={onClose} style={st.iconBtn}><Icon name="x" size={16} /></Pressable>
         </View>
 
@@ -108,7 +101,7 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
           <View style={{ alignItems: 'center', paddingVertical: 24, gap: 10 }}>
             <VipAvatar userId={pick?.id} uri={pick?.avatar_url} name={nameOf(pick)} size={72} />
             <Text style={st.h}>Waiting for {nameOf(pick)}…</Text>
-            <Text style={st.sub}>Stake 🪙 {formatCoins(amount)} each · {minutes} min</Text>
+            <Text style={st.sub}>Live duel · {minutes} min</Text>
             <View style={st.ring}><Text style={st.ringT}>{left || '…'}</Text></View>
             <Pressable onPress={() => { void cancelInvite(sent).catch(() => undefined); setSent(null); }} style={[st.btn, st.btnGhost]}><Text style={st.btnT}>Cancel invite</Text></Pressable>
           </View>
@@ -143,19 +136,12 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
               })}
             </ScrollView>
 
-            <Text style={st.label}>Stake per player · balance 🪙 {coins === null ? '…' : formatCoins(coins)}</Text>
-            <View style={st.chips}>
-              {STAKES.map((v) => <Pressable key={v} onPress={() => { setStake(v); setCustom(''); }} style={[st.chip, !custom && stake === v && st.chipOn]}><Text style={[st.chipT, !custom && stake === v && { color: '#000' }]}>{formatCoins(v)}</Text></Pressable>)}
-              <TextInput value={custom} onChangeText={(t) => setCustom(t.replace(/\D/g, '').slice(0, 7))} placeholder="Custom ≥500" keyboardType="number-pad" placeholderTextColor="rgba(255,255,255,0.4)" style={[st.chip, st.chipIn, !!custom && st.chipOn]} />
-            </View>
             <Text style={st.label}>Duration</Text>
             <View style={st.chips}>{DURATIONS.map((d) => <Pressable key={d} onPress={() => { setDur(d); setCustomDur(''); }} style={[st.chip, !customDur && dur === d && st.chipOn]}><Text style={[st.chipT, !customDur && dur === d && { color: '#000' }]}>{d} min</Text></Pressable>)}
               <TextInput value={customDur} onChangeText={(t) => setCustomDur(t.replace(/\D/g, '').slice(0, 2))} placeholder="1–60 min" keyboardType="number-pad" placeholderTextColor="rgba(255,255,255,0.4)" style={[st.chip, st.chipIn, !!customDur && st.chipOn]} /></View>
-            {low && <Text style={st.warn}>Minimum stake is 500 coins</Text>}
             {badDur && <Text style={st.warn}>Duration must be 1 to 60 minutes</Text>}
-            {short && <Text style={st.warn}>Not enough coins for this stake</Text>}
-            <Pressable disabled={!pick || short || low || badDur || busy} onPress={send} style={[st.btn, { backgroundColor: OR, marginTop: 12, opacity: !pick || short || low || badDur || busy ? 0.4 : 1 }]}>
-              {busy ? <ActivityIndicator color="#000" /> : <Text style={[st.btnT, { color: '#000' }]}>{pick ? `Challenge ${nameOf(pick)} · 🪙 ${formatCoins(amount)}` : 'Pick a player'}</Text>}
+            <Pressable disabled={!pick || badDur || busy} onPress={send} style={[st.btn, { backgroundColor: OR, marginTop: 12, opacity: !pick || badDur || busy ? 0.4 : 1 }]}>
+              {busy ? <ActivityIndicator color="#000" /> : <Text style={[st.btnT, { color: '#000' }]}>{pick ? `Challenge ${nameOf(pick)}` : 'Pick a player'}</Text>}
             </Pressable>
           </>
         )}
@@ -217,7 +203,7 @@ export function IncomingGameInvites({ userId }: { userId: string | null }) {
             <VipAvatar userId={inv.host_id} uri={host?.avatar_url} name={nameOf(host)} size={44} />
             <View><Text style={st.name}>{nameOf(host)}</Text><Text style={st.sub}>{handleOf(host?.username ?? 'user')} invites you to play live</Text></View>
           </View>
-          <View style={st.stakeBox}><Text style={st.stakeT}>🪙 {formatCoins(inv.stake)}</Text><Text style={st.sub}>stake each · winner gets 🪙 {formatCoins(inv.stake * 2)} · {mins(inv.duration_s)}</Text></View>
+          <View style={st.stakeBox}><Text style={st.stakeT}>⏱ {mins(inv.duration_s)}</Text><Text style={st.sub}>Free live game · just for fun</Text></View>
           <View style={st.bar}><View style={[st.barFill, { width: `${(left / 30) * 100}%` }]} /></View>
           <Text style={st.sub}>{left}s to answer</Text>
           <Pressable disabled={busy} onPress={() => void answer(true)} style={[st.btn, { backgroundColor: OR, alignSelf: 'stretch', marginTop: 14 }]}>
@@ -460,7 +446,7 @@ const VsCard = memo(function VsCard({ game, h, o, hs, os, left, me }: { game: Ga
           </View>
           <Text style={st.vsMark}>VS</Text>
           <Text style={st.vsTime}>⏱ {mmss(left)}</Text>
-          <Text style={st.vsPot}>🪙 {formatCoins(game.stake * 2)}</Text>
+          {game.stake > 0 && <Text style={st.vsPot}>🪙 {formatCoins(game.stake * 2)}</Text>}
           <Text style={st.vsSup} numberOfLines={1}>📣 {formatCoins(game.host_support)} · {formatCoins(game.opp_support)}</Text>
         </View>
         <Tile p={o} uid={game.opponent_id} me={me} color={AMBER} lead={os > hs} />
@@ -610,10 +596,12 @@ function ResultOverlay({ game, h, o, me, coins, onClose }: { game: GameSession; 
         {!draw && <VipAvatar userId={game.winner_id} uri={w?.avatar_url} name={nameOf(w)} size={72} />}
         <Text style={[st.h, { fontSize: 20, marginTop: 8 }]}>{draw ? "It's a draw!" : `${nameOf(w)} wins!`}</Text>
         <Text style={st.sub}>{game.result === 'forfeit' ? 'Opponent left the game' : `${Math.floor(game.host_score)} m  vs  ${Math.floor(game.opp_score)} m`}</Text>
-        <View style={st.stakeBox}>
-          <Text style={st.stakeT}>{draw ? `🪙 ${formatCoins(game.stake)} refunded` : `+🪙 ${formatCoins(game.payout)}`}</Text>
-          {player && <Text style={st.sub}>{iWon ? 'Added to your wallet' : draw ? 'Stakes returned to both players' : 'Better luck next time'}{coins !== null ? ` · balance 🪙 ${formatCoins(coins)}` : ''}</Text>}
-        </View>
+        {game.stake > 0 && (
+          <View style={st.stakeBox}>
+            <Text style={st.stakeT}>{draw ? `🪙 ${formatCoins(game.stake)} refunded` : `+🪙 ${formatCoins(game.payout)}`}</Text>
+            {player && <Text style={st.sub}>{iWon ? 'Added to your wallet' : draw ? 'Stakes returned to both players' : 'Better luck next time'}{coins !== null ? ` · balance 🪙 ${formatCoins(coins)}` : ''}</Text>}
+          </View>
+        )}
         <Pressable onPress={onClose} style={[st.btn, { backgroundColor: OR, alignSelf: 'stretch', marginTop: 14 }]}><Text style={[st.btnT, { color: '#000' }]}>Back to live</Text></Pressable>
       </Animated.View>
     </View>

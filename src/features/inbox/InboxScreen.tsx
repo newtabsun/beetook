@@ -4,7 +4,7 @@ import { friendlyError } from '../../lib/errors';
 // Inbox: Messages + Activity tabs backed by Supabase (messages, notifications).
 import { VipAvatar, VipTag } from '../../components/Vip';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   NOTES_PAGE, attachNoteActor, deleteMessageForEveryone, deleteMessageForMe, fetchConversations, fetchLiveRoomById, fetchNotificationsPage, fetchPostById, fetchThread,
   groupExists, markAllRead, mergeNotifications, myId, sendMessage, subscribeTables, whoName, whoNameHtml,
@@ -50,6 +50,14 @@ function sharedOf(body: string): Shared | null {
 }
 const LABEL: Record<Shared['kind'], string> = { video: 'Open video', live: 'Open live room', group: 'Open group' };
 const ICON = { video: 'video', live: 'radio', group: 'users' } as const;
+/** Live share messages carry the cover image URL on the line after the link. */
+const COVER_URL = /https?:\/\/\S+\.(?:jpg|jpeg|png|webp)(?:\?\S*)?/i;
+function coverOf(body: string): string | null {
+  if (!body) return null;
+  const lines = body.split('\n').map((l) => l.trim()).filter((l) => l && !LINK.test(l));
+  for (const l of lines) if (COVER_URL.test(l)) return l;
+  return null;
+}
 
 function Avatar({ p, size = 40 }: { p?: Peer | null; size?: number }) {
   return <VipAvatar userId={p?.id} uri={p?.avatar_url ?? null} name={whoName(p)} size={size} color={colors.primary} />;
@@ -91,10 +99,12 @@ function SharedView({ item, onClose, onUser }: { item: Shared; onClose: () => vo
 
 function Bubble({ m, mine, onOpen, onLong }: { m: Message; mine: boolean; onOpen: (x: Shared) => void; onLong: () => void }) {
   const link = sharedOf(m.body);
+  const cover = link?.kind === 'live' ? coverOf(m.body) : null;
   const fg = mine ? '#000' : '#fff';
   return (
     <Pressable onLongPress={onLong} delayLongPress={350} onPress={link ? () => onOpen(link) : undefined} style={[s.bubble, mine ? s.me : s.them]}>
-      <RichTextView html={/<[a-z][^>]*>/i.test(m.body) ? m.body : m.body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')} style={{ color: fg }} />
+      <RichTextView html={/<[a-z][^>]*>/i.test(m.body) ? m.body : m.body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(COVER_URL, '').replace(/\n/g, '<br>')} style={{ color: fg }} />
+      {cover && <Image source={{ uri: cover }} style={{ width: 180, height: 100, borderRadius: 10, marginTop: 6, backgroundColor: 'rgba(255,255,255,0.08)' }} resizeMode="cover" />}
       {link && (
         <View style={[s.card, { borderColor: mine ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.2)' }]}>
           <Icon name={ICON[link.kind]} size={16} color={fg} />
@@ -167,7 +177,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
 const preview = (raw: string) => {
   const body = /<[a-z][^>]*>/i.test(raw) ? richToPlain(raw) : raw;
   const l = sharedOf(body);
-  const txt = body.replace(LINK, '').trim();
+  const txt = body.replace(LINK, '').replace(COVER_URL, '').replace(/\s+/g, ' ').trim();
   return l ? `${txt ? `${txt} · ` : ''}${l.kind === 'video' ? '🎬 Video' : l.kind === 'live' ? '🔴 Live' : '👥 Group'}` : body;
 };
 

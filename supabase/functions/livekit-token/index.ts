@@ -72,12 +72,16 @@ Deno.serve(async (req) => {
 
     // Host crashed / lost the network: a viewer asks after a grace period; the server re-checks before closing anything.
     if (body.action === 'reap') {
-      const { data: r } = await db.from(`${P}live_rooms`).select('host_id,is_live,created_at').eq('id', roomId).maybeSingle();
+      const { data: r } = await db.from(`${P}live_rooms`).select('host_id,is_live,created_at,host_seen_at').eq('id', roomId).maybeSingle();
       if (!r) return reply({ error: 'Live not found' }, 404);
       if (!r.is_live) return reply({ ok: true, ended: true });
-      if (Date.now() - new Date(r.created_at).getTime() < 60_000) return reply({ ok: true, ended: false });
+      // Host heartbeat (live_rooms.host_seen_at): updated by the host app every ~10 s while it is running.
+      const seenAt = r.host_seen_at ? new Date(r.host_seen_at).getTime() : new Date(r.created_at).getTime();
+      const hostStale = Date.now() - seenAt > 45_000;
+      if (Date.now() - new Date(r.created_at).getTime() < 15_000 && !hostStale) return reply({ ok: true, ended: false });
       const people = await svc.listParticipants(roomId).catch(() => []);
-      if (!people.some((p) => p.identity === uid)) return reply({ error: 'Not in this live' }, 403);
+      const inRoom = people.some((p) => p.identity === uid);
+      if (!inRoom && !hostStale) return reply({ error: 'Not in this live' }, 403);
       if (people.some((p) => p.identity === r.host_id)) return reply({ ok: true, ended: false });
       await closeEverything();
       return reply({ ok: true, ended: true });

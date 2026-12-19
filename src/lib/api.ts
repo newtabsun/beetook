@@ -472,9 +472,17 @@ export async function usernameAvailable(username: string): Promise<boolean> {
 
 /** Live rooms: pinned (most coins first, earliest pin wins ties), then newest. */
 export async function fetchLiveRooms(category: string, prev?: LiveRoom[]): Promise<LiveRoom[]> {
-  let q = supabase.from(T.live).select('*').eq('is_live', true).order('pin_coins', { ascending: false }).order('pin_at', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false }).limit(40);
+  const fresh = new Date(Date.now() - 75_000).toISOString();
+  let q = supabase.from(T.live).select('*').eq('is_live', true).gte('host_seen_at', fresh).order('pin_coins', { ascending: false }).order('pin_at', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false }).limit(40);
   if (category !== 'All') q = q.eq('category', category);
-  const rows = must(await q) as LiveRoom[];
+  let res = await q;
+  if (res.error && /host_seen_at/.test(res.error.message)) {
+    // Older schema without the host heartbeat column: show every live as before.
+    let q2 = supabase.from(T.live).select('*').eq('is_live', true).order('pin_coins', { ascending: false }).order('pin_at', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false }).limit(40);
+    if (category !== 'All') q2 = q2.eq('category', category);
+    res = await q2;
+  }
+  const rows = must(res) as LiveRoom[];
   const hosts = new Map<string, LiveRoom['host']>((prev ?? []).filter((r) => r.host).map((r) => [r.host_id, r.host]));
   const missing = rows.filter((r) => !hosts.has(r.host_id));
   const withA = await attachAuthors(missing.map((r) => ({ ...r, user_id: r.host_id })));
@@ -976,7 +984,7 @@ export async function fetchSoundPosts(sound: Sound, page: number): Promise<{ pos
   }
   return { posts: await attachAuthors(rows), total, more };
 }
-export type LiveEventKind = 'sticker' | 'gift' | 'comment' | 'like' | 'request' | 'decline' | 'kick' | 'invite' | 'share';
+export type LiveEventKind = 'sticker' | 'gift' | 'comment' | 'like' | 'request' | 'decline' | 'kick' | 'invite' | 'share' | 'join';
 export interface LiveEvent { id: number; user_id: string; kind: LiveEventKind; payload: string; created_at: string }
 export async function fetchLiveEvents(roomId: string): Promise<LiveEvent[]> {
   return must(await supabase.from(T.liveEvents).select('*').eq('room_id', roomId).order('created_at', { ascending: false }).limit(200)) as LiveEvent[];
@@ -1043,6 +1051,10 @@ export async function heartbeatViewer(roomId: string): Promise<boolean> {
   else must(await supabase.from(T.liveViewers).insert({ room_id: roomId, user_id: me }));
   return true;
 }
+/** Host heartbeat while the live room is open: a killed app / dead battery drops out of the live list quickly. */
+export async function touchLiveHost(roomId: string) {
+  await supabase.from(T.live).update({ host_seen_at: new Date().toISOString() }).eq('id', roomId).eq('is_live', true).then(() => undefined, () => undefined);
+}
 export async function leaveViewer(roomId: string) {
   const me = await uid();
   await supabase.from(T.liveViewers).delete().eq('room_id', roomId).eq('user_id', me);
@@ -1054,8 +1066,8 @@ export async function fetchViewers(roomId: string): Promise<LiveViewer[]> {
 export async function kickViewer(roomId: string, userId: string) {
   must(await supabase.from(T.liveViewers).upsert({ room_id: roomId, user_id: userId, kicked: true }, { onConflict: 'room_id,user_id' }));
 }
-export async function fetchRoomGifts(roomId: string): Promise<{ sender_id: string; recipient_id: string; gift: string; coins: number; qty: number }[]> {
-  return must(await supabase.from(T.gifts).select('sender_id,recipient_id,gift,coins,qty').eq('room_id', roomId)) as { sender_id: string; recipient_id: string; gift: string; coins: number; qty: number }[];
+export async function fetchRoomGifts(roomId: string): Promise<{ id: number; created_at: string; sender_id: string; recipient_id: string; gift: string; coins: number; qty: number }[]> {
+  return must(await supabase.from(T.gifts).select('id,created_at,sender_id,recipient_id,gift,coins,qty').eq('room_id', roomId).order('id', { ascending: true })) as { id: number; created_at: string; sender_id: string; recipient_id: string; gift: string; coins: number; qty: number }[];
 }
 export async function fetchMiniProfiles(ids: string[]): Promise<Record<string, MiniProfile>> {
   const u = [...new Set(ids.filter(Boolean))];

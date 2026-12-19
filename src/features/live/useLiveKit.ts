@@ -35,7 +35,7 @@ interface Opts {
 
 const IS_WEB = Platform.OS === 'web';
 /** A viewer asks the server to close the live when the host has been gone this long (the server double-checks). */
-const HOST_GRACE_MS = 60_000;
+const HOST_GRACE_MS = 20_000;
 /** Disconnect of the previous live (switching lives): the next join waits for it, so two rooms never run at once. */
 let prevLeave: Promise<unknown> = Promise.resolve();
 
@@ -117,6 +117,7 @@ export function useLiveKit(o: Opts) {
     if (IS_WEB) return;
     const mst = track?.mediaStreamTrack;
     if (!mst) return;
+    setLiveBeauty(beautyRef.current); // levels are always current before the effect is (re)attached
     const on = beautyIsOn(beautyRef.current);
     if (fxTracks.current.get(mst) === on) return;
     fxTracks.current.set(mst, on);

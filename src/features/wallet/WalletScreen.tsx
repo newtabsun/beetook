@@ -36,7 +36,7 @@ const FILTERS = [
   ['live_join_paid', 'Live joining fees paid'], ['live_join_income', 'Live joining income'],
   ['group_join_paid', 'Group joining fees paid'], ['group_join_income', 'Group joining income'],
   ['group_msg_paid', 'Group message fees'], ['group_msg_income', 'Group message income'],
-  ['game', 'Games'], ['boost', 'Boosts'], ['vip', 'VIP'], ['market', 'Marketplace'], ['convert', 'Convert'], ['redeem', 'Redeem'],
+  ['game', 'Games'], ['creator_reward', 'Creator Rewards'], ['boost', 'Boosts'], ['vip', 'VIP'], ['market', 'Marketplace'], ['convert', 'Convert'], ['redeem', 'Redeem'],
 ] as const;
 const BAL_LABEL = { purchased: 'Purchased', earnings: 'Earnings', mixed: 'Purchased + Earnings' } as const;
 const digits = (v: string) => v.replace(/\D/g, '');

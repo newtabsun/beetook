@@ -23,6 +23,7 @@ import {
   vipActive, vipDays, vipSetAuto, vipStatus, vipSubscribe, type Blocked, type RankRow, type Settings, type Social, type SupportMsg, type Vip,
 } from '../../lib/menu';
 import { BottomSheet, Btn, Chip, Field, Group, O, Page, Row, Toggle, u } from './menuUi';
+import { creatorRewardsOverview, creatorRewardsSet, type CreatorOverview } from '../../lib/creatorRewards';
 import { LegalView } from '../legal/LegalView';
 import { LEGAL } from '../legal/legalContent';
 
@@ -38,7 +39,7 @@ const FAQS = [
   ['How do I delete my account?', 'Settings → Danger zone → Remove account. Type DELETE to confirm.'],
 ];
 
-export type MenuSheet = 'analytics' | 'partners' | 'vip' | 'settings' | 'help' | 'about' | 'share' | 'rank' | 'follow' | 'terms' | 'privacy';
+export type MenuSheet = 'analytics' | 'creators' | 'partners' | 'vip' | 'settings' | 'help' | 'about' | 'share' | 'rank' | 'follow' | 'terms' | 'privacy';
 const open = (url: string) => void Linking.openURL(url).catch(() => notify('Could not open link'));
 const err = (e: unknown) => notify('Error', friendlyError(e));
 
@@ -600,10 +601,121 @@ function FollowPage({ onBack }: { onBack: () => void }) {
   );
 }
 
+// ---------------- Creator Rewards ----------------
+type Period = 'today' | 'week' | 'month';
+const PERIOD_START = (p: Period, now = new Date()) => {
+  const d = new Date(now); d.setHours(0, 0, 0, 0);
+  if (p === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // Monday
+  if (p === 'month') d.setDate(1);
+  return d.getTime();
+};
+
+function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
+  const [ov, setOv] = useState<CreatorOverview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [period, setPeriod] = useState<Period>('today');
+  const load = () => creatorRewardsOverview().then(setOv).catch((e) => err(e));
+  useEffect(() => { void load(); }, []);
+  const toggle = async (on: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await creatorRewardsSet(on);
+      await load();
+      notify(on ? 'Creator Rewards ON' : 'Creator Rewards OFF', on ? 'New likes on your videos now count toward coins.' : 'Likes while OFF are not counted.');
+    } catch (e) { err(e); } finally { setBusy(false); }
+  };
+  if (!ov) return <Page title="Creator Rewards" onBack={onBack}><ActivityIndicator color={O} style={{ marginTop: 32 }} /></Page>;
+  const start = PERIOD_START(period);
+  const inPeriod = ov.recent.filter((r) => new Date(r.created_at).getTime() >= start);
+  const rewards = inPeriod.length;
+  const likes = inPeriod.reduce((n, r) => n + r.likes, 0);
+  const earned = period === 'today' ? ov.income.today : period === 'week' ? ov.income.week : ov.income.month;
+  const checks: [string, boolean, string][] = [
+    ['Followers', ov.followers_ok, `${formatCoins(ov.followers)} / 10,000`],
+    ['Video views', ov.views_ok, `${formatCoins(ov.views)} / 100,000`],
+    ['Partner level', ov.partner_ok, `L${ov.partner_level} · needs L2`],
+  ];
+  return (
+    <Page title="Creator Rewards" onBack={onBack}>
+      <View style={{ borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,165,0,0.35)', backgroundColor: '#1A1205', padding: 18 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: 'rgba(255,165,0,0.18)', alignItems: 'center', justifyContent: 'center' }}><Icon name="coin" size={24} color={O} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: '#fff', fontSize: 18, fontWeight: '800' }}>Engagement income</Text>
+            <Text style={u.hint}>100 likes on a video = 30 coins</Text>
+          </View>
+          <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99, backgroundColor: ov.enabled ? 'rgba(52,211,153,0.18)' : 'rgba(255,255,255,0.08)' }}>
+            <Text style={{ color: ov.enabled ? '#34D399' : 'rgba(255,255,255,0.6)', fontSize: 11, fontWeight: '800' }}>{ov.enabled ? 'ON' : 'OFF'}</Text>
+          </View>
+        </View>
+        <Pressable accessibilityLabel="Toggle Creator Rewards" accessibilityRole="switch" accessibilityState={{ checked: ov.enabled, disabled: !ov.eligible }}
+          disabled={busy || !ov.eligible} onPress={() => void toggle(!ov.enabled)}
+          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', opacity: ov.eligible ? 1 : 0.5 }}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={{ color: '#fff', fontSize: 14, fontWeight: '800' }}>Creator Rewards {ov.enabled ? 'is ON' : 'is OFF'}</Text>
+            <Text style={u.hint}>{ov.eligible ? (ov.enabled ? 'Likes you receive now count toward coins.' : 'Turn on to start earning from likes.') : 'Meet all requirements below to turn it on.'}</Text>
+          </View>
+          {busy ? <ActivityIndicator color={O} /> : <Toggle on={ov.enabled} />}
+        </Pressable>
+        <Text style={{ color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 17, marginTop: 10 }}>
+          Only likes received while Creator Rewards is ON are counted. Videos with fewer than 100 likes earn nothing. Coins are added to your main Earnings balance.
+        </Text>
+      </View>
+
+      <Group icon="shield" title="Eligibility">
+        {checks.map(([label, ok, value], i) => (
+          <View key={label} style={[u.row, i < checks.length - 1 && u.div]}>
+            <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: ok ? 'rgba(52,211,153,0.2)' : 'rgba(255,59,48,0.18)' }}>
+              <Icon name={ok ? 'check' : 'x'} size={12} color={ok ? '#34D399' : '#FF6B5E'} />
+            </View>
+            <View style={{ flex: 1 }}><Text style={u.rowT}>{label}</Text><Text style={u.hint}>{value}</Text></View>
+            <Text style={{ color: ok ? '#34D399' : 'rgba(255,255,255,0.45)', fontSize: 12, fontWeight: '800' }}>{ok ? 'Met' : 'Not yet'}</Text>
+          </View>
+        ))}
+      </Group>
+
+      <Group icon="trending" title="Income report">
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', paddingVertical: 4 }}>
+          <View><Text style={u.hint}>Total earned</Text><Text style={{ color: '#fff', fontSize: 28, fontWeight: '800' }}>{formatCoins(ov.income.total)} 🪙</Text></View>
+          <Text style={[u.hint, { maxWidth: 150, textAlign: 'right' }]}>Added to your main Earnings balance</Text>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+          {([['today', 'Today'], ['week', 'This week'], ['month', 'This month']] as const).map(([k, l]) => (
+            <Pressable key={k} accessibilityLabel={`${l} analytics`} onPress={() => setPeriod(k)} style={{ flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: 10, backgroundColor: period === k ? O : '#1C1C1E' }}>
+              <Text style={{ color: period === k ? '#000' : '#fff', fontSize: 12, fontWeight: '800' }}>{l}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={[s.cards, { marginTop: 10 }]}>
+          <View style={s.card}><Icon name="coin" size={16} color={O} /><Text style={s.cardV}>{formatCoins(earned)}</Text><Text style={u.hint}>Coins earned</Text></View>
+          <View style={s.card}><Icon name="heart" size={16} color={O} /><Text style={s.cardV}>{formatCoins(likes)}</Text><Text style={u.hint}>Likes counted</Text></View>
+          <View style={s.card}><Icon name="gift" size={16} color={O} /><Text style={s.cardV}>{formatCoins(rewards)}</Text><Text style={u.hint}>100-like rewards</Text></View>
+          <View style={s.card}><Icon name="clock" size={16} color={O} /><Text style={s.cardV}>{formatCoins(ov.pending_likes)}</Text><Text style={u.hint}>Likes toward next reward</Text></View>
+        </View>
+      </Group>
+
+      <Group icon="heart" title="Recent rewards">
+        {ov.recent.length === 0 ? <Text style={u.sub}>No rewards yet. Keep posting videos — every 100 likes gives 30 coins.</Text> : ov.recent.map((r) => (
+          <View key={r.id} style={[u.row, { paddingHorizontal: 0 }]}>
+            <View style={s.av}><Icon name="heart" size={16} color={O} /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={u.rowT}>{r.likes} likes on your video</Text>
+              <Text style={u.hint}>{new Date(r.created_at).toLocaleString()} · video {r.post_id.slice(0, 8)}</Text>
+            </View>
+            <Text style={{ color: '#FFD700', fontSize: 13, fontWeight: '800' }}>+{formatCoins(r.coins)} 🪙</Text>
+          </View>
+        ))}
+      </Group>
+    </Page>
+  );
+}
+
 export function ProfileMenuPage({ kind, onBack, onNavigate }: { kind: MenuSheet; onBack: () => void; onNavigate: (k: MenuSheet) => void }) {
   const ref = useRef(kind); ref.current = kind;
   switch (kind) {
     case 'analytics': return <Analytics onBack={onBack} />;
+    case 'creators': return <CreatorRewardsPage onBack={onBack} />;
     case 'partners': return null; // rendered by App (needs profile navigation)
     case 'vip': return <VipPage onBack={onBack} />;
     case 'settings': return <SettingsPage onBack={onBack} onHelp={() => onNavigate('help')} onNavigate={onNavigate} />;

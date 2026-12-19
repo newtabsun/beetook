@@ -17,6 +17,7 @@ import { NO_BEAUTY, levelsOf, setLiveBeautyOn, useBeauty, useLiveBeautyOn } from
 import { CameraBlocked } from '../../components/CameraBlocked';
 import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 import { loadStickerKit } from './liveStickers';
+import { setLiveStartFacing } from './useLiveKit';
 
 type Layout = 'fullscreen' | 'seats' | 'seats2' | 'seats3';
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'fee' | 'category' | 'bg';
@@ -98,6 +99,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       const stale = await endMyStaleLives().catch(() => [] as string[]);
       stale.forEach((id) => { void closeLiveRoom(id).catch(() => undefined); });
       const r = await createLiveRoom(title.trim() || `${cat} live`, cat, cover, mode, layout, bgAllowed ? bg : null, feeOn ? Math.floor(Number(fee) || 0) : 0, await loadStickerKit());
+      setLiveStartFacing(facing === 'back' ? 'environment' : 'user'); // the live opens the same camera as the preview
       const left = 800 - (Date.now() - released);
       if (left > 0) await new Promise((res) => setTimeout(res, left));
       onCreated(r);

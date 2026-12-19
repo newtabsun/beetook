@@ -61,9 +61,14 @@ async function refreshRecent() {
 }
 
 async function refreshLive() {
-  const query = (cols: string) => supabase.from(T.live).select(cols).eq('is_live', true).limit(500);
-  let res = await query(LIVE_COLS);
-  if (res.error) res = await query('*'); // older schema without one of the columns
+  const fresh = new Date(Date.now() - 75_000).toISOString();
+  const query = (cols: string, cut: boolean) => {
+    const q = supabase.from(T.live).select(cols).eq('is_live', true);
+    return (cut ? q.gte('host_seen_at', fresh) : q).limit(500);
+  };
+  let res = await query(LIVE_COLS, true);
+  if (res.error) res = await query('*', true); // older schema without one of the columns
+  if (res.error) res = await query('*', false);
   if (res.error) return;
   live.clear();
   ((res.data as unknown as LiveRoom[] | null) ?? []).forEach((r) => { if (!live.has(r.host_id)) live.set(r.host_id, r); });

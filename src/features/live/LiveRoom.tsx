@@ -10,12 +10,12 @@ import { bgSource } from './liveBackgrounds';
 import { StickerLayer } from './LiveStickers';
 import { StickerEditor } from './StickerEditor';
 import { saveStickerKit } from './liveStickers';
-import { ActivityIndicator, Animated, Easing, FlatList, Image, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Easing, FlatList, Image, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
 import { T } from '../../lib/supabase';
 import { useActiveInterval } from '../../lib/appActive';
 import {
   endLiveRoom, fetchFriends, fetchLiveRoomById, fetchLiveRooms, fetchLiveEvents, fetchLiveEventsSince, fetchMiniProfiles, subscribeTables, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
-  fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, livePin, livePinStatus, myId, patchSeat, postLiveEvent, sendGift, setFollow, updateRoom,
+  fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, livePin, livePinStatus, myId, patchSeat, postLiveEvent, sendGift, sendMessage as sendDirectMessage, setFollow, touchLiveHost, updateRoom,
   type LiveEvent, type LivePinStatus, type LiveRoom, type LiveRoomState, type LiveSticker, type LiveSeat, type LiveViewer, type MiniProfile,
   nameHtmlOf,
 } from '../../lib/api';
@@ -27,7 +27,7 @@ import { loadFollowing, useFollowingIds } from '../../lib/follows';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
-import { useKeyboardHeight } from '../../components/KeyboardInset';
+import { useKeyboardOverlap } from '../../components/KeyboardInset';
 import { GameInviteSheet, LiveGameStage } from '../games/LiveGame';
 import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '../../lib/games';
 import { NO_BEAUTY, levelsOf, toggleBeauty, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
@@ -168,11 +168,13 @@ function mergeEvents(fresh: LiveEvent[], prev: LiveEvent[]): LiveEvent[] {
 }
 
 const ChatRow = memo(function ChatRow({ m, p, mine }: { m: LiveEvent; p?: MiniProfile; mine: boolean }) {
+  const activity = m.kind === 'join' ? 'joined the live 👋' : m.kind === 'share' ? 'shared this live' : m.kind === 'like' ? 'liked the live ❤️' : m.kind === 'gift' ? `sent a gift ${m.payload} 🎁` : '';
+  const name = mine && m.kind === 'comment' ? 'you' : p?.display_name || p?.username || 'user';
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginVertical: 4 }}>
       <Avatar p={p} size={24} />
-      <View style={[s.chatName, mine && { backgroundColor: OR }]}><Text style={[s.chatNameT, mine && { color: '#000' }]}>{mine ? 'you' : p?.display_name || p?.username || 'user'}</Text></View><VipTag id={m.user_id} />
-      <View style={{ flex: 1 }}><RichTextView html={m.payload} style={s.chatT} /></View>
+      <View style={[s.chatName, mine && m.kind === 'comment' && { backgroundColor: OR }]}><Text style={[s.chatNameT, mine && m.kind === 'comment' && { color: '#000' }]}>{name}</Text></View><VipTag id={m.user_id} />
+      <View style={{ flex: 1 }}>{m.kind === 'comment' ? <RichTextView html={m.payload} style={s.chatT} /> : <Text style={s.chatT}>{activity}</Text>}</View>
     </View>
   );
 });
@@ -304,7 +306,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const [seats, setSeats] = useState<LiveSeat[]>([]);
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [viewers, setViewers] = useState<LiveViewer[]>([]);
-  const [gifts, setGifts] = useState<{ sender_id: string; recipient_id: string; gift: string; coins: number; qty: number }[]>([]);
+  const [gifts, setGifts] = useState<{ id: number; created_at: string; sender_id: string; recipient_id: string; gift: string; coins: number; qty: number }[]>([]);
   const [people, setPeople] = useState<Record<string, MiniProfile>>({});
   const [followers, setFollowers] = useState(0);
   const followSet = useFollowingIds();
@@ -338,7 +340,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const [moveFrom, setMoveFrom] = useState<number | null>(null);
   const [giftFx, setGiftFx] = useState<{ idx: number; key: number } | null>(null);
   // Keyboard height (Android edge-to-edge + mobile web): the comment box sits right on top of the keyboard.
-  const kbd = useKeyboardHeight();
+  const kbd = useKeyboardOverlap();
   const seenInvite = useRef<number>(0);
   const startedAt = useRef(new Date(room.created_at).getTime());
 
@@ -389,7 +391,8 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     void (async () => {
       const id = await myId(); if (!alive) return; setMe(id); meRef.current = id;
       if (id === room.host_id) await initSeats(room.id).catch(() => undefined);
-      await heartbeatViewer(room.id).catch(() => undefined);
+      const live = await heartbeatViewer(room.id).catch(() => true);
+      if (live && id !== room.host_id) void postLiveEvent(room.id, 'join', '').catch(() => undefined);
       const p = await fetchProfile(room.host_id).catch(() => null);
       if (p) setFollowers(p.followers_count ?? 0);
       await loadFollowing(true).catch(() => undefined);
@@ -428,7 +431,10 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
 
   useActiveInterval(() => {
     void heartbeatViewer(room.id).then((ok) => { if (!ok) kicked(); }).catch(() => undefined);
+    if (isHost) void touchLiveHost(room.id);
   }, LIVE_HEARTBEAT_MS);
+  // Host heartbeat: a killed app / dead battery stops it, so the live drops out of the live list right away.
+  useEffect(() => { if (isHost) void touchLiveHost(room.id); }, [isHost, room.id]);
   useActiveInterval(() => void refresh().catch(() => undefined), LIVE_FALLBACK_MS);
 
   const count = Math.max(viewers.length, 1);
@@ -485,7 +491,15 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   }, [serverLikes]);
   const likes = serverLikes + localLikes;
   // Newest first: the chat list is inverted, so the latest message always sits at the bottom.
-  const messages = useMemo(() => events.filter((e) => e.kind === 'comment').slice(0, 40), [events]);
+  // Everyone sees the same feed: comments + join / share / like / gift activity (likes are shown once per user).
+  const messages = useMemo(() => {
+    const act = events.filter((e) => e.kind === 'comment' || e.kind === 'join' || e.kind === 'share');
+    const seenLike = new Set<string>();
+    const likes: LiveEvent[] = [...events].filter((e) => e.kind === 'like').sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .filter((e) => (seenLike.has(e.user_id) ? false : (seenLike.add(e.user_id), true))).slice(0, 8);
+    const giftRows: LiveEvent[] = gifts.slice(-20).map((g) => ({ id: -g.id, user_id: g.sender_id, kind: 'gift', payload: `${giftById(g.gift)?.name ?? 'Gift'} ×${g.qty}`, created_at: g.created_at }));
+    return [...act, ...likes, ...giftRows].sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b.id - a.id)).slice(0, 60);
+  }, [events, gifts]);
   const received = useMemo(() => gifts.reduce<Record<string, number>>((m, g) => ({ ...m, [g.recipient_id]: (m[g.recipient_id] ?? 0) + Number(g.coins) }), {}), [gifts]);
   const giftsBy = useMemo(() => gifts.reduce<Record<string, number>>((m, g) => ({ ...m, [g.sender_id]: (m[g.sender_id] ?? 0) + Number(g.coins) }), {}), [gifts]);
   const [giftBanner, setGiftBanner] = useState<string | null>(null);
@@ -625,6 +639,17 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) });
     void finishLive(room.id, Math.max(state?.peak_viewers ?? 0, count));
   };
+  // Host app sent to the background (home, app switch, incoming call): if it does not come back quickly the live ends cleanly.
+  const endLiveRef = useRef(endLive); endLiveRef.current = endLive;
+  useEffect(() => {
+    if (!isHost || summary) return undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') { if (timer) { clearTimeout(timer); timer = null; } return; }
+      if (st === 'background' && !timer) timer = setTimeout(() => { timer = null; endLiveRef.current(); }, 5000);
+    });
+    return () => { sub.remove(); if (timer) clearTimeout(timer); };
+  }, [isHost, summary]);
   // Viewer side "live ended", from every source: Realtime broadcast from the host app (this hook), LiveKit data message /
   // room deleted (lk.ended), DB row ended (state), or the host gone from the LiveKit room for HOST_GONE_MS.
   const endNow = useCallback(() => setSummary((x) => x ?? { secs: Math.round((Date.now() - startedAt.current) / 1000) }), []);
@@ -697,7 +722,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         style={[s.seat, { overflow: 'hidden' }, o.tall ? { flex: 1 } : { aspectRatio: 1 }, x.user_id ? s.seatOn : s.seatEmpty, moveFrom === idx && { borderColor: '#34D399', borderWidth: 2 }]}>
         {x.user_id ? (
           <>
-            {mode === 'video' && !x.cam_off ? <LiveVideo track={videoOf(x.user_id)} mirror={isMe} /> : null}
+            {mode === 'video' && !x.cam_off ? <LiveVideo track={videoOf(x.user_id)} mirror={isMe && lk.facing === 'user'} /> : null}
             <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
             <View testID={`seat-gifts-${idx}`} style={[s.pill, { position: 'absolute', right: 4, top: idx === 0 ? 20 : 4, zIndex: 5 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
@@ -907,7 +932,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
           <Image source={bgSource(bgKey)} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />
         </View>
       )}
-      {mode === 'video' && !seated && !inGame && videoOf(room.host_id) ? <LiveVideo track={videoOf(room.host_id)} mirror={isHost} />
+      {mode === 'video' && !seated && !inGame && videoOf(room.host_id) ? <LiveVideo track={videoOf(room.host_id)} mirror={isHost && lk.facing === 'user'} />
         : room.cover_url && mode === 'video' && !seated && !isHost ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike} />
@@ -1064,6 +1089,11 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
                 <Toggle label="Auto-accept guest requests" on={state.auto_accept} onPress={() => setRoom({ auto_accept: !state.auto_accept })} />
                 {!seated && <Toggle label="Guest seats on both sides" on={state.fs_split} onPress={() => setRoom({ fs_split: !state.fs_split })} />}
                 <Toggle label="Pause live (break cover, audio muted)" on={paused} onPress={() => setRoom({ paused: !paused }, paused ? 'Live resumed' : 'Live paused — audio muted')} />
+                {mode === 'video' && (isHost || (onSeat && camOn)) && (
+                  <Pressable accessibilityLabel="Flip camera" onPress={() => void lk.flipCamera()} style={s.tog}>
+                    <Text style={s.togT}>Flip camera · {lk.facing === 'user' ? 'front' : 'back'}</Text><Icon name="rotateR" size={16} color="rgba(255,255,255,0.6)" />
+                  </Pressable>
+                )}
                 <Pressable onPress={() => void run(Promise.all(seats.filter((q) => q.idx > 0 && q.user_id).map((q) => patchSeat(room.id, q.idx, { muted: true }))), 'All guests muted')} style={s.tog}>
                   <Text style={s.togT}>Mute all guests</Text><Icon name="micOff" size={16} color="rgba(255,255,255,0.6)" />
                 </Pressable>
@@ -1090,7 +1120,14 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
                     );
                   })}
                 </ScrollView>
-                <Pressable disabled={!picked.length} onPress={() => { const n = picked.length; void run(Promise.all(picked.map((u) => postLiveEvent(room.id, 'share', u))), `Live shared with ${n} friend(s)`); setPicked([]); setPanel(null); }} style={[s.btn, { flex: 0, height: 40, backgroundColor: OR, opacity: picked.length ? 1 : 0.4 }]}>
+                <Pressable disabled={!picked.length} onPress={() => {
+                  const n = picked.length;
+                  const link = `https://beetook.app/live/${room.id}`;
+                  const head = `${hostName} is live${room.title ? `: ${room.title}` : ''}`;
+                  const body = `${head}\n${link}${room.cover_url ? `\n${room.cover_url}` : ''}`;
+                  void run(Promise.all([...picked.map((u) => sendDirectMessage(u, body)), ...picked.map((u) => postLiveEvent(room.id, 'share', u))]), `Live shared with ${n} friend(s)`);
+                  setPicked([]); setPanel(null);
+                }} style={[s.btn, { flex: 0, height: 40, backgroundColor: OR, opacity: picked.length ? 1 : 0.4 }]}>
                   <Text style={[s.btnW, { color: '#000' }]}>Send {picked.length ? `(${picked.length})` : ''}</Text>
                 </Pressable>
               </View>
