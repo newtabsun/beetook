@@ -28,6 +28,7 @@ import { ProfileMenuPage, type MenuSheet } from './src/features/profile/ProfileM
 import { GroupsScreen } from './src/features/social/GroupsScreen';
 import { MarketScreen } from './src/features/social/MarketScreen';
 import { UserProfileScreen } from './src/features/profile/UserProfileScreen';
+import { AiHostPage } from './src/features/aiHost/AiHostPage';
 import { AuthScreen, useSession } from './src/features/auth/AuthScreen';
 import { GUEST_PROMPT, requireSignIn, setGuest, setSignInPrompt, useIsGuest, wantSignUp } from './src/lib/guest';
 import { showConfirm } from './src/components/DialogHost';
@@ -60,7 +61,7 @@ function Toast({ label, onDone }: { label: string; onDone: () => void }) {
 function Main({ userId }: { userId: string }) {
   const [tab, setTab] = useState<Tab>('home');
   const [notesOpen, setNotesOpen] = useState(false);
-  const [sub, setSub] = useState<null | 'wallet' | 'groups' | 'market' | 'auth' | MenuSheet>(null);
+  const [sub, setSub] = useState<null | 'wallet' | 'groups' | 'market' | 'auth' | 'aihost' | MenuSheet>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [feedKey, setFeedKey] = useState(0);
   const [viewUser, setViewUser] = useState<string | null>(null);
@@ -126,11 +127,12 @@ function Main({ userId }: { userId: string }) {
   else if (sub === 'market') body = <MarketScreen onBack={back} />;
   else if (sub === 'auth') body = <AuthScreen onBack={back} session={session} />;
   else if (sub === 'partners') body = <PartnerScreen onBack={back} onUser={(id) => { setSub(null); setViewUser(id); }} />;
+  else if (sub === 'aihost') body = <AiHostPage onBack={back} />;
   else if ((sub as string) === 'admin') body = <AdminScreen onBack={() => setSub('settings')} />;
   else if (sub) body = <ProfileMenuPage kind={sub} onBack={back} onNavigate={setSub} />;
   else if (notesOpen) body = <NotesScreen onBack={() => setNotesOpen(false)} />;
   else if (tab === 'home') body = <FeedScreen key={feedKey} visible={!createOpen} onUser={setViewUser} onSound={setSound} onDuet={startDuet} />;
-  else if (tab === 'live') body = <LiveScreen key={liveCreate} autoCreate={liveCreate > 0} onFull={setLiveFull} />;
+  else if (tab === 'live') body = <LiveScreen key={liveCreate} autoCreate={liveCreate > 0} onFull={setLiveFull} onOpenAiHost={() => setSub('aihost')} />;
   else if (tab === 'post') body = (
     <PostFlowScreen key={`${postMode}-${postKey}`} mode={postMode} initial={captured ?? undefined} drafts={posts.drafts} onPost={posts.publish} onDraft={posts.saveDraft} onDeleteDraft={posts.deleteDraft}
       onRetake={() => { setCaptured(null); setTab('home'); setCreateOpen(true); }}
@@ -164,12 +166,13 @@ function Main({ userId }: { userId: string }) {
 /** Guest: local browsing only (no session, no database rows). Feed, live covers, group list and market list. */
 function GuestMain() {
   const [tab, setTab] = useState<Tab>('home');
+  const [ai, setAi] = useState(false);
   const lock = () => { requireSignIn('action'); };
-  const body = tab === 'live' ? <LiveScreen /> : tab === 'inbox' ? <InboxScreen /> : <FeedScreen visible onUser={lock} onSound={lock} onDuet={lock} />;
+  const body = ai ? <AiHostPage onBack={() => setAi(false)} /> : tab === 'live' ? <LiveScreen onOpenAiHost={() => setAi(true)} /> : tab === 'inbox' ? <InboxScreen /> : <FeedScreen visible onUser={lock} onSound={lock} onDuet={lock} />;
   return (
     <>
       <View style={s.body}>{body}</View>
-      <BottomNav tab={tab} onTab={(t) => { if (t === 'post' || t === 'profile') { requireSignIn('tab'); return; } setTab(t); }} />
+      {!ai && <BottomNav tab={tab} onTab={(t) => { if (t === 'post' || t === 'profile') { requireSignIn('tab'); return; } setTab(t); }} />}
     </>
   );
 }

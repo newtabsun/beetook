@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Image } from '../../components/CachedImage';
 import { activeBanner, openLink } from '../../lib/admin';
 import { ActivityIndicator, Alert, FlatList, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { createLiveRoom, fetchLiveRooms, initSeats, subscribeTables, type LiveRoom } from '../../lib/api';
 import { liveAccess } from '../../lib/liveAccess';
 import { LiveAccessCard } from './LiveAccessCard';
@@ -156,7 +157,7 @@ function GoLive({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onCl
   );
 }
 
-export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFull?: (on: boolean) => void }) {
+export function LiveScreen({ autoCreate, onFull, onOpenAiHost }: { autoCreate?: boolean; onFull?: (on: boolean) => void; onOpenAiHost?: () => void }) {
   const [open, setOpen] = useState<LiveRoom | null>(null);
   const [rooms, setRooms] = useState<LiveRoom[] | null>(() => peek<LiveRoom[]>(LIVE_KEY) ?? null);
   const [err, setErr] = useState('');
@@ -249,11 +250,26 @@ export function LiveScreen({ autoCreate, onFull }: { autoCreate?: boolean; onFul
         <View style={s.empty}><Text style={[s.host, { fontSize: 14 }]}>{err || 'No live rooms found'}</Text><Text style={s.sub}>{q ? 'Try a different search.' : 'Tap Go Live to start one.'}</Text></View>
       )}
     </ScrollView>
+    {onOpenAiHost && (
+      <Pressable accessibilityLabel="Desu AI Host" testID="ai-host-fab" onPress={onOpenAiHost} style={s.aiFab}>
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none">
+          <Rect x={4} y={8} width={16} height={12} rx={4} stroke="#FFA500" strokeWidth={2} />
+          <Line x1={12} y1={4} x2={12} y2={8} stroke="#FFA500" strokeWidth={2} strokeLinecap="round" />
+          <Circle cx={12} cy={3.2} r={1.5} fill="#FFA500" />
+          <Circle cx={9} cy={13.5} r={1.4} fill="#FFA500" />
+          <Circle cx={15} cy={13.5} r={1.4} fill="#FFA500" />
+          <Path d="M9.5 17h5" stroke="#FFA500" strokeWidth={1.8} strokeLinecap="round" />
+          <Line x1={2.5} y1={13} x2={4} y2={13} stroke="#FFA500" strokeWidth={2} strokeLinecap="round" />
+          <Line x1={20} y1={13} x2={21.5} y2={13} stroke="#FFA500" strokeWidth={2} strokeLinecap="round" />
+        </Svg>
+      </Pressable>
+    )}
     </>
   );
 }
 
 const s = StyleSheet.create({
+  aiFab: { position: 'absolute', right: 16, bottom: 14, width: 52, height: 52, borderRadius: 26, backgroundColor: 'rgba(0,0,0,0.72)', borderWidth: 1.5, borderColor: 'rgba(255,165,0,0.7)', alignItems: 'center', justifyContent: 'center', elevation: 6 },
   fee: { position: 'absolute', top: 10, right: 10, color: '#000', backgroundColor: '#FFD700', fontWeight: '900', fontSize: 11, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99, overflow: 'hidden' },
   page: { flex: 1, backgroundColor: '#000' },
   pageHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16 },
