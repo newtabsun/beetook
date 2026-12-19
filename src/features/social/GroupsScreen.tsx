@@ -4,7 +4,7 @@ import { friendlyError } from '../../lib/errors';
 // realtime chat with photo + voice media, owner earnings and settings. Fees are charged server-side.
 import { VipAvatar, VipTag } from '../../components/Vip';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { setGroupFullscreen } from '../../lib/groupFullscreen';
 import { Image } from '../../components/CachedImage';
@@ -32,11 +32,11 @@ const MAX_VIDEO = 30 * 1024 * 1024;
 /** Full-screen viewer for shared photos/videos (no download controls). */
 function MediaViewer({ item, onClose }: { item: { kind: 'photo' | 'video'; uri: string } | null; onClose: () => void }) {
   return (
-    <Modal visible={!!item} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: '#000', justifyContent: 'center' }}>
-        {item?.kind === 'photo' && <Image source={{ uri: item.uri }} style={{ width: '100%', height: '100%' }} resizeMode="contain" />}
+    <Modal visible={!!item} animationType="fade" onRequestClose={onClose} statusBarTranslucent presentationStyle="fullScreen">
+      <View style={{ flex: 1, backgroundColor: '#000' }}>
+        {item?.kind === 'photo' && <Image source={{ uri: item.uri }} style={StyleSheet.absoluteFill} resizeMode="contain" />}
         {item?.kind === 'video' && <ViewerVideo uri={item.uri} />}
-        <Pressable accessibilityLabel="Close" onPress={onClose} hitSlop={10} style={{ position: 'absolute', top: 40, right: 20, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 20, padding: 8 }}><Icon name="x" size={22} color="#fff" /></Pressable>
+        <Pressable accessibilityLabel="Close" onPress={onClose} hitSlop={10} style={{ position: 'absolute', top: 44, right: 18, zIndex: 2, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 20, padding: 8 }}><Icon name="x" size={22} color="#fff" /></Pressable>
       </View>
     </Modal>
   );
@@ -136,35 +136,66 @@ function VoiceNote({ uri, mine }: { uri: string; mine: boolean }) {
   );
 }
 
-function VoiceRecorder({ onRecorded }: { onRecorded: (uri: string, secs: number) => void }) {
+/** Voice note button: hold to record, release to send; slide left cancels. */
+function VoiceSendButton({ disabled, sending, onSend, onError, onState }: {
+  disabled: boolean; sending: boolean;
+  onSend: (uri: string, secs: number) => void;
+  onError: (msg: string) => void;
+  onState: (s: { recording: boolean; secs: number; cancel: boolean }) => void;
+}) {
   const rec = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [recording, setRecording] = useState(false);
   const [secs, setSecs] = useState(0);
-  const [err, setErr] = useState('');
+  const [cancel, setCancel] = useState(false);
+  const active = useRef(false);
+  const cancelRef = useRef(false);
+  const secsRef = useRef(0);
+  const disabledRef = useRef(disabled); disabledRef.current = disabled;
+  const sendingRef = useRef(sending); sendingRef.current = sending;
+  useEffect(() => { onState({ recording, secs, cancel }); }, [recording, secs, cancel, onState]);
+  useEffect(() => () => { active.current = false; try { void rec.stop().catch(() => undefined); } catch { /* not recording */ } }, [rec]);
   useEffect(() => {
     if (!recording) return;
-    const t = setInterval(() => setSecs((x) => x + 1), 1000);
+    const t = setInterval(() => setSecs((x) => { secsRef.current = x + 1; return x + 1; }), 1000);
     return () => clearInterval(t);
   }, [recording]);
   const start = async () => {
+    if (disabledRef.current || sendingRef.current || active.current) return;
+    active.current = true;
     try {
       const p = await AudioModule.requestRecordingPermissionsAsync();
-      if (!p.granted) return setErr('Microphone permission denied');
+      if (!p.granted) { active.current = false; onError('Microphone permission denied'); return; }
       await AudioModule.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await rec.prepareToRecordAsync();
-      rec.record(); setSecs(0); setRecording(true); setErr('');
-    } catch { setErr('Voice recording is not supported on this device'); }
+      rec.record(); secsRef.current = 0; cancelRef.current = false; setSecs(0); setCancel(false); setRecording(true);
+    } catch { active.current = false; onError('Voice recording is not supported on this device'); }
   };
-  const stop = async () => {
-    await rec.stop(); setRecording(false);
-    if (rec.uri) onRecorded(rec.uri, secs);
+  const finish = async () => {
+    if (!active.current) return;
+    active.current = false;
+    setRecording(false);
+    try { await rec.stop(); } catch { return; }
+    const uri = rec.uri;
+    if (!cancelRef.current && uri) onSend(uri, secsRef.current);
   };
+  const startRef = useRef(start); startRef.current = start;
+  const finishRef = useRef(finish); finishRef.current = finish;
+  const pan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => !disabledRef.current && !sendingRef.current,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: () => { void startRef.current(); },
+    onPanResponderMove: (_e, g) => {
+      const c = g.dx < -70;
+      cancelRef.current = c;
+      setCancel((v) => (v === c ? v : c));
+    },
+    onPanResponderRelease: () => { void finishRef.current(); },
+    onPanResponderTerminate: () => { cancelRef.current = true; void finishRef.current(); },
+    onPanResponderTerminationRequest: () => false,
+  }), []);
   return (
-    <View>
-      <Pressable accessibilityLabel={recording ? 'Stop recording' : 'Record voice'} onPress={() => void (recording ? stop() : start())} style={recording ? s.recOn : s.iconBtn}>
-        {recording ? <><View style={s.stopSq} /><Text style={s.recT}>{String(Math.floor(secs / 60)).padStart(2, '0')}:{String(secs % 60).padStart(2, '0')}</Text></> : <Icon name="mic" size={16} />}
-      </Pressable>
-      {!!err && <Text style={[s.err, { position: 'absolute', bottom: 44, width: 200 }]}>{err}</Text>}
+    <View {...pan.panHandlers} accessibilityRole="button" accessibilityLabel="Hold to record voice note" style={[s.sendBtn, (disabled || sending) && { opacity: 0.5 }]}>
+      <Icon name="mic" size={18} color="#000" />
     </View>
   );
 }
@@ -201,6 +232,9 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
   const [replies, setReplies] = useState<GroupMessage[]>([]);
   const [replyDraft, setReplyDraft] = useState('');
   const [viewer, setViewer] = useState<{ kind: 'photo' | 'video'; uri: string } | null>(null);
+  const [attach, setAttach] = useState<{ kind: 'photo' | 'video'; uri: string } | null>(null);
+  const [attachMenu, setAttachMenu] = useState(false);
+  const [rec, setRec] = useState({ recording: false, secs: 0, cancel: false });
   const scroll = useRef<FlatList<GroupMessage>>(null);
   useEffect(() => { setGroupFullscreen(true); return () => setGroupFullscreen(false); }, []);
   const pickVideo = async () => {
@@ -208,7 +242,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
     if (r.canceled) return;
     const a = r.assets[0];
     if (a.fileSize && a.fileSize > MAX_VIDEO) { setErr('Video is larger than 30 MB'); return; }
-    void send('video', '', a.uri);
+    setAttach({ kind: 'video', uri: a.uri });
   };
 
   const loadMsgs = useCallback(() => fetchGroupMessages(group.id).then((l) => {
@@ -228,7 +262,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
     setSending(true); setErr('');
     try {
       const fee = await sendGroupMessage(group.id, kind, kind === 'text' ? body : body.trim(), media, replyTo);
-      if (kind === 'text') { if (replyTo) setReplyDraft(''); else setDraft(''); }
+      if (replyTo) setReplyDraft(''); else { setDraft(''); setAttach(null); }
       setNote(fee > 0 ? `${fee} coins charged for ${FEE_LABEL[feeKey(kind)].toLowerCase()}` : '');
       await loadMsgs(); loadEarn(); if (thread) await loadReplies(thread);
     } catch (e) {
@@ -236,6 +270,9 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
       setErr(/insufficient/i.test(m) ? `Not enough coins — ${FEE_LABEL[feeKey(kind)]} is ${feesOf(group)[feeKey(kind)]} coins` : friendlyError(e));
     } finally { setSending(false); }
   };
+  /** One message can carry text together with a photo or video (Telegram-style); without media it is a text message. */
+  const sendWith = () => { if (attach) void send(attach.kind, draft, attach.uri); else void send('text', draft); };
+  const hasText = richToPlain(draft).trim().length > 0;
 
   const react = async (m: GroupMessage, kind: 'like' | 'dislike') => {
     const prev = mine[m.id];
@@ -326,12 +363,23 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
                 <Text style={s.hint}>{isOwnerish ? 'You are an owner — your messages are free.' : `Text ${group.fee_text} · Photo ${group.fee_photo} · Voice ${group.fee_voice} coins`}</Text>
                 {!!note && <Text style={[s.hint, { color: A }]}>{note}</Text>}
                 {!!err && <Text style={s.err}>{err}</Text>}
-                <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 6 }}>
-                  <Pressable accessibilityLabel="Send photo" style={s.iconBtn} disabled={sending} onPress={async () => { const u = await pickImage(); if (u) void send('photo', '', u); }}><Icon name="image" size={16} /></Pressable>
-                  <Pressable accessibilityLabel="Send video" style={s.iconBtn} disabled={sending} onPress={() => void pickVideo()}><Icon name="video" size={16} /></Pressable>
-                  <VoiceRecorder onRecorded={(u, secs) => void send('voice', `Voice note · 0:${String(secs).padStart(2, '0')}`, u)} />
-                  <View style={{ flex: 1 }}><RichTextInput multiline label="Message group" value={draft} onChange={setDraft} placeholder="Message group…" sending={sending} onSend={() => void send('text', draft)} /></View>
+                <View style={s.compRow}>
+                  <Pressable accessibilityLabel="Attach photo or video" style={s.attachBtn} disabled={sending} onPress={() => setAttachMenu(true)}><Icon name="image" size={22} color={A} /></Pressable>
+                  <View style={{ flex: 1 }}><RichTextInput multiline label="Message group" value={draft} onChange={setDraft} placeholder="Message group…" sending={sending} /></View>
+                  {hasText || attach
+                    ? <Pressable accessibilityLabel="Send message" style={[s.sendBtn, sending && { opacity: 0.5 }]} disabled={sending} onPress={sendWith}><Icon name="send" size={18} color="#000" /></Pressable>
+                    : <VoiceSendButton sending={sending} disabled={sending} onSend={(u, secs) => void send('voice', `Voice note · 0:${String(secs).padStart(2, '0')}`, u)} onError={setErr} onState={setRec} />}
                 </View>
+                {rec.recording && <Text style={[s.recBanner, rec.cancel && { color: '#FF6B6B' }]}>{rec.cancel ? 'Release to cancel' : `● Recording ${String(Math.floor(rec.secs / 60)).padStart(2, '0')}:${String(rec.secs % 60).padStart(2, '0')} · slide left to cancel`}</Text>}
+                {!!attach && (
+                  <View style={s.attachRow}>
+                    {attach.kind === 'photo'
+                      ? <Image source={{ uri: attach.uri }} style={s.attachThumb} />
+                      : <View style={[s.attachThumb, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' }]}><Icon name="video" size={20} color={A} /></View>}
+                    <Text style={s.attachName}>{attach.kind === 'photo' ? 'Photo attached' : 'Video attached'}</Text>
+                    <Pressable accessibilityLabel="Remove attachment" hitSlop={8} onPress={() => setAttach(null)} style={s.attachX}><Icon name="x" size={14} color="#fff" /></Pressable>
+                  </View>
+                )}
               </>
             )}
           </View>
@@ -361,6 +409,23 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
             </View>
           ))}
         </ScrollView>
+      )}
+
+      {attachMenu && (
+        <Pressable style={s.overlay} onPress={() => setAttachMenu(false)}>
+          <Pressable style={s.attachSheet} onPress={() => undefined}>
+            <Text style={s.name}>Send media</Text>
+            <Pressable accessibilityLabel="Choose photo" style={s.attachOpt} onPress={() => { setAttachMenu(false); void pickImage().then((u) => { if (u) setAttach({ kind: 'photo', uri: u }); }); }}>
+              <View style={s.attachOptIc}><Icon name="image" size={18} color={A} /></View>
+              <Text style={s.attachOptT}>Photo</Text>
+            </Pressable>
+            <Pressable accessibilityLabel="Choose video" style={s.attachOpt} onPress={() => { setAttachMenu(false); void pickVideo(); }}>
+              <View style={s.attachOptIc}><Icon name="video" size={18} color={A} /></View>
+              <Text style={s.attachOptT}>Video</Text>
+            </Pressable>
+            <Pressable style={[s.outline, { alignItems: 'center', marginTop: 8 }]} onPress={() => setAttachMenu(false)}><Text style={s.outlineT}>Cancel</Text></Pressable>
+          </Pressable>
+        </Pressable>
       )}
 
       {menuFor && (
@@ -636,6 +701,17 @@ export const s = StyleSheet.create({
   voice: { flexDirection: 'row', alignItems: 'center', gap: 8, width: 180, paddingVertical: 4 },
   wave: { flex: 1, height: 4, borderRadius: 2 },
   composer: { borderTopWidth: 1, borderColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 16, paddingVertical: 10 },
+  compRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 6 },
+  attachBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
+  recBanner: { color: A, fontSize: 12, fontWeight: '800', marginTop: 8, paddingLeft: 4 },
+  attachRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, padding: 8, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.06)' },
+  attachThumb: { width: 44, height: 44, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.1)' },
+  attachName: { flex: 1, color: '#fff', fontSize: 13, fontWeight: '700' },
+  attachX: { width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' },
+  attachSheet: { backgroundColor: '#161616', borderRadius: 16, padding: 18 },
+  attachOpt: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
+  attachOptIc: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,165,0,0.15)', alignItems: 'center', justifyContent: 'center' },
+  attachOptT: { color: '#fff', fontSize: 15, fontWeight: '800' },
   iconBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
   recOn: { height: 40, borderRadius: 20, backgroundColor: '#FF3B30', paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 },
   stopSq: { width: 10, height: 10, backgroundColor: '#fff', borderRadius: 2 },

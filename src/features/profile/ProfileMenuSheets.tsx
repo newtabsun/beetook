@@ -603,12 +603,6 @@ function FollowPage({ onBack }: { onBack: () => void }) {
 
 // ---------------- Creator Rewards ----------------
 type Period = 'today' | 'week' | 'month';
-const PERIOD_START = (p: Period, now = new Date()) => {
-  const d = new Date(now); d.setHours(0, 0, 0, 0);
-  if (p === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // Monday
-  if (p === 'month') d.setDate(1);
-  return d.getTime();
-};
 
 function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
   const [ov, setOv] = useState<CreatorOverview | null>(null);
@@ -622,14 +616,10 @@ function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
     try {
       await creatorRewardsSet(on);
       await load();
-      notify(on ? 'Creator Rewards ON' : 'Creator Rewards OFF', on ? 'New likes on your videos now count toward coins.' : 'Likes while OFF are not counted.');
+      notify(on ? 'Creator Rewards ON' : 'Creator Rewards OFF', on ? 'Engagement on your videos now counts toward coins.' : 'Engagement while OFF is not counted.');
     } catch (e) { err(e); } finally { setBusy(false); }
   };
-  if (!ov) return <Page title="Creator Rewards" onBack={onBack}><ActivityIndicator color={O} style={{ marginTop: 32 }} /></Page>;
-  const start = PERIOD_START(period);
-  const inPeriod = ov.recent.filter((r) => new Date(r.created_at).getTime() >= start);
-  const rewards = inPeriod.length;
-  const likes = inPeriod.reduce((n, r) => n + r.likes, 0);
+  if (!ov) return <Page title="Bee Took Creator Rewards Program" onBack={onBack}><ActivityIndicator color={O} style={{ marginTop: 32 }} /></Page>;
   const earned = period === 'today' ? ov.income.today : period === 'week' ? ov.income.week : ov.income.month;
   const checks: [string, boolean, string][] = [
     ['Followers', ov.followers_ok, `${formatCoins(ov.followers)} / 10,000`],
@@ -637,75 +627,66 @@ function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
     ['Partner level', ov.partner_ok, `L${ov.partner_level} · needs L2`],
   ];
   return (
-    <Page title="Creator Rewards" onBack={onBack}>
-      <View style={{ borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,165,0,0.35)', backgroundColor: '#1A1205', padding: 18 }}>
+    <Page title="Bee Took Creator Rewards Program" onBack={onBack}>
+      <View style={s.crHero}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: 'rgba(255,165,0,0.18)', alignItems: 'center', justifyContent: 'center' }}><Icon name="coin" size={24} color={O} /></View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: '#fff', fontSize: 18, fontWeight: '800' }}>Engagement income</Text>
-            <Text style={u.hint}>100 likes on a video = 30 coins</Text>
+          <View style={s.crIco}><Icon name="coin" size={24} color={O} /></View>
+          <View style={{ flex: 1, paddingRight: 6 }}>
+            <Text style={s.crHeroT}>Engagement income</Text>
+            <Text style={[u.hint, { marginTop: 2 }]}>Earn from views, likes, comments and more</Text>
           </View>
-          <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99, backgroundColor: ov.enabled ? 'rgba(52,211,153,0.18)' : 'rgba(255,255,255,0.08)' }}>
-            <Text style={{ color: ov.enabled ? '#34D399' : 'rgba(255,255,255,0.6)', fontSize: 11, fontWeight: '800' }}>{ov.enabled ? 'ON' : 'OFF'}</Text>
+          <View style={[s.crBadge, ov.enabled && { backgroundColor: 'rgba(52,211,153,0.18)' }]}>
+            <Text style={[s.crBadgeT, ov.enabled && { color: '#34D399' }]}>{ov.enabled ? 'ON' : 'OFF'}</Text>
           </View>
         </View>
         <Pressable accessibilityLabel="Toggle Creator Rewards" accessibilityRole="switch" accessibilityState={{ checked: ov.enabled, disabled: !ov.eligible }}
-          disabled={busy || !ov.eligible} onPress={() => void toggle(!ov.enabled)}
-          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', opacity: ov.eligible ? 1 : 0.5 }}>
-          <View style={{ flex: 1, paddingRight: 10 }}>
-            <Text style={{ color: '#fff', fontSize: 14, fontWeight: '800' }}>Creator Rewards {ov.enabled ? 'is ON' : 'is OFF'}</Text>
-            <Text style={u.hint}>{ov.eligible ? (ov.enabled ? 'Likes you receive now count toward coins.' : 'Turn on to start earning from likes.') : 'Meet all requirements below to turn it on.'}</Text>
+          disabled={busy || !ov.eligible} onPress={() => void toggle(!ov.enabled)} style={[s.crToggle, !ov.eligible && { opacity: 0.5 }]}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <Text style={s.crToggleT}>Creator Rewards {ov.enabled ? 'is ON' : 'is OFF'}</Text>
+            <Text style={[u.hint, { marginTop: 2, lineHeight: 16 }]}>{ov.eligible ? (ov.enabled ? 'Engagement you receive now counts toward coins.' : 'Turn on to start earning from engagement.') : 'Meet all requirements below to turn it on.'}</Text>
           </View>
           {busy ? <ActivityIndicator color={O} /> : <Toggle on={ov.enabled} />}
         </Pressable>
-        <Text style={{ color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 17, marginTop: 10 }}>
-          Only likes received while Creator Rewards is ON are counted. Videos with fewer than 100 likes earn nothing. Coins are added to your main Earnings balance.
-        </Text>
+        <Text style={s.crNote}>Engagement received while Creator Rewards is ON counts toward your rewards. Coins are added to your main Earnings balance.</Text>
       </View>
 
       <Group icon="shield" title="Eligibility">
         {checks.map(([label, ok, value], i) => (
           <View key={label} style={[u.row, i < checks.length - 1 && u.div]}>
-            <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: ok ? 'rgba(52,211,153,0.2)' : 'rgba(255,59,48,0.18)' }}>
+            <View style={[s.crCheck, { backgroundColor: ok ? 'rgba(52,211,153,0.2)' : 'rgba(255,59,48,0.18)' }]}>
               <Icon name={ok ? 'check' : 'x'} size={12} color={ok ? '#34D399' : '#FF6B5E'} />
             </View>
-            <View style={{ flex: 1 }}><Text style={u.rowT}>{label}</Text><Text style={u.hint}>{value}</Text></View>
-            <Text style={{ color: ok ? '#34D399' : 'rgba(255,255,255,0.45)', fontSize: 12, fontWeight: '800' }}>{ok ? 'Met' : 'Not yet'}</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={u.rowT}>{label}</Text>
+              <Text style={u.hint}>{value}</Text>
+            </View>
+            <Text style={[s.crMet, { color: ok ? '#34D399' : 'rgba(255,255,255,0.45)' }]}>{ok ? 'Met' : 'Not yet'}</Text>
           </View>
         ))}
       </Group>
 
       <Group icon="trending" title="Income report">
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', paddingVertical: 4 }}>
-          <View><Text style={u.hint}>Total earned</Text><Text style={{ color: '#fff', fontSize: 28, fontWeight: '800' }}>{formatCoins(ov.income.total)} 🪙</Text></View>
-          <Text style={[u.hint, { maxWidth: 150, textAlign: 'right' }]}>Added to your main Earnings balance</Text>
-        </View>
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-          {([['today', 'Today'], ['week', 'This week'], ['month', 'This month']] as const).map(([k, l]) => (
-            <Pressable key={k} accessibilityLabel={`${l} analytics`} onPress={() => setPeriod(k)} style={{ flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: 10, backgroundColor: period === k ? O : '#1C1C1E' }}>
-              <Text style={{ color: period === k ? '#000' : '#fff', fontSize: 12, fontWeight: '800' }}>{l}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <View style={[s.cards, { marginTop: 10 }]}>
-          <View style={s.card}><Icon name="coin" size={16} color={O} /><Text style={s.cardV}>{formatCoins(earned)}</Text><Text style={u.hint}>Coins earned</Text></View>
-          <View style={s.card}><Icon name="heart" size={16} color={O} /><Text style={s.cardV}>{formatCoins(likes)}</Text><Text style={u.hint}>Likes counted</Text></View>
-          <View style={s.card}><Icon name="gift" size={16} color={O} /><Text style={s.cardV}>{formatCoins(rewards)}</Text><Text style={u.hint}>100-like rewards</Text></View>
-          <View style={s.card}><Icon name="clock" size={16} color={O} /><Text style={s.cardV}>{formatCoins(ov.pending_likes)}</Text><Text style={u.hint}>Likes toward next reward</Text></View>
-        </View>
-      </Group>
-
-      <Group icon="heart" title="Recent rewards">
-        {ov.recent.length === 0 ? <Text style={u.sub}>No rewards yet. Keep posting videos — every 100 likes gives 30 coins.</Text> : ov.recent.map((r) => (
-          <View key={r.id} style={[u.row, { paddingHorizontal: 0 }]}>
-            <View style={s.av}><Icon name="heart" size={16} color={O} /></View>
-            <View style={{ flex: 1 }}>
-              <Text style={u.rowT}>{r.likes} likes on your video</Text>
-              <Text style={u.hint}>{new Date(r.created_at).toLocaleString()} · video {r.post_id.slice(0, 8)}</Text>
+        <View style={{ padding: 14 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
+            <View style={{ flexShrink: 1 }}>
+              <Text style={u.hint}>Total earned</Text>
+              <Text style={s.crTotal}>{formatCoins(ov.income.total)} 🪙</Text>
             </View>
-            <Text style={{ color: '#FFD700', fontSize: 13, fontWeight: '800' }}>+{formatCoins(r.coins)} 🪙</Text>
+            <Text style={[u.hint, { maxWidth: 140, textAlign: 'right', lineHeight: 16 }]}>Added to your main Earnings balance</Text>
           </View>
-        ))}
+          <View style={s.crTabs}>
+            {([['today', 'Today'], ['week', 'This week'], ['month', 'This month']] as const).map(([k, l]) => (
+              <Pressable key={k} accessibilityLabel={`${l} analytics`} onPress={() => setPeriod(k)} style={[s.crTab, period === k && { backgroundColor: O }]}>
+                <Text style={[s.crTabT, period === k && { color: '#000' }]}>{l}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+            <View style={s.crStat}><Icon name="coin" size={16} color={O} /><Text style={s.crStatV}>{formatCoins(earned)}</Text><Text style={u.hint}>Coins earned</Text></View>
+            <View style={s.crStat}><Icon name="trending" size={16} color={O} /><Text style={s.crStatV}>{formatCoins(ov.income.total)}</Text><Text style={u.hint}>All-time earnings</Text></View>
+            <View style={s.crStat}><Icon name="clock" size={16} color={O} /><Text style={s.crStatV}>{formatCoins(ov.pending_likes)}</Text><Text style={u.hint}>Toward next reward</Text></View>
+          </View>
+        </View>
       </Group>
     </Page>
   );
@@ -757,4 +738,20 @@ const s = StyleSheet.create({
   rankRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', backgroundColor: 'rgba(255,255,255,0.05)', marginBottom: 8 },
   medal: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   vipB: { color: '#FFD700', fontSize: 10, fontWeight: '800' },
+  crHero: { borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,165,0,0.35)', backgroundColor: '#1A1205', padding: 18 },
+  crIco: { width: 46, height: 46, borderRadius: 14, backgroundColor: 'rgba(255,165,0,0.18)', alignItems: 'center', justifyContent: 'center' },
+  crHeroT: { color: '#fff', fontSize: 18, fontWeight: '800' },
+  crBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.08)' },
+  crBadgeT: { color: 'rgba(255,255,255,0.6)', fontSize: 11, fontWeight: '800' },
+  crToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)' },
+  crToggleT: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  crNote: { color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 17, marginTop: 12 },
+  crCheck: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  crMet: { fontSize: 12, fontWeight: '800' },
+  crTotal: { color: '#fff', fontSize: 28, fontWeight: '800', marginTop: 2 },
+  crTabs: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  crTab: { flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: 10, backgroundColor: '#1C1C1E' },
+  crTabT: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  crStat: { flex: 1, gap: 4, padding: 10, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.04)' },
+  crStatV: { color: '#fff', fontSize: 17, fontWeight: '800' },
 });

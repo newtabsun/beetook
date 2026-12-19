@@ -12,7 +12,7 @@ export function Page({ title, onBack, children, overlay }: { title: string; onBa
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>
         <View style={u.head}>
           <Pressable accessibilityLabel="Back" onPress={onBack} style={u.back}><Icon name="back" size={20} color="#fff" /></Pressable>
-          <Text style={u.h}>{title}</Text>
+          <Text style={[u.h, { flex: 1 }]}>{title}</Text>
         </View>
         {children}
       </ScrollView>
@@ -83,16 +83,16 @@ export function Btn({ label, onPress, busy, danger, icon }: { label: string; onP
     try { await onPress(); } catch { ok = false; }
     if (failN !== before) ok = false;
     if (!alive.current) return;
-    setRun(false); setRes(ok ? 'ok' : 'fail');
-    setTimeout(() => { if (alive.current) setRes(null); }, 1800);
+    setRun(false); setRes(ok ? null : 'fail');
+    if (!ok) setTimeout(() => { if (alive.current) setRes(null); }, 1800);
   };
   const spin = run || !!busy;
   const fg = danger ? '#fff' : '#000';
   return (
     <Pressable accessibilityLabel={label} disabled={spin} onPress={() => void press()}
-      style={[u.btn, danger && { backgroundColor: '#FF3B30' }, res === 'ok' && { backgroundColor: '#34C759' }, res === 'fail' && { backgroundColor: '#8E1B14' }, spin && { opacity: 0.6 }]}>
+      style={[u.btn, danger && { backgroundColor: '#FF3B30' }, res === 'fail' && { backgroundColor: '#8E1B14' }, spin && { opacity: 0.6 }]}>
       {spin ? <ActivityIndicator color={fg} size="small" /> : !!icon && <Icon name={icon} size={16} color={fg} />}
-      <Text style={[u.btnT, danger && { color: '#fff' }, res === 'fail' && { color: '#fff' }]}>{res === 'ok' ? '✓ Done' : res === 'fail' ? '✕ Failed' : label}</Text>
+      <Text style={[u.btnT, danger && { color: '#fff' }, res === 'fail' && { color: '#fff' }]}>{res === 'fail' ? '✕ Failed' : label}</Text>
     </Pressable>
   );
 }

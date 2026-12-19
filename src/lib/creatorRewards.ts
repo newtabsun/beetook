@@ -1,5 +1,5 @@
-// Creator Rewards: eligible creators switch it ON and earn 30 coins (Earnings balance) for every 100 likes
-// a video receives while it is ON. All rules live in the database (migration 055); this is only the typed client.
+// Creator Rewards: eligible creators switch it ON and earn coins (Earnings balance) from engagement
+// on their videos while it is ON. All rules live in the database (migration 055); this is only the typed client.
 import { supabase } from './supabase';
 
 export interface CreatorStatus {
