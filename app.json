@@ -3,11 +3,6 @@
     "name": "Bee Took",
     "slug": "beetook",
     "owner": "beetook1",
-    "extra": {
-      "eas": {
-        "projectId": "ab096acd-0d90-490c-9a8a-c74010d5167e"
-      }
-    },
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -110,6 +105,11 @@
       "image": "./assets/splash-blank.png",
       "resizeMode": "contain",
       "backgroundColor": "#000000"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "53f425fc-87a8-42e2-a351-7f10273ebbc6"
+      }
     }
   }
 }
