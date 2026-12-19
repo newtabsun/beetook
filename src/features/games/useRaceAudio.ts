@@ -1,11 +1,10 @@
 // Native (Android/iOS) engine sound with expo-audio. Web uses useRaceAudio.web.ts (Web Audio API).
-// Same layers, same mix rules (raceAudioConfig.ts). The audio session is forced to the loudspeaker
-// with no ducking (lib/audioMode.ts) and re-applied once the camera and mic have started, so the
-// live camera/mic can never pull the race sound down to call volume.
+// Same layers, same mix rules (raceAudioConfig.ts). Games always run inside a live, whose LiveKit audio session
+// (media stream, loudspeaker, mic open) owns the audio: the engine players only MIX into it. They never reconfigure
+// the session (that used to cut the players' voices, leaving only the engine sound) and stay below speech level.
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAudioPlayer } from 'expo-audio';
 import { useAppActive } from '../../lib/appActive';
-import { applyAudioMode } from '../../lib/audioMode';
 import { LAYERS, RACE_AUDIO, clamp01, loadOf, mixOf, revOf, voice, type CarTone } from './raceAudioConfig';
 
 export type { CarTone } from './raceAudioConfig';
@@ -47,9 +46,6 @@ export function useRaceAudio(cars: { 0: CarTone; 1: CarTone }, playing: boolean,
 
   useEffect(() => {
     if (!on) { stop(); return undefined; }
-    // Speaker route + no ducking now, and again after the camera/mic finished starting.
-    void applyAudioMode();
-    const again = setTimeout(() => void applyAudioMode(), 1500);
     cruise.forEach((c, sd) => {
       const h = high[sd];
       try {
@@ -78,7 +74,7 @@ export function useRaceAudio(cars: { 0: CarTone; 1: CarTone }, playing: boolean,
       }
     };
     raf = requestAnimationFrame(loop);
-    return () => { clearTimeout(again); cancelAnimationFrame(raf); stop(); };
+    return () => { cancelAnimationFrame(raf); stop(); };
   }, [on, stop, cruise, high]);
 
   return { rev: burst, stop };

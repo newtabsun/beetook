@@ -39,6 +39,12 @@ const HOST_GRACE_MS = 60_000;
 /** Disconnect of the previous live (switching lives): the next join waits for it, so two rooms never run at once. */
 let prevLeave: Promise<unknown> = Promise.resolve();
 
+export type Facing = 'user' | 'environment';
+/** Camera side picked on the Go Live screen: the live opens the same camera (no surprise flip at start). */
+let startFacing: Facing = 'user';
+export const setLiveStartFacing = (f: Facing) => { startFacing = f; };
+const beautyIsOn = (l: BeautyLevels) => l.smoothing > 0 || l.whitening > 0;
+
 // ~24 kbps speech Opus + DTX + RED; simulcast so viewers on weak links drop to a lower layer. maintain-framerate keeps motion
 // smooth (and latency low) by lowering resolution instead of frame rate when the link or CPU is short.
 const ROOM_OPTS = {
@@ -53,15 +59,24 @@ const ROOM_OPTS = {
   },
 };
 
-async function setAudioSession(on: boolean, publishing: boolean) {
+/** ONE audio configuration for every role (host, seated guest, viewer, game player). The old split (publishers in
+ *  "communication" = phone-call mode, viewers in "media") put hosts on the CALL volume (volume keys did not change what
+ *  they heard, earpiece routing) and re-routed audio whenever somebody took or left a seat, which sometimes left the host
+ *  unable to hear guests. Media stream + loudspeaker for everybody: the volume keys always change media volume, and the
+ *  WebRTC echo canceller (audioCaptureDefaults.echoCancellation) keeps a host from hearing himself back. */
+const LIVE_AUDIO = {
+  manageAudioFocus: true, audioMode: 'normal', audioFocusMode: 'gain', audioStreamType: 'music',
+  audioAttributesUsageType: 'media', audioAttributesContentType: 'speech', forceHandleAudioRouting: true,
+} as const;
+
+async function setAudioSession(on: boolean) {
   if (IS_WEB) return;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { AudioSession, AndroidAudioTypePresets } = require('@livekit/react-native') as typeof import('@livekit/react-native');
+  const { AudioSession } = require('@livekit/react-native') as typeof import('@livekit/react-native');
   try {
     if (!on) { await AudioSession.stopAudioSession(); return; }
-    // Publishers need the platform echo canceller (communication mode); pure viewers use the loud media stream.
     await AudioSession.configureAudio({
-      android: { preferredOutputList: ['bluetooth', 'headset', 'speaker'], audioTypeOptions: publishing ? AndroidAudioTypePresets.communication : AndroidAudioTypePresets.media },
+      android: { preferredOutputList: ['bluetooth', 'headset', 'speaker'], audioTypeOptions: LIVE_AUDIO },
       ios: { defaultOutput: 'speaker' },
     });
     await AudioSession.startAudioSession();
@@ -81,6 +96,10 @@ export function useLiveKit(o: Opts) {
     return () => clearTimeout(t);
   }, [fgNow]);
   const beautyRef = useRef(beauty);
+  const [facing, setFacing] = useState<Facing>(startFacing);
+  const facingRef = useRef(facing);
+  /** Capture options for every camera open (preview, publish, restart): always the current side. */
+  const capture = useCallback(() => ({ ...ROOM_OPTS.videoCaptureDefaults, facingMode: facingRef.current }), []);
   const webBeauty = useRef<WebBeautyProcessor | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
   const [link, setLink] = useState<LiveLink>('connecting');
@@ -91,7 +110,18 @@ export function useLiveKit(o: Opts) {
   const [ended, setEnded] = useState(false);     // the host (or the server) closed the live
   const [dropped, setDropped] = useState(0);      // connection lost for another reason: the screen re-checks the DB state
   const [permRev, setPermRev] = useState(0);      // the server moved my publish permission (seat taken / left): publish state re-runs
-  const fxTracks = useRef(new WeakMap<object, boolean>()); // native beauty effect state per camera track
+  // Native beauty effect state per capture (MediaStreamTrack): a camera restart / flip creates a new one, which gets it again.
+  const fxTracks = useRef(new WeakMap<object, boolean>());
+  /** Native: puts the GPUPixel frame effect on (or takes it off) a camera track — the same filter as the Go Live preview. */
+  const fx = useCallback((track?: { mediaStreamTrack?: MediaStreamTrack } | null) => {
+    if (IS_WEB) return;
+    const mst = track?.mediaStreamTrack;
+    if (!mst) return;
+    const on = beautyIsOn(beautyRef.current);
+    if (fxTracks.current.get(mst) === on) return;
+    fxTracks.current.set(mst, on);
+    attachLiveBeauty(mst, on);
+  }, []);
   const [camStatus, setCamStatus] = useState<'off' | 'starting' | 'on' | 'error'>('off');
   const videoPaused = useRef(false);
   const listeners = useRef<Record<string, Set<DataCb>>>({});
@@ -106,7 +136,6 @@ export function useLiveKit(o: Opts) {
   // Join steps go to the native freeze report in development builds only (no state, no re-render, nothing in production).
   const log = useCallback((line: string) => { if (__DEV__) jsMark(line); }, []);
   const [hostHere, setHostHere] = useState(true); // the host is in the LiveKit room (viewers: false for long = live is over)
-  const audioMode = useRef<boolean | null>(null); // audio session role already configured (publisher / viewer)
   const retry = useCallback(() => { setError(''); setLink('connecting'); setAttempt((n) => n + 1); }, []);
 
   useEffect(() => {
@@ -171,19 +200,27 @@ export function useLiveKit(o: Opts) {
       void hasLivePermissions(true).then((ok) => log(`permissions camera+mic: ${ok ? 'granted' : 'MISSING'}`));
       if (pub.current && video && camOn && !previewRef.current) {
         void (async () => {
-          if (!(await hasLivePermissions(true))) { log('camera preview skipped: permission missing'); return; }
-          log('camera preview: opening…');
-          try {
-            const tr = await lim(createLocalVideoTrack(ROOM_OPTS.videoCaptureDefaults), 'Camera preview', 8000);
-            if (dead) { tr.stop(); return; }
-            previewRef.current = tr; setPreview(tr); setCamStatus('on');
-            log('camera preview ok');
-          } catch (e) { if (!dead) log(`camera preview FAILED: ${errText(e)}`); }
+          // Camera + mic were granted on the Go Live screen: no second permission check / dialog here (it used to skip the
+          // camera silently). The Go Live preview may still be closing the device, so a busy camera is retried briefly
+          // instead of publishing a black track.
+          for (let i = 0; i < 3 && !dead && !previewRef.current; i++) {
+            log(`camera preview: opening (try ${i + 1})…`);
+            try {
+              const tr = await lim(createLocalVideoTrack(capture()), 'Camera preview', 8000);
+              if (dead) { tr.stop(); return; }
+              previewRef.current = tr; fx(tr); setPreview(tr); setCamStatus('on');
+              log('camera preview ok');
+              return;
+            } catch (e) {
+              if (dead) return;
+              log(`camera preview FAILED: ${errText(e)}`);
+              await new Promise((res) => setTimeout(res, 700));
+            }
+          }
         })();
       }
       // Audio routing is best effort and must never hold up the join (a hanging native call used to stall here).
-      audioMode.current = pub.current;
-      await lim(setAudioSession(true, pub.current), 'Audio session', 4000).then(() => log('audio session ok'), (e) => log(`audio session: ${errText(e)}`));
+      await lim(setAudioSession(true), 'Audio session', 4000).then(() => log('audio session ok'), (e) => log(`audio session: ${errText(e)}`));
       if (dead) return;
       let step = 'Token';
       try {
@@ -217,7 +254,7 @@ export function useLiveKit(o: Opts) {
       if (pv && !r.localParticipant.getTrackPublication(Track.Source.Camera)) pv.stop(); // unpublished preview: release camera
       audioEls.forEach((e) => e.remove()); audioEls.clear();
       prevLeave = r.disconnect(true).catch(() => undefined); // stops mic + camera tracks and frees listeners
-      void setAudioSession(false, false); audioMode.current = null;
+      void setAudioSession(false);
     };
   }, [roomId, me, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -265,9 +302,8 @@ export function useLiveKit(o: Opts) {
   useEffect(() => {
     fxMark('syncPermissions');
     if (!room) return;
+    // The audio session is the same for every role, so a seat change never re-routes (or interrupts) the audio.
     void syncLivePermissions(roomId).catch(() => undefined);
-    // The join already configured the audio session for this role: only a real role change (seat taken / left) redoes it.
-    if (audioMode.current !== canPublish) { audioMode.current = canPublish; void setAudioSession(true, canPublish); }
   }, [room, roomId, canPublish]);
 
   // Web beauty: "None" publishes the raw camera (no processor at all); any level inserts the beauty processor into the
@@ -292,16 +328,10 @@ export function useLiveKit(o: Opts) {
     }).catch((e) => { console.warn('beauty processor', e); }); // beauty is optional: on failure the raw camera keeps publishing
   }, [room]);
   // Native: the GPUPixel frame processor is attached only while beauty is ON and fully removed when OFF (raw camera, zero cost).
+  // The preview track gets it too, so the very first frames (host's own view and the stream) already carry the filter.
   const applyNativeBeauty = useCallback(() => {
-    if (IS_WEB) return;
-    const track = room?.localParticipant.getTrackPublication(Track.Source.Camera)?.videoTrack;
-    const mst = track?.mediaStreamTrack;
-    if (!track || !mst) return;
-    const on = beautyRef.current.smoothing > 0 || beautyRef.current.whitening > 0;
-    if (fxTracks.current.get(track) === on) return;
-    fxTracks.current.set(track, on);
-    attachLiveBeauty(mst, on);
-  }, [room]);
+    fx(room?.localParticipant.getTrackPublication(Track.Source.Camera)?.videoTrack ?? previewRef.current);
+  }, [room, fx]);
   useEffect(() => {
     fxMark('beauty');
     beautyRef.current = beauty;
@@ -323,12 +353,7 @@ export function useLiveKit(o: Opts) {
     let cancelled = false;
     const pass = async () => {
       if (cancelled) return; // a newer pass is already queued
-      // Never trigger an Android permission dialog inside the room (it pauses the activity → black camera): check only.
-      if ((wantMic || wantCam) && !(await hasLivePermissions(wantCam))) {
-        if (!cancelled) { setCamStatus('error'); setError('Camera / microphone permission is off. Allow it in Settings, then start the live again.'); }
-        return;
-      }
-      if (cancelled) return;
+      // Permissions were granted before the live (Go Live screen / before taking a seat): no check or dialog here.
       const mic = lp.getTrackPublication(Track.Source.Microphone);
       try {
         if (!mic) { if (wantMic) { log('mic: publish'); await lim(lp.setMicrophoneEnabled(true), 'Microphone'); } }
@@ -342,7 +367,7 @@ export function useLiveKit(o: Opts) {
           if (wantCam) {
             if (!pv) setCamStatus('starting');
             log(pv ? 'camera: publish preview track' : 'camera: publish');
-            await lim((pv ? lp.publishTrack(pv, { source: Track.Source.Camera }) : lp.setCameraEnabled(true)) as Promise<unknown>, 'Camera');
+            await lim((pv ? lp.publishTrack(pv, { source: Track.Source.Camera }) : lp.setCameraEnabled(true, capture())) as Promise<unknown>, 'Camera');
           } else if (pv) { pv.stop(); previewRef.current = null; setPreview(null); } // never published: release the camera
         } else if (wantCam === cam.isMuted) { log(`camera: ${wantCam ? 'unmute' : 'mute'}`); await lim((wantCam ? cam.unmute() : cam.mute()) as Promise<unknown>, 'Camera'); }
         const now = lp.getTrackPublication(Track.Source.Camera);
@@ -385,8 +410,24 @@ export function useLiveKit(o: Opts) {
     return () => { listeners.current[topic]?.delete(cb); };
   }, []);
 
+  /** Front ↔ back camera during the live: the running capture is restarted in place (same publication, no republish, no
+   *  reconnect), then the beauty filter is put on the new capture. */
+  const flipping = useRef(false);
+  const flipCamera = useCallback(async () => {
+    const track = (roomRef.current?.localParticipant.getTrackPublication(Track.Source.Camera)?.videoTrack ?? previewRef.current) as LocalVideoTrack | null | undefined;
+    if (!track || flipping.current) return;
+    flipping.current = true;
+    const next: Facing = facingRef.current === 'user' ? 'environment' : 'user';
+    try {
+      await lim(track.restartTrack({ ...ROOM_OPTS.videoCaptureDefaults, facingMode: next }), 'Camera flip', 8000);
+      facingRef.current = next; startFacing = next; setFacing(next);
+      if (IS_WEB) applyWebBeauty(); else fx(track);
+      setRev((n) => n + 1);
+    } catch (e) { setError(`Camera: ${errText(e)}`); } finally { flipping.current = false; }
+  }, [applyWebBeauty, fx]);
+
   // Stable API object: only changes when its parts change (screens may safely list `lk` in effect deps).
   const count = useMemo(() => (room ? room.numParticipants : 0), [room, rev]); // eslint-disable-line react-hooks/exhaustive-deps
-  return useMemo(() => ({ room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus, retry, hostHere }),
-    [room, link, quality, speaking, videoOf, send, on, error, count, ended, dropped, camStatus, retry, hostHere]);
+  return useMemo(() => ({ room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus, retry, hostHere, facing, flipCamera }),
+    [room, link, quality, speaking, videoOf, send, on, error, count, ended, dropped, camStatus, retry, hostHere, facing, flipCamera]);
 }
