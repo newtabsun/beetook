@@ -2,12 +2,19 @@
 // Single server-side Gemini integration for Bee Took AI Host ("Desu" / "ደሱ").
 //
 // Required Supabase Secret:
-//   GEMINI_API_KEY   (set via: supabase secrets set GEMINI_API_KEY=your_key)
+//   GEMINI_API_KEY
 //
 // Deploy command:
 //   supabase functions deploy ai-host
+//
+// Per-user rules enforced here (never trusted to the client):
+//   - Identity comes from the signed-in Supabase user (Authorization JWT), or a guest device id.
+//   - Conversation history is stored per user in app_9e1318caf6_ai_host_messages.
+//   - Each user gets 5 AI replies per day (app_9e1318caf6_ai_host_usage via ai_host_consume RPC).
+//   - Any Gemini quota / rate-limit error is reported as exactly "daily limit exceeded".
 
 import { GoogleGenAI } from 'npm:@google/genai@^2.4.0';
+import { createClient } from 'npm:@supabase/supabase-js@2';
 
 type VoicePersona =
   | 'young_male'
@@ -48,15 +55,27 @@ interface RequestPayload {
     mimeType: string;
   } | null;
   includeAudio?: boolean;
+  /** True when `image` is a live capture of the user's shared screen. */
+  screenFrame?: boolean;
 }
+
+const P = 'app_9e1318caf6_';
+const DAILY_LIMIT = 5;
+const LIMIT_ERROR = 'daily limit exceeded';
+
+// Lowest / fastest models first; the next one is used automatically when a model is unavailable.
+const CHAT_MODELS = ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'];
+const TTS_MODELS = ['gemini-2.5-flash-preview-tts', 'gemini-3.8-flash-lite-tts'];
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers':
+    'authorization, x-client-info, apikey, content-type, x-device-id',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const apiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
+const env = (k: string) => (Deno.env.get(k) ?? '').trim();
+const apiKey = env('GEMINI_API_KEY');
 
 const ai = new GoogleGenAI({
   apiKey,
@@ -69,8 +88,9 @@ const audioAi = new GoogleGenAI({
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
-const DEFAULT_CHAT_MODEL = 'gemini-3.5-flash-lite';
-const DEFAULT_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+const admin = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {
+  auth: { persistSession: false },
+});
 
 const PERSONA_VOICES: Record<VoicePersona, { voice: string; style: string }> = {
   young_male: {
@@ -157,6 +177,7 @@ function buildSystemInstruction(
     '8. VIP Membership: 12,500 coins/month. Benefits: (1) Live access (0+ followers), (2) Create groups, (3) Colored text (comments, bio, anywhere), (4) Premium badge, (5) Profile ring.\n\n' +
     'Screenshot & Screen Help Rules:\n' +
     '- When an image/screenshot is attached, inspect all visible text, buttons, icons, error notices, wallet/coin figures, and Partner/VIP panels accurately without inventing unseen details.\n' +
+    '- When the user shares their screen live, you can see the attached screen frame. Read what is actually on it, say briefly what you see, and then guide the user step by step (which button to tap next). Ask for a fresh frame only if the image is blank or unreadable.\n' +
     '- When the user describes a Bee Took UI issue, error, stuck screen, wallet/gift problem, or asks you to look at their screen, set `needs_screen_help: true` and provide a short polite `screen_help_reason`, politely asking their explicit permission first (remind them briefly not to show passwords, OTP codes, or card details).\n\n' +
     'Voice Switching Rules:\n' +
     `- Current active voice persona: "${currentPersona}". Default is ALWAYS "young_male".\n` +
@@ -165,6 +186,52 @@ function buildSystemInstruction(
     'Safety Refusal Rules: STRICTLY refuse illegal/fraudulent requests (fake Partner transactions, commission/coin fraud, account hacking, OTP theft, scams, bypassing bans) politely and calmly.\n\n' +
     `${langRule}${returningRule}${userStatsLine}`
   );
+}
+
+function isQuotaError(err: unknown): boolean {
+  const anyErr = err as
+    | {
+        status?: number | string;
+        message?: string;
+        error?: { message?: string; status?: string; code?: number | string };
+      }
+    | null
+    | undefined;
+  const text = [
+    anyErr?.status,
+    anyErr?.message,
+    anyErr?.error?.message,
+    anyErr?.error?.status,
+    anyErr?.error?.code,
+  ]
+    .filter((v) => v !== undefined && v !== null && v !== '')
+    .join(' ');
+  const raw = text || String(err ?? '');
+  return /\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit|limit.?exceeded|daily.?limit/i.test(
+    raw
+  );
+}
+
+type InteractionParams = Record<string, unknown>;
+
+async function createInteraction(
+  client: GoogleGenAI,
+  models: string[],
+  params: InteractionParams
+) {
+  let lastErr: unknown;
+  for (const model of models) {
+    try {
+      return await (client.interactions.create as (p: InteractionParams) => Promise<any>)({
+        ...params,
+        model,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (isQuotaError(err)) throw err;
+    }
+  }
+  throw lastErr;
 }
 
 async function synthesizeWav(
@@ -179,8 +246,7 @@ async function synthesizeWav(
   const ttsLanguage =
     /[\u1200-\u137F]/.test(cleanText) || language === 'am' ? 'am-ET' : 'en-US';
 
-  const interaction = await audioAi.interactions.create({
-    model: DEFAULT_TTS_MODEL,
+  const interaction = await createInteraction(audioAi, TTS_MODELS, {
     input: [
       {
         type: 'text',
@@ -221,6 +287,87 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+const limitResponse = () =>
+  jsonResponse({ error: LIMIT_ERROR, code: 'DAILY_LIMIT' }, 429);
+
+/** Signed-in user id from the JWT, otherwise the guest device id sent by the app. */
+async function userKeyOf(req: Request): Promise<string> {
+  const token = (req.headers.get('Authorization') ?? '')
+    .replace(/^Bearer\s+/i, '')
+    .trim();
+  const anon = env('SUPABASE_ANON_KEY');
+  if (token && token !== anon) {
+    try {
+      const { data, error } = await admin.auth.getUser(token);
+      if (!error && data.user?.id) return `u:${data.user.id}`;
+    } catch {
+      // fall through to guest identity
+    }
+  }
+  const device = (req.headers.get('x-device-id') ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64);
+  return device ? `d:${device}` : '';
+}
+
+function ethiopiaDay(): string {
+  return new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** Consumes one of the user's 5 daily replies. Returns false when the daily limit is reached. */
+async function consumeDailyQuota(userKey: string): Promise<boolean> {
+  try {
+    const { data, error } = await admin.rpc(`${P}ai_host_consume`, {
+      p_user_key: userKey,
+      p_day: ethiopiaDay(),
+      p_limit: DAILY_LIMIT,
+    });
+    if (error) {
+      console.error('ai_host_consume failed', error.message);
+      return true;
+    }
+    return Number(data) > 0;
+  } catch (err) {
+    console.error('ai_host_consume threw', err);
+    return true;
+  }
+}
+
+async function loadHistory(userKey: string): Promise<IncomingHistoryItem[]> {
+  try {
+    const { data, error } = await admin
+      .from(`${P}ai_host_messages`)
+      .select('role, text')
+      .eq('user_key', userKey)
+      .order('id', { ascending: false })
+      .limit(10);
+    if (error || !Array.isArray(data)) return [];
+    return data
+      .filter((r) => r && (r.role === 'user' || r.role === 'assistant') && r.text)
+      .map((r) => ({ role: r.role, text: String(r.text) }))
+      .reverse();
+  } catch {
+    return [];
+  }
+}
+
+async function saveTurn(
+  userKey: string,
+  userText: string,
+  assistantText: string
+): Promise<void> {
+  try {
+    const rows: Array<Record<string, string>> = [];
+    if (userText.trim()) rows.push({ user_key: userKey, role: 'user', text: userText.trim() });
+    if (assistantText.trim())
+      rows.push({ user_key: userKey, role: 'assistant', text: assistantText.trim() });
+    if (rows.length) await admin.from(`${P}ai_host_messages`).insert(rows);
+  } catch (err) {
+    console.error('ai_host_messages insert failed', err);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: CORS_HEADERS });
@@ -242,10 +389,18 @@ Deno.serve(async (req: Request) => {
     const action = payload.action || 'chat';
     const language: Language = payload.language === 'en' ? 'en' : 'am';
     const currentPersona = normalizePersona(payload.voicePersona);
-    const hasHistory = Boolean(payload.hasHistory);
     const includeAudio = payload.includeAudio !== false;
+    const userKey = await userKeyOf(req);
 
-    // 1. Proactive opening greeting ONLY for brand-new users with no conversation history
+    if (!userKey) {
+      return jsonResponse({ error: 'Unable to identify the user.' }, 401);
+    }
+
+    // Server-owned per-user history — never mixed between users.
+    const priorHistory = await loadHistory(userKey);
+    const hasHistory = priorHistory.length > 0;
+
+    // 1. Proactive opening greeting ONLY for users with no conversation history
     if (action === 'greet') {
       if (hasHistory) {
         return jsonResponse({
@@ -256,9 +411,15 @@ Deno.serve(async (req: Request) => {
       }
       const greeting =
         'ሰላም ጤና ይስጥልኝ! እኔ ደሱ እባላለሁ፤ የቢ ቱክ ዲጂታል አስተናጋጅ እና የደንበኞች አገልግሎት ረዳት ነኝ። እባክዎ ምን እንድረዳዎት ይፈልጋሉ?';
-      const audio = includeAudio
-        ? await synthesizeWav(greeting, currentPersona, 'am')
-        : {};
+      let audio: { audioBase64?: string; audioMimeType?: string } = {};
+      if (includeAudio) {
+        try {
+          audio = await synthesizeWav(greeting, currentPersona, 'am');
+        } catch (err) {
+          if (isQuotaError(err)) return limitResponse();
+          // Greeting stays readable even when voice synthesis fails.
+        }
+      }
       return jsonResponse({
         replyText: greeting,
         voicePersona: currentPersona,
@@ -277,10 +438,19 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // 3. Chat or Voice Turn (text, screenshot image, or recorded voice audio)
-    const historyItems = Array.isArray(payload.history)
-      ? payload.history.slice(-10)
-      : [];
+    // 3. Chat or Voice Turn (text, screenshot image, shared screen frame, or recorded voice audio)
+    const userText = String(payload.text || '').trim();
+    const hasAudio = Boolean(payload.audio?.base64 && payload.audio?.mimeType);
+    const hasImage = Boolean(payload.image?.base64 && payload.image?.mimeType);
+    if (!userText && !hasAudio && !hasImage) {
+      return jsonResponse({ error: 'Message text, audio, or image is required.' }, 400);
+    }
+
+    // Daily reply limit: 5 per user per day (checked after input validation, before Gemini).
+    if (action === 'chat' || action === 'voice_turn') {
+      const allowed = await consumeDailyQuota(userKey);
+      if (!allowed) return limitResponse();
+    }
 
     const userContent: Array<Record<string, unknown>> = [];
 
@@ -300,29 +470,32 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const userText = String(payload.text || '').trim();
     if (userText) {
       userContent.push({ type: 'text', text: userText });
-    } else if (payload.audio?.base64 && payload.image?.base64) {
-      userContent.push({
-        type: 'text',
-        text: 'Listen to the user voice question and analyze the attached Bee Took screenshot carefully.',
-      });
-    } else if (payload.audio?.base64) {
+    }
+
+    if (payload.image?.base64) {
+      if (payload.screenFrame) {
+        userContent.push({
+          type: 'text',
+          text: 'The attached image is a live capture of the user\'s shared screen. Read what is on it accurately, then guide the user step by step.',
+        });
+      } else if (!userText && !hasAudio) {
+        userContent.push({
+          type: 'text',
+          text: 'Analyze this Bee Took screenshot or photo carefully and explain clearly what is shown and what to do next.',
+        });
+      }
+    }
+
+    if (hasAudio && !userText) {
       userContent.push({
         type: 'text',
         text: 'Transcribe the user voice message faithfully into `user_transcript` and reply naturally as Desu.',
       });
-    } else if (payload.image?.base64) {
-      userContent.push({
-        type: 'text',
-        text: 'Analyze this Bee Took screenshot or photo carefully and explain clearly what is shown and what to do next.',
-      });
-    } else {
-      return jsonResponse({ error: 'Message text, audio, or image is required.' }, 400);
     }
 
-    const inputSteps: Array<Record<string, unknown>> = historyItems.map((h) => ({
+    const inputSteps: Array<Record<string, unknown>> = priorHistory.map((h) => ({
       type: h.role === 'user' ? 'user_input' : 'model_output',
       content: [{ type: 'text', text: h.text }],
     }));
@@ -331,8 +504,7 @@ Deno.serve(async (req: Request) => {
       content: userContent,
     });
 
-    const interaction = await ai.interactions.create({
-      model: DEFAULT_CHAT_MODEL,
+    const interaction = await createInteraction(ai, CHAT_MODELS, {
       system_instruction: buildSystemInstruction(
         language,
         hasHistory,
@@ -340,6 +512,7 @@ Deno.serve(async (req: Request) => {
         currentPersona
       ),
       input: inputSteps,
+      generation_config: { temperature: 0.6, thinking_level: 'minimal' },
       response_format: {
         type: 'text',
         mime_type: 'application/json',
@@ -401,20 +574,30 @@ Deno.serve(async (req: Request) => {
 
     const nextPersona = normalizePersona(parsed.next_voice_persona || currentPersona);
     const replyText = (parsed.reply_text || '').trim();
-    const audio =
-      includeAudio && replyText
-        ? await synthesizeWav(replyText, nextPersona, language)
-        : {};
+    const transcript = (parsed.user_transcript || '').trim();
+    let audio: { audioBase64?: string; audioMimeType?: string } = {};
+    if (includeAudio && replyText) {
+      try {
+        audio = await synthesizeWav(replyText, nextPersona, language);
+      } catch (err) {
+        if (isQuotaError(err)) return limitResponse();
+        // Text reply is still returned when voice synthesis fails.
+      }
+    }
+
+    const historyUserText = userText || transcript;
+    await saveTurn(userKey, historyUserText, replyText);
 
     return jsonResponse({
       replyText,
-      userTranscript: (parsed.user_transcript || '').trim() || undefined,
+      userTranscript: transcript || undefined,
       voicePersona: nextPersona,
       needsScreenHelp: Boolean(parsed.needs_screen_help),
       screenHelpReason: (parsed.screen_help_reason || '').trim() || undefined,
       ...audio,
     });
   } catch (err) {
+    if (isQuotaError(err)) return limitResponse();
     const message =
       err instanceof Error ? err.message : 'Unable to reach AI Host service.';
     return jsonResponse({ error: message }, 500);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -23,6 +23,7 @@ import {
   ArrowLeftIcon,
   BookOpenIcon,
   CloseIcon,
+  HangupIcon,
   ImageIcon,
   KeyboardIcon,
   MicIcon,
@@ -41,6 +42,7 @@ import type {
 } from './types';
 
 const BG_IMAGE = require('./assets/desu-bg.jpg');
+const DEFAULT_IDLE_TIMEOUT_MS = 45_000;
 
 function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -54,12 +56,14 @@ function makeId() {
  * - onUser (optional): current signed-in Bee Took user stats/name.
  * - authToken (optional): Supabase session JWT passed to the ai-host Edge Function.
  * - onPickImage (optional): hook to pick a screenshot using Bee Took's existing picker.
- * - onStartScreenShare / onStopScreenShare (optional): native MediaProjection / LiveKit hook.
+ * - onStartScreenShare / onStopScreenShare (optional): native MediaProjection / browser getDisplayMedia.
+ * - captureScreenFrame (optional): grabs the latest shared screen frame for the next turn.
  */
 export const AiHostScreen: React.FC<AiHostScreenProps> = ({
   onBack,
   onUser = null,
   authToken = null,
+  deviceId = null,
   edgeFunctionUrl,
   initialLanguage = 'am',
   initialHistory = [],
@@ -67,6 +71,8 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
   onPickImage,
   onStartScreenShare,
   onStopScreenShare,
+  captureScreenFrame,
+  idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
 }) => {
   const [language, setLanguage] = useState<AiHostLanguage>(initialLanguage);
   const [voicePersona, setVoicePersona] = useState<VoicePersona>('young_male');
@@ -89,8 +95,11 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
   const greetedRef = useRef(false);
   const messagesRef = useRef<AiHostMessage[]>(initialHistory);
   messagesRef.current = messages;
+  const userActedRef = useRef(false);
+  const [activityTick, setActivityTick] = useState(0);
 
   const isAm = language === 'am';
+  const touchActivity = useCallback(() => setActivityTick((t) => t + 1), []);
 
   const {
     isRecording,
@@ -101,7 +110,10 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
     stopPlayback,
   } = useVoiceSession();
 
-  const clientOptions = { edgeFunctionUrl, authToken };
+  const clientOptions = useMemo(
+    () => ({ edgeFunctionUrl, authToken, deviceId }),
+    [edgeFunctionUrl, authToken, deviceId]
+  );
 
   const appendTurn = useCallback(
     (userText: string, assistantText: string, hasImage = false) => {
@@ -133,7 +145,7 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
     [onHistoryChange]
   );
 
-  // Proactive greeting ONLY for brand-new users with no prior conversation history
+  // Proactive greeting only for users with no prior conversation history (the server decides).
   useEffect(() => {
     if (greetedRef.current || messagesRef.current.length > 0) return;
     greetedRef.current = true;
@@ -152,8 +164,10 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
         if (res.audioBase64) {
           await playBase64Audio(res.audioBase64, res.audioMimeType);
         }
-      } catch {
-        // Silent fallback so user can immediately speak or type
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : '';
+        if (msg) setErrorText(msg);
       } finally {
         if (!cancelled) setIsThinking(false);
       }
@@ -174,9 +188,26 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
       image?: AiHostImageInput | null;
       audio?: { base64: string; mimeType: string } | null;
     }) => {
+      userActedRef.current = true;
+      touchActivity();
       stopPlayback();
       setErrorText(null);
       setIsThinking(true);
+
+      // While the user is sharing their screen, grab the current frame for Desu to look at.
+      let turnImage = params.image ?? null;
+      let screenFrame = false;
+      if (!turnImage && screenShareActive && captureScreenFrame) {
+        try {
+          const frame = await captureScreenFrame();
+          if (frame) {
+            turnImage = frame;
+            screenFrame = true;
+          }
+        } catch {
+          // Look at what the user said without a frame
+        }
+      }
 
       const shownUser =
         params.text?.trim() ||
@@ -184,6 +215,10 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
           ? isAm
             ? 'ፎቶ / ስክሪንሾት ተልኳል'
             : 'Screenshot sent'
+          : screenFrame
+          ? isAm
+            ? 'ስክሪን ተመልክቷል'
+            : 'Looking at your screen'
           : isAm
           ? 'በድምፅ እያነጋገሩ ነው...'
           : 'Processing voice...');
@@ -201,7 +236,8 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
             history: messagesRef.current,
             user: onUser,
             text: params.text,
-            image: params.image,
+            image: turnImage,
+            screenFrame,
             audio: params.audio,
             includeAudio: true,
           },
@@ -217,7 +253,7 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
           setVoicePersona(res.voicePersona);
         }
 
-        appendTurn(finalUserText, res.replyText, Boolean(params.image));
+        appendTurn(finalUserText, res.replyText, Boolean(turnImage));
 
         if (res.audioBase64) {
           await playBase64Audio(res.audioBase64, res.audioMimeType);
@@ -233,6 +269,7 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
           });
         }
       } catch (err) {
+        setUserCaption('');
         setErrorText(
           err instanceof Error
             ? err.message
@@ -242,10 +279,12 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
         );
       } finally {
         setIsThinking(false);
+        touchActivity();
       }
     },
     [
       appendTurn,
+      captureScreenFrame,
       clientOptions,
       isAm,
       language,
@@ -253,11 +292,13 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
       playBase64Audio,
       screenShareActive,
       stopPlayback,
+      touchActivity,
       voicePersona,
     ]
   );
 
   const handleMicPress = async () => {
+    touchActivity();
     if (isSpeaking) {
       stopPlayback();
       return;
@@ -298,6 +339,7 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
   };
 
   const handlePickScreenshot = async () => {
+    touchActivity();
     if (!onPickImage) {
       setErrorText(
         isAm
@@ -331,18 +373,31 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
     ? isAm
       ? 'ደሱ እየተናገረ ነው...'
       : 'Desu is speaking...'
+    : screenShareActive
+    ? isAm
+      ? 'ስክሪንዎን እያየሁ ነው — ለመናገር ማይኩን ይጫኑ'
+      : 'Viewing your screen — tap the mic to talk'
     : isAm
     ? 'እንኳን ደህና መጡ — ለመነጋገር ማይኩን ይጫኑ'
     : 'Welcome — tap the mic to talk';
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     stopPlayback();
     if (screenShareActive) {
       onStopScreenShare?.();
       setScreenShareActive(false);
     }
     onBack();
-  };
+  }, [onBack, onStopScreenShare, screenShareActive, stopPlayback]);
+
+  // Auto-close: the user opened Desu but has not said anything yet.
+  useEffect(() => {
+    if (userActedRef.current || guideOpen || screenPrompt) return undefined;
+    const t = setTimeout(() => {
+      if (!userActedRef.current) handleClose();
+    }, idleTimeoutMs);
+    return () => clearTimeout(t);
+  }, [activityTick, guideOpen, screenPrompt, idleTimeoutMs, handleClose]);
 
   return (
     <View style={styles.root}>
@@ -485,7 +540,10 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
                   )}
                   <TextInput
                     value={draftText}
-                    onChangeText={setDraftText}
+                    onChangeText={(t) => {
+                      touchActivity();
+                      setDraftText(t);
+                    }}
                     placeholder={
                       isAm
                         ? 'መልዕክት ይጻፉ ወይም ስክሪንሾት ያስገቡ...'
@@ -513,6 +571,7 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
             <View style={styles.controlsRow}>
               <Pressable
                 onPress={() => {
+                  touchActivity();
                   if (screenShareActive) {
                     onStopScreenShare?.();
                     setScreenShareActive(false);
@@ -560,7 +619,10 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
               </Pressable>
 
               <Pressable
-                onPress={() => setShowTextBar((v) => !v)}
+                onPress={() => {
+                  touchActivity();
+                  setShowTextBar((v) => !v);
+                }}
                 accessibilityLabel={isAm ? 'በፅሁፍ ጻፍ' : 'Toggle text input'}
                 style={[styles.ctrlBtn, showTextBar && styles.ctrlBtnCyan]}
               >
@@ -569,6 +631,21 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
                   color={showTextBar ? '#041e49' : '#ffffff'}
                 />
               </Pressable>
+            </View>
+
+            {/* Clear exit: red phone end-call button */}
+            <View style={styles.hangupRow}>
+              <Pressable
+                onPress={handleClose}
+                accessibilityLabel={isAm ? 'ደሱን ዝጋ' : 'Close Desu'}
+                testID="ai-host-hangup"
+                style={styles.hangupBtn}
+              >
+                <HangupIcon size={26} color="#ffffff" />
+              </Pressable>
+              <Text style={styles.hangupLabel}>
+                {isAm ? 'ዝጋ' : 'Close'}
+              </Text>
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -608,9 +685,17 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
         onAllowScreenShare={async () => {
           const reason = screenPrompt?.reason || '';
           setScreenPrompt(null);
+          touchActivity();
           if (!onStartScreenShare) return;
           const started = await onStartScreenShare(reason);
           setScreenShareActive(Boolean(started));
+          if (!started) {
+            setErrorText(
+              isAm
+                ? 'ስክሪን ማጋራት አልተፈቀደም። እባክዎ ፈቃድ ሰጥተው እንደገና ይሞክሩ።'
+                : 'Screen sharing was not allowed. Please grant permission and try again.'
+            );
+          }
         }}
         onUploadScreenshot={() => {
           setScreenPrompt(null);
@@ -647,7 +732,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    height: 280,
+    height: 300,
     backgroundColor: 'rgba(0,0,0,0.52)',
   },
   header: {
@@ -778,7 +863,7 @@ const styles = StyleSheet.create({
   },
   dock: {
     paddingHorizontal: 18,
-    paddingBottom: 22,
+    paddingBottom: 18,
     gap: 12,
   },
   textSection: {
@@ -869,6 +954,31 @@ const styles = StyleSheet.create({
   },
   micBtnActive: {
     backgroundColor: '#fde68a',
+  },
+  hangupRow: {
+    alignItems: 'center',
+    paddingTop: 4,
+    gap: 4,
+  },
+  hangupBtn: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    backgroundColor: '#dc2626',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.25)',
+    elevation: 8,
+    shadowColor: '#000000',
+    shadowOpacity: 0.4,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  hangupLabel: {
+    color: 'rgba(255,255,255,0.75)',
+    fontSize: 11,
+    fontWeight: '700',
   },
 });
 

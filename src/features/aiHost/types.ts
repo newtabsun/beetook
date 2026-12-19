@@ -49,6 +49,8 @@ export interface AiHostScreenProps {
   onUser?: AiHostUser | null;
   /** Optional: Supabase JWT access token (passed in Authorization: Bearer header) */
   authToken?: string | null;
+  /** Optional: stable per-install id so guests are identified for daily limits and history */
+  deviceId?: string | null;
   /**
    * Optional override for the Edge Function URL.
    * Defaults to `${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/ai-host`.
@@ -73,4 +75,11 @@ export interface AiHostScreenProps {
   onStartScreenShare?: (reason: string) => Promise<boolean>;
   /** Optional callback to stop native screen sharing */
   onStopScreenShare?: () => void;
+  /**
+   * Optional: grabs the latest frame of the screen the user chose to share.
+   * Used only while screen sharing is active; attached to the user's next turn.
+   */
+  captureScreenFrame?: () => Promise<AiHostImageInput | null>;
+  /** Optional: closes the screen automatically after this long with no user speech (default 45s). */
+  idleTimeoutMs?: number;
 }

@@ -154,3 +154,21 @@ export const SearchIcon: React.FC<IconProps> = ({
     <Line x1="21" y1="21" x2="16.65" y2="16.65" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
   </Svg>
 );
+
+/** Phone hang-up handset (red close / end button). */
+export const HangupIcon: React.FC<IconProps> = ({
+  size = 24,
+  color = '#ffffff',
+  strokeWidth = 2,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M3.5 14.5c5-4.5 12-4.5 17 0l1.5-2.6c.4-.7.2-1.6-.5-2C16.6 6.9 7.4 6.9 2.5 9.9c-.7.4-.9 1.3-.5 2L3.5 14.5z"
+      fill={color}
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinejoin="round"
+    />
+    <Rect x="9" y="14.4" width="6" height="3" rx="1.5" fill={color} />
+  </Svg>
+);

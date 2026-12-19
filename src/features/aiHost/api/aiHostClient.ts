@@ -11,6 +11,8 @@ import type {
 export interface AiHostClientOptions {
   edgeFunctionUrl?: string;
   authToken?: string | null;
+  /** Stable per-install id used only for guests (signed-in users are identified by their JWT). */
+  deviceId?: string | null;
 }
 
 export interface SendTurnParams {
@@ -22,9 +24,13 @@ export interface SendTurnParams {
   user?: AiHostUser | null;
   text?: string;
   image?: AiHostImageInput | null;
+  /** True when `image` is a live capture of the user's shared screen. */
+  screenFrame?: boolean;
   audio?: { base64: string; mimeType: string } | null;
   includeAudio?: boolean;
 }
+
+export const DAILY_LIMIT_MESSAGE = 'daily limit exceeded';
 
 /** The app's own Supabase project serves the ai-host Edge Function. */
 export function resolveAiHostUrl(override?: string): string {
@@ -34,12 +40,23 @@ export function resolveAiHostUrl(override?: string): string {
   return `${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/ai-host`;
 }
 
-function buildHeaders(authToken?: string | null): Record<string, string> {
-  return {
+function buildHeaders(authToken?: string | null, deviceId?: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     apikey: SUPABASE_ANON_KEY,
     Authorization: `Bearer ${authToken || SUPABASE_ANON_KEY}`,
   };
+  if (deviceId) headers['x-device-id'] = deviceId;
+  return headers;
+}
+
+/** Maps Gemini quota / rate-limit failures to the one message users are shown. */
+function hostError(status: number, data: { error?: string; code?: string }): Error {
+  const raw = `${data?.code ?? ''} ${data?.error ?? ''}`;
+  if (status === 429 || /daily.?limit|quota|rate.?limit|RESOURCE_EXHAUSTED/i.test(raw)) {
+    return new Error(DAILY_LIMIT_MESSAGE);
+  }
+  return new Error(data?.error || `AI Host service error (HTTP ${status})`);
 }
 
 /**
@@ -54,19 +71,18 @@ export async function fetchNewUserGreeting(
   const url = resolveAiHostUrl(options.edgeFunctionUrl);
   const res = await fetch(url, {
     method: 'POST',
-    headers: buildHeaders(options.authToken),
+    headers: buildHeaders(options.authToken, options.deviceId),
     body: JSON.stringify({
       action: 'greet',
       language,
       voicePersona,
-      hasHistory: false,
       includeAudio: true,
     }),
   });
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.error || `AI Host service error (HTTP ${res.status})`);
+    throw hostError(res.status, data);
   }
   return data as AiHostResponse & { skipped?: boolean };
 }
@@ -78,21 +94,18 @@ export async function sendAiHostTurn(
   const url = resolveAiHostUrl(options.edgeFunctionUrl);
   const res = await fetch(url, {
     method: 'POST',
-    headers: buildHeaders(options.authToken),
+    headers: buildHeaders(options.authToken, options.deviceId),
     body: JSON.stringify({
       action: params.action,
       language: params.language,
       voicePersona: params.voicePersona,
       hasHistory: params.hasHistory,
-      history: params.history.slice(-10).map((m) => ({
-        role: m.role,
-        text: m.text,
-      })),
       user: params.user ?? null,
       text: params.text ?? '',
       image: params.image
         ? { base64: params.image.base64, mimeType: params.image.mimeType }
         : null,
+      screenFrame: Boolean(params.screenFrame),
       audio: params.audio ?? null,
       includeAudio: params.includeAudio !== false,
     }),
@@ -100,7 +113,7 @@ export async function sendAiHostTurn(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.error || `AI Host service error (HTTP ${res.status})`);
+    throw hostError(res.status, data);
   }
   return data as AiHostResponse;
 }
