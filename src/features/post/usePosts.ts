@@ -5,6 +5,7 @@ import { loadPending, removePending, savePending } from '../../lib/pendingPosts'
 import { invalidate } from '../../lib/swr';
 import { DEFAULT_PUBLISH_OPTIONS, type PublishOptions } from './PostOptions';
 import type { MediaEdit } from '../editor/edit';
+import { isContentBlocked } from '../../lib/videoModeration';
 
 export interface PostDraft { id: string; kind: 'photos' | 'video'; sources: string[]; caption: string; captionHtml?: string; options?: PublishOptions; scheduleAt?: number; edit?: MediaEdit; remote?: boolean; pending?: boolean }
 
@@ -47,6 +48,7 @@ export function usePosts() {
         await refresh();
         return r as 'scheduled' | 'posted';
       } catch (e) {
+        if (isContentBlocked(e)) throw e;
         await savePending({ ...p, scheduleAt: p.scheduleAt }).catch(() => undefined);
         await refresh();
         throw e;

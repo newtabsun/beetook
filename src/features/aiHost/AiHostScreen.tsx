@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   SafeAreaView,
@@ -11,21 +12,20 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
-import {
-  fetchNewUserGreeting,
-  sendAiHostTurn,
-} from './api/aiHostClient';
+import { fetchNewUserGreeting, sendAiHostTurn } from './api/aiHostClient';
 import { useVoiceSession } from './hooks/useVoiceRecorder';
 import { BeeTookGuideModal } from './components/BeeTookGuideModal';
 import { DesuLogoSvg } from './components/DesuLogoSvg';
+import { HistoryPanel } from './components/HistoryPanel';
 import {
-  ArrowLeftIcon,
   BookOpenIcon,
   CloseIcon,
-  HangupIcon,
+  ExitIcon,
   ImageIcon,
   KeyboardIcon,
+  MenuIcon,
   MicIcon,
   MonitorIcon,
   SendIcon,
@@ -33,9 +33,16 @@ import {
   VolumeIcon,
 } from './components/Icons';
 import { ScreenPermissionModal } from './components/ScreenPermissionModal';
+import {
+  historyOwner,
+  loadConversations,
+  saveConversation,
+  titleOf,
+  type AiHostConversation,
+} from './history';
+import { showConfirm } from '../../components/DialogHost';
 import type {
   AiHostImageInput,
-  AiHostLanguage,
   AiHostMessage,
   AiHostScreenProps,
   VoicePersona,
@@ -43,29 +50,20 @@ import type {
 
 const BG_IMAGE = require('./assets/desu-bg.jpg');
 const DEFAULT_IDLE_TIMEOUT_MS = 45_000;
+const SCREEN_CONSENT_KEY = 'beetook.aiHost.screenConsent';
+const SCREEN_REASON = 'To view your Bee Took screen and guide you step-by-step.';
 
 function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/**
- * Self-contained Bee Took AI Host screen ("Desu" / "ደሱ").
- *
- * Props:
- * - onBack (required): returns to Bee Took's state-based router in App.tsx.
- * - onUser (optional): current signed-in Bee Took user stats/name.
- * - authToken (optional): Supabase session JWT passed to the ai-host Edge Function.
- * - onPickImage (optional): hook to pick a screenshot using Bee Took's existing picker.
- * - onStartScreenShare / onStopScreenShare (optional): native MediaProjection / browser getDisplayMedia.
- * - captureScreenFrame (optional): grabs the latest shared screen frame for the next turn.
- */
+/** Bee Took AI Host screen ("Desu"). English-only UI. */
 export const AiHostScreen: React.FC<AiHostScreenProps> = ({
   onBack,
   onUser = null,
   authToken = null,
   deviceId = null,
   edgeFunctionUrl,
-  initialLanguage = 'am',
   initialHistory = [],
   onHistoryChange,
   onPickImage,
@@ -74,7 +72,7 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
   captureScreenFrame,
   idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
 }) => {
-  const [language, setLanguage] = useState<AiHostLanguage>(initialLanguage);
+  const language = 'en' as const;
   const [voicePersona, setVoicePersona] = useState<VoicePersona>('young_male');
   const [messages, setMessages] = useState<AiHostMessage[]>(initialHistory);
   const [isThinking, setIsThinking] = useState(false);
@@ -87,62 +85,83 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
   const [pendingImage, setPendingImage] = useState<AiHostImageInput | null>(null);
 
   const [guideOpen, setGuideOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [screenShareActive, setScreenShareActive] = useState(false);
-  const [screenPrompt, setScreenPrompt] = useState<{ reason: string } | null>(
-    null
-  );
+  const [screenPrompt, setScreenPrompt] = useState<{ reason: string } | null>(null);
+
+  const [owner, setOwner] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<AiHostConversation[]>([]);
+  const [convId, setConvId] = useState(makeId);
+  const convIdRef = useRef(convId);
+  convIdRef.current = convId;
 
   const greetedRef = useRef(false);
   const messagesRef = useRef<AiHostMessage[]>(initialHistory);
   messagesRef.current = messages;
   const userActedRef = useRef(false);
+  const screenConsentRef = useRef(false);
+  const sharingBusyRef = useRef(false);
   const [activityTick, setActivityTick] = useState(0);
-
-  const isAm = language === 'am';
   const touchActivity = useCallback(() => setActivityTick((t) => t + 1), []);
 
-  const {
-    isRecording,
-    isSpeaking,
-    startRecording,
-    stopRecording,
-    playBase64Audio,
-    stopPlayback,
-  } = useVoiceSession();
+  const { isRecording, isSpeaking, startRecording, stopRecording, playBase64Audio, stopPlayback } =
+    useVoiceSession();
 
   const clientOptions = useMemo(
     () => ({ edgeFunctionUrl, authToken, deviceId }),
     [edgeFunctionUrl, authToken, deviceId]
   );
 
+  useEffect(() => {
+    let alive = true;
+    void AsyncStorage.getItem(SCREEN_CONSENT_KEY)
+      .then((v) => {
+        screenConsentRef.current = v === '1';
+      })
+      .catch(() => undefined);
+    void historyOwner().then(async (o) => {
+      const list = await loadConversations(o);
+      if (!alive) return;
+      setOwner(o);
+      setConversations(list);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const persist = useCallback(
+    (updated: AiHostMessage[]) => {
+      if (!owner || updated.length === 0) return;
+      const conv: AiHostConversation = {
+        id: convIdRef.current,
+        title: titleOf(updated),
+        updatedAt: Date.now(),
+        messages: updated,
+      };
+      void saveConversation(owner, conv).then(setConversations).catch(() => undefined);
+    },
+    [owner]
+  );
+
   const appendTurn = useCallback(
     (userText: string, assistantText: string, hasImage = false) => {
       const now = Date.now();
-      const nextEntries: AiHostMessage[] = [];
+      const next: AiHostMessage[] = [];
       if (userText.trim()) {
-        nextEntries.push({
-          id: makeId(),
-          role: 'user',
-          text: userText.trim(),
-          createdAt: now,
-          hasImage,
-        });
+        next.push({ id: makeId(), role: 'user', text: userText.trim(), createdAt: now, hasImage });
       }
       if (assistantText.trim()) {
-        nextEntries.push({
-          id: makeId(),
-          role: 'assistant',
-          text: assistantText.trim(),
-          createdAt: now + 1,
-        });
+        next.push({ id: makeId(), role: 'assistant', text: assistantText.trim(), createdAt: now + 1 });
       }
-      if (nextEntries.length === 0) return;
-
-      const updated = [...messagesRef.current, ...nextEntries];
+      if (next.length === 0) return;
+      const updated = [...messagesRef.current, ...next];
+      messagesRef.current = updated;
       setMessages(updated);
       onHistoryChange?.(updated);
+      persist(updated);
     },
-    [onHistoryChange]
+    [onHistoryChange, persist]
   );
 
   // Proactive greeting only for users with no prior conversation history (the server decides).
@@ -150,20 +169,13 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
     if (greetedRef.current || messagesRef.current.length > 0) return;
     greetedRef.current = true;
     let cancelled = false;
-
     const runGreeting = async () => {
       try {
         setIsThinking(true);
-        const res = await fetchNewUserGreeting(
-          language,
-          voicePersona,
-          clientOptions
-        );
+        const res = await fetchNewUserGreeting(language, voicePersona, clientOptions);
         if (cancelled || res.skipped || !res.replyText) return;
         setDesuCaption(res.replyText);
-        if (res.audioBase64) {
-          await playBase64Audio(res.audioBase64, res.audioMimeType);
-        }
+        if (res.audioBase64) await playBase64Audio(res.audioBase64, res.audioMimeType);
       } catch (err) {
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : '';
@@ -172,12 +184,10 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
         if (!cancelled) setIsThinking(false);
       }
     };
-
     void runGreeting();
     return () => {
       cancelled = true;
     };
-    // Run strictly once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -194,7 +204,6 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
       setErrorText(null);
       setIsThinking(true);
 
-      // While the user is sharing their screen, grab the current frame for Desu to look at.
       let turnImage = params.image ?? null;
       let screenFrame = false;
       if (!turnImage && screenShareActive && captureScreenFrame) {
@@ -205,34 +214,23 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
             screenFrame = true;
           }
         } catch {
-          // Look at what the user said without a frame
+          // continue without a frame
         }
       }
 
       const shownUser =
         params.text?.trim() ||
-        (params.image
-          ? isAm
-            ? 'ፎቶ / ስክሪንሾት ተልኳል'
-            : 'Screenshot sent'
-          : screenFrame
-          ? isAm
-            ? 'ስክሪን ተመልክቷል'
-            : 'Looking at your screen'
-          : isAm
-          ? 'በድምፅ እያነጋገሩ ነው...'
-          : 'Processing voice...');
+        (params.image ? 'Screenshot sent' : screenFrame ? 'Looking at your screen' : 'Processing voice...');
       setUserCaption(shownUser);
       setDesuCaption('');
 
       try {
-        const hasHistory = messagesRef.current.length > 0;
         const res = await sendAiHostTurn(
           {
             action: params.action,
             language,
             voicePersona,
-            hasHistory,
+            hasHistory: messagesRef.current.length > 0,
             history: messagesRef.current,
             user: onUser,
             text: params.text,
@@ -243,58 +241,25 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
           },
           clientOptions
         );
-
         const finalUserText =
           res.userTranscript || params.text?.trim() || (params.image ? shownUser : '');
         setUserCaption('');
         setDesuCaption(res.replyText);
-
-        if (res.voicePersona && res.voicePersona !== voicePersona) {
-          setVoicePersona(res.voicePersona);
-        }
-
+        if (res.voicePersona && res.voicePersona !== voicePersona) setVoicePersona(res.voicePersona);
         appendTurn(finalUserText, res.replyText, Boolean(turnImage));
-
-        if (res.audioBase64) {
-          await playBase64Audio(res.audioBase64, res.audioMimeType);
-        }
-
+        if (res.audioBase64) await playBase64Audio(res.audioBase64, res.audioMimeType);
         if (res.needsScreenHelp && !screenShareActive) {
-          setScreenPrompt({
-            reason:
-              res.screenHelpReason ||
-              (isAm
-                ? 'የ Bee Took መተግበሪያ ስክሪንዎን አይቼ በደረጃ እንድረዳዎት።'
-                : 'To view your Bee Took screen and guide you step-by-step.'),
-          });
+          setScreenPrompt({ reason: res.screenHelpReason || SCREEN_REASON });
         }
       } catch (err) {
         setUserCaption('');
-        setErrorText(
-          err instanceof Error
-            ? err.message
-            : isAm
-            ? 'ከደሱ ጋር መገናኘት አልተቻለም።'
-            : 'Unable to reach Desu right now.'
-        );
+        setErrorText(err instanceof Error ? err.message : 'Unable to reach Desu right now.');
       } finally {
         setIsThinking(false);
         touchActivity();
       }
     },
-    [
-      appendTurn,
-      captureScreenFrame,
-      clientOptions,
-      isAm,
-      language,
-      onUser,
-      playBase64Audio,
-      screenShareActive,
-      stopPlayback,
-      touchActivity,
-      voicePersona,
-    ]
+    [appendTurn, captureScreenFrame, clientOptions, onUser, playBase64Audio, screenShareActive, stopPlayback, touchActivity, voicePersona]
   );
 
   const handleMicPress = async () => {
@@ -306,23 +271,25 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
     if (isRecording) {
       const clip = await stopRecording();
       if (clip) {
-        await handleTurn({
-          action: 'voice_turn',
-          audio: clip,
-          image: pendingImage,
-        });
+        await handleTurn({ action: 'voice_turn', audio: clip, image: pendingImage });
         setPendingImage(null);
       }
       return;
     }
-    const ok = await startRecording();
-    if (!ok) {
-      setErrorText(
-        isAm
-          ? 'ድምፅ ለመቀበል የማይክሮፎን ፈቃድ ያስፈልጋል።'
-          : 'Microphone permission is required to speak with Desu.'
-      );
+    const perm = await startRecording();
+    if (perm === 'granted') return;
+    if (perm === 'blocked') {
+      setErrorText('Microphone access is turned off for Bee Took.');
+      const open = await showConfirm({
+        title: 'Allow microphone',
+        message: 'Turn on microphone access for Bee Took in Settings to talk with Desu.',
+        ok: 'Open Settings',
+        cancel: 'Not now',
+      });
+      if (open && Platform.OS !== 'web') void Linking.openSettings().catch(() => undefined);
+      return;
     }
+    setErrorText('Microphone permission is required to speak with Desu.');
   };
 
   const handleSendText = () => {
@@ -331,21 +298,13 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
     const img = pendingImage;
     setDraftText('');
     setPendingImage(null);
-    void handleTurn({
-      action: 'chat',
-      text: clean,
-      image: img,
-    });
+    void handleTurn({ action: 'chat', text: clean, image: img });
   };
 
   const handlePickScreenshot = async () => {
     touchActivity();
     if (!onPickImage) {
-      setErrorText(
-        isAm
-          ? 'ስክሪንሾት መምረጫ በዋናው አፕ ውስጥ አልተያያዘም።'
-          : 'Screenshot picker is not connected yet.'
-      );
+      setErrorText('Screenshot picker is not connected yet.');
       return;
     }
     try {
@@ -355,127 +314,134 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
         setShowTextBar(true);
       }
     } catch {
-      setErrorText(
-        isAm ? 'ፎቶውን መክፈት አልተቻለም።' : 'Unable to open screenshot.'
-      );
+      setErrorText('Unable to open screenshot.');
     }
   };
 
+  const startShare = useCallback(
+    async (reason: string) => {
+      if (!onStartScreenShare || sharingBusyRef.current) return;
+      sharingBusyRef.current = true;
+      try {
+        const started = await onStartScreenShare(reason);
+        setScreenShareActive(Boolean(started));
+        if (!started) setErrorText('Screen sharing was not allowed. Tap the screen button to try again.');
+      } finally {
+        sharingBusyRef.current = false;
+        touchActivity();
+      }
+    },
+    [onStartScreenShare, touchActivity]
+  );
+
+  /** In-app consent is asked once; afterwards only the required system dialog is shown. */
+  const requestScreenShare = useCallback(
+    (reason: string) => {
+      if (screenShareActive) return;
+      if (screenConsentRef.current && onStartScreenShare) void startShare(reason);
+      else setScreenPrompt({ reason });
+    },
+    [onStartScreenShare, screenShareActive, startShare]
+  );
+
+  const stopShare = useCallback(() => {
+    onStopScreenShare?.();
+    setScreenShareActive(false);
+  }, [onStopScreenShare]);
+
   const statusText = isThinking
-    ? isAm
-      ? 'ደሱ ምላሽ በማዘጋጀት ላይ ነው...'
-      : 'Desu is thinking...'
+    ? 'Desu is thinking...'
     : isRecording
-    ? isAm
-      ? 'እያዳመጥኩ ነው — ሲጨርሱ ይጫኑ'
-      : 'Listening — tap to send'
+    ? 'Listening — tap to send'
     : isSpeaking
-    ? isAm
-      ? 'ደሱ እየተናገረ ነው...'
-      : 'Desu is speaking...'
+    ? 'Desu is speaking...'
     : screenShareActive
-    ? isAm
-      ? 'ስክሪንዎን እያየሁ ነው — ለመናገር ማይኩን ይጫኑ'
-      : 'Viewing your screen — tap the mic to talk'
-    : isAm
-    ? 'እንኳን ደህና መጡ — ለመነጋገር ማይኩን ይጫኑ'
+    ? 'Viewing your screen — tap the mic to talk'
     : 'Welcome — tap the mic to talk';
 
   const handleClose = useCallback(() => {
     stopPlayback();
-    if (screenShareActive) {
-      onStopScreenShare?.();
-      setScreenShareActive(false);
-    }
+    if (screenShareActive) stopShare();
     onBack();
-  }, [onBack, onStopScreenShare, screenShareActive, stopPlayback]);
+  }, [onBack, screenShareActive, stopPlayback, stopShare]);
 
   // Auto-close: the user opened Desu but has not said anything yet.
   useEffect(() => {
-    if (userActedRef.current || guideOpen || screenPrompt) return undefined;
+    if (userActedRef.current || guideOpen || historyOpen || screenPrompt) return undefined;
     const t = setTimeout(() => {
       if (!userActedRef.current) handleClose();
     }, idleTimeoutMs);
     return () => clearTimeout(t);
-  }, [activityTick, guideOpen, screenPrompt, idleTimeoutMs, handleClose]);
+  }, [activityTick, guideOpen, historyOpen, screenPrompt, idleTimeoutMs, handleClose]);
+
+  const openConversation = (c: AiHostConversation) => {
+    userActedRef.current = true;
+    stopPlayback();
+    setConvId(c.id);
+    convIdRef.current = c.id;
+    messagesRef.current = c.messages;
+    setMessages(c.messages);
+    setErrorText(null);
+    setUserCaption('');
+    const lastDesu = [...c.messages].reverse().find((m) => m.role === 'assistant');
+    setDesuCaption(lastDesu?.text ?? '');
+  };
+
+  const newConversation = () => {
+    userActedRef.current = true;
+    stopPlayback();
+    const id = makeId();
+    setConvId(id);
+    convIdRef.current = id;
+    messagesRef.current = [];
+    setMessages([]);
+    setErrorText(null);
+    setUserCaption('');
+    setDesuCaption('');
+  };
 
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
-
-      {/* Full-bleed uploaded Bee Took host artwork */}
-      <Image
-        source={BG_IMAGE}
-        contentFit="cover"
-        contentPosition="center"
-        style={StyleSheet.absoluteFill}
-      />
-
-      {/* Subtle legibility scrims */}
+      <Image source={BG_IMAGE} contentFit="cover" contentPosition="center" style={StyleSheet.absoluteFill} />
       <View pointerEvents="none" style={styles.topScrim} />
       <View pointerEvents="none" style={styles.bottomScrim} />
 
       <SafeAreaView style={styles.safeArea}>
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          {/* Top Header */}
+        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <Pressable
-                onPress={handleClose}
-                accessibilityLabel={isAm ? 'ተመለስ' : 'Go back'}
-                style={styles.backBtn}
+                onPress={() => {
+                  touchActivity();
+                  setHistoryOpen(true);
+                }}
+                accessibilityLabel="Conversation history"
+                testID="ai-host-history"
+                style={styles.menuBtn}
               >
-                <ArrowLeftIcon size={22} color="#ffffff" />
+                <MenuIcon size={22} color="#ffffff" />
               </Pressable>
               <DesuLogoSvg size={28} />
-              <Text style={styles.brandText}>
-                {isAm ? 'ደሱ አስተናጋጅ' : 'Desu Host'}
-              </Text>
+              <Text style={styles.brandText}>Desu Host</Text>
             </View>
-
-            <Pressable
-              onPress={() => setGuideOpen(true)}
-              accessibilityLabel={isAm ? 'የ Bee Took መመሪያ' : 'Bee Took Guide'}
-              style={styles.guideBtn}
-            >
+            <Pressable onPress={() => setGuideOpen(true)} accessibilityLabel="Bee Took Guide" style={styles.guideBtn}>
               <BookOpenIcon size={15} color="#fde68a" />
-              <Text style={styles.guideBtnText}>
-                {isAm ? 'መመሪያ' : 'Guide'}
-              </Text>
+              <Text style={styles.guideBtnText}>Guide</Text>
             </Pressable>
           </View>
 
-          {/* Active screen-sharing badge */}
           {screenShareActive && (
             <View style={styles.shareBadge}>
               <View style={styles.liveDot} />
-              <Text style={styles.shareBadgeText}>
-                {isAm ? 'ስክሪን እየታየ ነው' : 'Reading screen'}
-              </Text>
-              <Pressable
-                onPress={() => {
-                  onStopScreenShare?.();
-                  setScreenShareActive(false);
-                }}
-                style={styles.stopShareBtn}
-              >
-                <Text style={styles.stopShareText}>
-                  {isAm ? 'አቁም' : 'Stop'}
-                </Text>
+              <Text style={styles.shareBadgeText}>Reading screen</Text>
+              <Pressable onPress={stopShare} style={styles.stopShareBtn}>
+                <Text style={styles.stopShareText}>Stop</Text>
               </Pressable>
             </View>
           )}
 
-          {/* Open center stage showing artwork; tap to interrupt speech */}
-          <Pressable
-            onPress={() => {
-              if (isSpeaking) stopPlayback();
-            }}
-            style={styles.stage}
-          >
+          <Pressable onPress={() => { if (isSpeaking) stopPlayback(); }} style={styles.stage}>
             <View style={styles.statusPill}>
               {isThinking ? (
                 <ActivityIndicator size="small" color="#22d3ee" />
@@ -484,57 +450,37 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
               ) : null}
               <Text style={styles.statusText}>{statusText}</Text>
             </View>
-
             {(errorText || userCaption || desuCaption) && (
               <View style={styles.captionCard}>
                 {errorText ? (
                   <Text style={styles.errorText}>{errorText}</Text>
                 ) : (
                   <>
-                    {userCaption ? (
-                      <Text numberOfLines={2} style={styles.userCaption}>
-                        {userCaption}
-                      </Text>
-                    ) : null}
-                    {desuCaption ? (
-                      <Text numberOfLines={5} style={styles.desuCaption}>
-                        {desuCaption}
-                      </Text>
-                    ) : null}
+                    {userCaption ? <Text numberOfLines={2} style={styles.userCaption}>{userCaption}</Text> : null}
+                    {desuCaption ? <Text numberOfLines={5} style={styles.desuCaption}>{desuCaption}</Text> : null}
                   </>
                 )}
               </View>
             )}
           </Pressable>
 
-          {/* Bottom Controls Dock */}
           <View style={styles.dock}>
             {showTextBar && (
               <View style={styles.textSection}>
                 {pendingImage && (
                   <View style={styles.imageChip}>
                     {pendingImage.uri ? (
-                      <Image
-                        source={{ uri: pendingImage.uri }}
-                        contentFit="cover"
-                        style={styles.imageThumb}
-                      />
+                      <Image source={{ uri: pendingImage.uri }} contentFit="cover" style={styles.imageThumb} />
                     ) : null}
-                    <Text style={styles.imageChipText}>
-                      {isAm ? 'ስክሪንሾት ተያይዟል' : 'Screenshot attached'}
-                    </Text>
+                    <Text style={styles.imageChipText}>Screenshot attached</Text>
                     <Pressable onPress={() => setPendingImage(null)}>
                       <CloseIcon size={16} color="#e5e7eb" />
                     </Pressable>
                   </View>
                 )}
-
                 <View style={styles.inputRow}>
                   {onPickImage && (
-                    <Pressable
-                      onPress={() => void handlePickScreenshot()}
-                      style={styles.iconAction}
-                    >
+                    <Pressable onPress={() => void handlePickScreenshot()} style={styles.iconAction}>
                       <ImageIcon size={18} color="#fde68a" />
                     </Pressable>
                   )}
@@ -544,11 +490,7 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
                       touchActivity();
                       setDraftText(t);
                     }}
-                    placeholder={
-                      isAm
-                        ? 'መልዕክት ይጻፉ ወይም ስክሪንሾት ያስገቡ...'
-                        : 'Type a message or attach screenshot...'
-                    }
+                    placeholder="Type a message or attach screenshot..."
                     placeholderTextColor="rgba(255,255,255,0.5)"
                     returnKeyType="send"
                     onSubmitEditing={handleSendText}
@@ -557,10 +499,7 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
                   <Pressable
                     onPress={handleSendText}
                     disabled={!draftText.trim() && !pendingImage}
-                    style={[
-                      styles.sendBtn,
-                      !draftText.trim() && !pendingImage && styles.sendBtnDisabled,
-                    ]}
+                    style={[styles.sendBtn, !draftText.trim() && !pendingImage && styles.sendBtnDisabled]}
                   >
                     <SendIcon size={17} color="#121214" />
                   </Pressable>
@@ -568,54 +507,26 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
               </View>
             )}
 
+            {/* One row, four equal buttons */}
             <View style={styles.controlsRow}>
               <Pressable
                 onPress={() => {
                   touchActivity();
-                  if (screenShareActive) {
-                    onStopScreenShare?.();
-                    setScreenShareActive(false);
-                  } else {
-                    setScreenPrompt({
-                      reason: isAm
-                        ? 'የ Bee Took መተግበሪያ ስክሪንዎን አይቼ በደረጃ እንድረዳዎት።'
-                        : 'To view your Bee Took screen and guide you step-by-step.',
-                    });
-                  }
+                  if (screenShareActive) stopShare();
+                  else requestScreenShare(SCREEN_REASON);
                 }}
-                accessibilityLabel={isAm ? 'ስክሪን አጋራ' : 'Share screen'}
-                style={[
-                  styles.ctrlBtn,
-                  screenShareActive && styles.ctrlBtnAmber,
-                ]}
+                accessibilityLabel={screenShareActive ? 'Stop screen sharing' : 'Share screen'}
+                style={[styles.ctrlBtn, screenShareActive && styles.ctrlBtnAmber]}
               >
-                <MonitorIcon
-                  size={20}
-                  color={screenShareActive ? '#121214' : '#ffffff'}
-                />
+                <MonitorIcon size={24} color={screenShareActive ? '#121214' : '#ffffff'} />
               </Pressable>
 
               <Pressable
                 onPress={() => void handleMicPress()}
-                accessibilityLabel={
-                  isRecording
-                    ? isAm
-                      ? 'ድምፅ ላክ'
-                      : 'Stop and send'
-                    : isAm
-                    ? 'ማይክሮፎን ጀምር'
-                    : 'Start speaking'
-                }
-                style={[
-                  styles.micBtn,
-                  isRecording && styles.micBtnActive,
-                ]}
+                accessibilityLabel={isRecording ? 'Stop and send' : 'Start speaking'}
+                style={[styles.ctrlBtn, styles.micBtn, isRecording && styles.micBtnActive]}
               >
-                {isRecording ? (
-                  <StopSquareIcon size={22} color="#121214" />
-                ) : (
-                  <MicIcon size={26} color="#ffffff" />
-                )}
+                {isRecording ? <StopSquareIcon size={24} color="#121214" /> : <MicIcon size={26} color="#ffffff" />}
               </Pressable>
 
               <Pressable
@@ -623,79 +534,59 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
                   touchActivity();
                   setShowTextBar((v) => !v);
                 }}
-                accessibilityLabel={isAm ? 'በፅሁፍ ጻፍ' : 'Toggle text input'}
+                accessibilityLabel="Toggle text input"
                 style={[styles.ctrlBtn, showTextBar && styles.ctrlBtnCyan]}
               >
-                <KeyboardIcon
-                  size={20}
-                  color={showTextBar ? '#041e49' : '#ffffff'}
-                />
+                <KeyboardIcon size={24} color={showTextBar ? '#041e49' : '#ffffff'} />
               </Pressable>
-            </View>
 
-            {/* Clear exit: red phone end-call button */}
-            <View style={styles.hangupRow}>
               <Pressable
                 onPress={handleClose}
-                accessibilityLabel={isAm ? 'ደሱን ዝጋ' : 'Close Desu'}
+                accessibilityLabel="Exit Desu"
                 testID="ai-host-hangup"
-                style={styles.hangupBtn}
+                style={[styles.ctrlBtn, styles.exitBtn]}
               >
-                <HangupIcon size={26} color="#ffffff" />
+                <ExitIcon size={24} color="#ffffff" />
               </Pressable>
-              <Text style={styles.hangupLabel}>
-                {isAm ? 'ዝጋ' : 'Close'}
-              </Text>
             </View>
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
 
-      {/* Right Slide-Over Bee Took Guide & Eligibility Checker */}
       <BeeTookGuideModal
         visible={guideOpen}
-        language={language}
         user={onUser}
         onClose={() => setGuideOpen(false)}
-        onToggleLanguage={() => setLanguage((l) => (l === 'am' ? 'en' : 'am'))}
         onAskTopic={(prompt) => {
           void handleTurn({ action: 'chat', text: prompt });
         }}
-        onRequestScreenHelp={() =>
-          setScreenPrompt({
-            reason: isAm
-              ? 'የ Bee Took መተግበሪያ ስክሪንዎን አይቼ በደረጃ እንድረዳዎት።'
-              : 'To view your Bee Took screen and guide you step-by-step.',
-          })
-        }
+        onRequestScreenHelp={() => requestScreenShare(SCREEN_REASON)}
       />
 
-      {/* Explicit Screen-Share Permission Modal */}
+      <HistoryPanel
+        visible={historyOpen}
+        conversations={conversations}
+        activeId={convId}
+        messages={messages}
+        isThinking={isThinking}
+        errorText={errorText}
+        onClose={() => setHistoryOpen(false)}
+        onOpen={openConversation}
+        onNew={newConversation}
+        onSend={(text) => void handleTurn({ action: 'chat', text })}
+      />
+
       <ScreenPermissionModal
         visible={Boolean(screenPrompt)}
-        language={language}
-        reason={
-          screenPrompt?.reason ||
-          (isAm
-            ? 'የ Bee Took መተግበሪያ ስክሪንዎን አይቼ በደረጃ እንድረዳዎት።'
-            : 'To view your Bee Took screen and guide you step-by-step.')
-        }
+        reason={screenPrompt?.reason || SCREEN_REASON}
         hasNativeScreenShare={Boolean(onStartScreenShare)}
         hasImagePicker={Boolean(onPickImage)}
-        onAllowScreenShare={async () => {
-          const reason = screenPrompt?.reason || '';
+        onAllowScreenShare={() => {
+          const reason = screenPrompt?.reason || SCREEN_REASON;
           setScreenPrompt(null);
-          touchActivity();
-          if (!onStartScreenShare) return;
-          const started = await onStartScreenShare(reason);
-          setScreenShareActive(Boolean(started));
-          if (!started) {
-            setErrorText(
-              isAm
-                ? 'ስክሪን ማጋራት አልተፈቀደም። እባክዎ ፈቃድ ሰጥተው እንደገና ይሞክሩ።'
-                : 'Screen sharing was not allowed. Please grant permission and try again.'
-            );
-          }
+          screenConsentRef.current = true;
+          void AsyncStorage.setItem(SCREEN_CONSENT_KEY, '1').catch(() => undefined);
+          void startShare(reason);
         }}
         onUploadScreenshot={() => {
           setScreenPrompt(null);
@@ -707,34 +598,17 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
   );
 };
 
+const BTN = 60;
+
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#000000',
-  },
-  flex: {
-    flex: 1,
-  },
+  root: { flex: 1, backgroundColor: '#000000' },
+  flex: { flex: 1 },
   safeArea: {
     flex: 1,
     paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 24 : 0,
   },
-  topScrim: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 120,
-    backgroundColor: 'rgba(0,0,0,0.42)',
-  },
-  bottomScrim: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 300,
-    backgroundColor: 'rgba(0,0,0,0.52)',
-  },
+  topScrim: { position: 'absolute', top: 0, left: 0, right: 0, height: 120, backgroundColor: 'rgba(0,0,0,0.42)' },
+  bottomScrim: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 260, backgroundColor: 'rgba(0,0,0,0.52)' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -742,12 +616,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  backBtn: {
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  menuBtn: {
     width: 40,
     height: 40,
     borderRadius: 20,
@@ -755,11 +625,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.35)',
   },
-  brandText: {
-    color: '#ffffff',
-    fontSize: 17,
-    fontWeight: '700',
-  },
+  brandText: { color: '#ffffff', fontSize: 17, fontWeight: '700' },
   guideBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -771,11 +637,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(251,191,36,0.4)',
   },
-  guideBtnText: {
-    color: '#fde68a',
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  guideBtnText: { color: '#fde68a', fontSize: 12, fontWeight: '700' },
   shareBadge: {
     alignSelf: 'flex-end',
     marginRight: 14,
@@ -790,35 +652,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(251,191,36,0.45)',
   },
-  liveDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#34d399',
-  },
-  shareBadgeText: {
-    color: '#fde68a',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  stopShareBtn: {
-    backgroundColor: 'rgba(239,68,68,0.22)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  stopShareText: {
-    color: '#fca5a5',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  stage: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingBottom: 14,
-  },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#34d399' },
+  shareBadgeText: { color: '#fde68a', fontSize: 11, fontWeight: '600' },
+  stopShareBtn: { backgroundColor: 'rgba(239,68,68,0.22)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  stopShareText: { color: '#fca5a5', fontSize: 11, fontWeight: '700' },
+  stage: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: 18, paddingBottom: 14 },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -828,11 +666,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 7,
   },
-  statusText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '600',
-  },
+  statusText: { color: '#ffffff', fontSize: 14, fontWeight: '600' },
   captionCard: {
     marginTop: 10,
     width: '100%',
@@ -845,30 +679,11 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.1)',
     gap: 4,
   },
-  userCaption: {
-    color: 'rgba(255,255,255,0.72)',
-    fontSize: 12,
-    textAlign: 'center',
-  },
-  desuCaption: {
-    color: '#fde68a',
-    fontSize: 14,
-    lineHeight: 21,
-    textAlign: 'center',
-  },
-  errorText: {
-    color: '#fca5a5',
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  dock: {
-    paddingHorizontal: 18,
-    paddingBottom: 18,
-    gap: 12,
-  },
-  textSection: {
-    gap: 8,
-  },
+  userCaption: { color: 'rgba(255,255,255,0.72)', fontSize: 12, textAlign: 'center' },
+  desuCaption: { color: '#fde68a', fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  errorText: { color: '#fca5a5', fontSize: 13, textAlign: 'center' },
+  dock: { paddingHorizontal: 18, paddingBottom: 22, gap: 14 },
+  textSection: { gap: 8 },
   imageChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -879,15 +694,8 @@ const styles = StyleSheet.create({
     padding: 6,
     paddingRight: 10,
   },
-  imageThumb: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-  },
-  imageChipText: {
-    color: '#ffffff',
-    fontSize: 12,
-  },
+  imageThumb: { width: 34, height: 34, borderRadius: 8 },
+  imageChipText: { color: '#ffffff', fontSize: 12 },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -899,19 +707,8 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     gap: 6,
   },
-  iconAction: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  textInput: {
-    flex: 1,
-    color: '#ffffff',
-    fontSize: 14,
-    paddingVertical: 8,
-  },
+  iconAction: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  textInput: { flex: 1, color: '#ffffff', fontSize: 14, paddingVertical: 8 },
   sendBtn: {
     width: 36,
     height: 36,
@@ -920,65 +717,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sendBtnDisabled: {
-    opacity: 0.4,
-  },
+  sendBtnDisabled: { opacity: 0.4 },
   controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 20,
+    justifyContent: 'space-evenly',
   },
   ctrlBtn: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: BTN,
+    height: BTN,
+    borderRadius: BTN / 2,
     backgroundColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  ctrlBtnAmber: {
-    backgroundColor: '#fbbf24',
-  },
-  ctrlBtnCyan: {
-    backgroundColor: '#22d3ee',
-  },
-  micBtn: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: '#f59e0b',
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 6,
-  },
-  micBtnActive: {
-    backgroundColor: '#fde68a',
-  },
-  hangupRow: {
-    alignItems: 'center',
-    paddingTop: 4,
-    gap: 4,
-  },
-  hangupBtn: {
-    width: 62,
-    height: 62,
-    borderRadius: 31,
+  ctrlBtnAmber: { backgroundColor: '#fbbf24' },
+  ctrlBtnCyan: { backgroundColor: '#22d3ee' },
+  micBtn: { backgroundColor: '#f59e0b', elevation: 6 },
+  micBtnActive: { backgroundColor: '#fde68a' },
+  exitBtn: {
     backgroundColor: '#dc2626',
-    alignItems: 'center',
-    justifyContent: 'center',
     borderWidth: 2,
     borderColor: 'rgba(255,255,255,0.25)',
-    elevation: 8,
-    shadowColor: '#000000',
-    shadowOpacity: 0.4,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
-  },
-  hangupLabel: {
-    color: 'rgba(255,255,255,0.75)',
-    fontSize: 11,
-    fontWeight: '700',
+    elevation: 6,
   },
 });
 

@@ -4,6 +4,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
+import { SEXUAL_CONTENT_MESSAGE, videoHasSexualContent } from './videoModeration';
 import { compressVideo, compressVideoLow, renderSlideshow, renderVideo } from '../../modules/media-compress';
 import { withRetry } from './retry';
 import { invalidate } from './swr';
@@ -292,6 +293,8 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   let lowSrc: string | null = null;
   for (const s of p.sources) {
     if (p.kind === 'video' && mode === 'publish' && !/^https?:/.test(s)) {
+      // Safety check runs in parallel with the render/upload and is awaited before the post is created.
+      const check = videoHasSexualContent(s);
       // Android: on-device Media3 mux of segments/speed/sound into one MP4 (falls back to compression only).
       const e = p.edit;
       // Filter + brightness/contrast/saturation are baked into the uploaded file (Android render).
@@ -309,6 +312,7 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
       const base = done;
       try { stream_uid = await uploadToStream(small, (f) => onProgress?.(base + f * 0.98, total)); media_urls.push(streamHls(stream_uid)); }
       catch (e) { if (/1 GB|10 minutes|1080p/.test((e as Error).message)) throw e; media_urls.push(await uploadMedia(small, 'video')); lowSrc = small; }
+      if (await check) throw new Error(SEXUAL_CONTENT_MESSAGE);
     } else media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video'));
     tick();
   }
@@ -713,7 +717,11 @@ export async function fetchGroupMessages(id: string): Promise<GroupMessage[]> {
 /** Uploads media (photo or recorded voice) then sends; server charges the per-kind fee. */
 export async function sendGroupMessage(id: string, kind: GroupFeeKind, body: string, localMedia?: string, replyTo?: number | null): Promise<number> {
   let media: string | null = null;
-  if (localMedia) media = kind === 'photo' ? await uploadMedia(localMedia, 'photo') : kind === 'video' ? await uploadMedia(localMedia, 'video') : await uploadVoice(localMedia);
+  if (localMedia && kind === 'video') {
+    const check = videoHasSexualContent(localMedia);
+    media = await uploadMedia(localMedia, 'video');
+    if (await check) throw new Error(SEXUAL_CONTENT_MESSAGE);
+  } else if (localMedia) media = kind === 'photo' ? await uploadMedia(localMedia, 'photo') : await uploadVoice(localMedia);
   return must(await supabase.rpc(RPC.grpSend, { p_group: id, p_kind: kind, p_body: body, p_media: media, p_reply: replyTo ?? null })) as number;
 }
 export async function editGroupMessage(id: number, body: string) { must(await supabase.rpc(RPC.grpEdit, { p_id: id, p_body: body })); }

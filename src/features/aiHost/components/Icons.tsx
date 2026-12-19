@@ -155,6 +155,43 @@ export const SearchIcon: React.FC<IconProps> = ({
   </Svg>
 );
 
+/** Three-line menu (opens conversation history). */
+export const MenuIcon: React.FC<IconProps> = ({
+  size = 22,
+  color = '#ffffff',
+  strokeWidth = 2.2,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line x1="4" y1="6" x2="20" y2="6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    <Line x1="4" y1="12" x2="20" y2="12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    <Line x1="4" y1="18" x2="20" y2="18" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+  </Svg>
+);
+
+/** Exit: door frame with an arrow leaving it. */
+export const ExitIcon: React.FC<IconProps> = ({
+  size = 22,
+  color = '#ffffff',
+  strokeWidth = 2.2,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+    <Polyline points="16 17 21 12 16 7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+    <Line x1="21" y1="12" x2="9" y2="12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+  </Svg>
+);
+
+export const PlusIcon: React.FC<IconProps> = ({
+  size = 18,
+  color = '#121214',
+  strokeWidth = 2.4,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line x1="12" y1="5" x2="12" y2="19" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    <Line x1="5" y1="12" x2="19" y2="12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+  </Svg>
+);
+
 /** Phone hang-up handset (red close / end button). */
 export const HangupIcon: React.FC<IconProps> = ({
   size = 24,

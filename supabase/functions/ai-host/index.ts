@@ -39,7 +39,8 @@ interface IncomingUser {
 }
 
 interface RequestPayload {
-  action: 'greet' | 'chat' | 'voice_turn' | 'tts';
+  action: 'greet' | 'chat' | 'voice_turn' | 'tts' | 'moderate';
+  images?: Array<{ base64: string; mimeType: string }>;
   language?: Language;
   voicePersona?: VoicePersona;
   text?: string;
@@ -64,8 +65,21 @@ const DAILY_LIMIT = 5;
 const LIMIT_ERROR = 'daily limit exceeded';
 
 // Lowest / fastest models first; the next one is used automatically when a model is unavailable.
-const CHAT_MODELS = ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'];
-const TTS_MODELS = ['gemini-2.5-flash-preview-tts', 'gemini-3.8-flash-lite-tts'];
+// When the main model's quota runs out, every other model is tried in turn before reporting the limit.
+const CHAT_MODELS = [
+  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-3-flash-preview',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-2.5-pro',
+];
+const TTS_MODELS = [
+  'gemini-2.5-flash-preview-tts',
+  'gemini-3.8-flash-lite-tts',
+  'gemini-2.5-pro-preview-tts',
+];
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -220,18 +234,25 @@ async function createInteraction(
   params: InteractionParams
 ) {
   let lastErr: unknown;
+  let quotaErr: unknown = null;
   for (const model of models) {
-    try {
-      return await (client.interactions.create as (p: InteractionParams) => Promise<any>)({
-        ...params,
-        model,
-      });
-    } catch (err) {
-      lastErr = err;
-      if (isQuotaError(err)) throw err;
+    // Two tries per model: a short back-off absorbs per-minute rate limits.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await (client.interactions.create as (p: InteractionParams) => Promise<any>)({
+          ...params,
+          model,
+        });
+      } catch (err) {
+        lastErr = err;
+        if (!isQuotaError(err)) break;
+        quotaErr = err;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 600));
+      }
     }
   }
-  throw lastErr;
+  // Only when every model is exhausted by quota is "daily limit exceeded" reported.
+  throw quotaErr ?? lastErr;
 }
 
 async function synthesizeWav(
@@ -308,7 +329,13 @@ async function userKeyOf(req: Request): Promise<string> {
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 64);
-  return device ? `d:${device}` : '';
+  if (device) return `d:${device}`;
+  // Last resort (old app builds without a device id): a stable anonymous key from network + client.
+  const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || 'unknown';
+  const ua = req.headers.get('user-agent') ?? '';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${ip}|${ua}`));
+  const hex = Array.from(new Uint8Array(digest)).slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `a:${hex}`;
 }
 
 function ethiopiaDay(): string {
@@ -392,8 +419,47 @@ Deno.serve(async (req: Request) => {
     const includeAudio = payload.includeAudio !== false;
     const userKey = await userKeyOf(req);
 
-    if (!userKey) {
-      return jsonResponse({ error: 'Unable to identify the user.' }, 401);
+    // Upload safety check (silent): classifies video frames, never stored and never counted as a reply.
+    if (action === 'moderate') {
+      const imgs = (payload.images ?? [])
+        .filter((i) => i?.base64 && i?.mimeType)
+        .slice(0, 5);
+      if (!imgs.length) return jsonResponse({ flagged: false });
+      try {
+        const res = await createInteraction(ai, CHAT_MODELS, {
+          system_instruction:
+            'You are a strict content-safety classifier for a video app. Decide whether ANY of the frames shows sexual activity, sexual intercourse, explicit nudity of genitals or breasts, or clearly pornographic content. Normal swimwear, kissing, dancing or fitness content is NOT sexual.',
+          input: [
+            {
+              type: 'user_input',
+              content: [
+                ...imgs.map((i) => ({
+                  type: 'image',
+                  mime_type: i.mimeType,
+                  data: i.base64.replace(/^data:[^;]+;base64,/, '').trim(),
+                })),
+                { type: 'text', text: 'These are frames from the middle of one uploaded video. Is it sexual content?' },
+              ],
+            },
+          ],
+          generation_config: { temperature: 0, thinking_level: 'minimal' },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: { sexual: { type: 'boolean' } },
+              required: ['sexual'],
+            },
+          },
+          store: false,
+        });
+        const out = JSON.parse(res.output_text?.trim() || '{}') as { sexual?: boolean };
+        return jsonResponse({ flagged: out.sexual === true });
+      } catch (err) {
+        console.error('moderate failed', err);
+        return jsonResponse({ flagged: false });
+      }
     }
 
     // Server-owned per-user history — never mixed between users.
@@ -410,11 +476,13 @@ Deno.serve(async (req: Request) => {
         });
       }
       const greeting =
-        'ሰላም ጤና ይስጥልኝ! እኔ ደሱ እባላለሁ፤ የቢ ቱክ ዲጂታል አስተናጋጅ እና የደንበኞች አገልግሎት ረዳት ነኝ። እባክዎ ምን እንድረዳዎት ይፈልጋሉ?';
+        language === 'en'
+          ? "Hello and welcome! I'm Desu, Bee Took's digital host and customer support assistant. How can I help you today?"
+          : 'ሰላም ጤና ይስጥልኝ! እኔ ደሱ እባላለሁ፤ የቢ ቱክ ዲጂታል አስተናጋጅ እና የደንበኞች አገልግሎት ረዳት ነኝ። እባክዎ ምን እንድረዳዎት ይፈልጋሉ?';
       let audio: { audioBase64?: string; audioMimeType?: string } = {};
       if (includeAudio) {
         try {
-          audio = await synthesizeWav(greeting, currentPersona, 'am');
+          audio = await synthesizeWav(greeting, currentPersona, language);
         } catch (err) {
           if (isQuotaError(err)) return limitResponse();
           // Greeting stays readable even when voice synthesis fails.

@@ -1,5 +1,6 @@
 import { useSmoothProgress } from '../../lib/useSmoothProgress';
 import { friendlyError } from '../../lib/errors';
+import { isContentBlocked } from '../../lib/videoModeration';
 // Port of Shell.tsx PostSteps: Edit → Details → Review, draft save, schedule, simulated posting.
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
@@ -36,6 +37,13 @@ export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDra
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setFailed(null);
     try { await fn(); } catch (e) {
+      if (isContentBlocked(e)) {
+        const m = (e as Error).message;
+        setFailed(m);
+        notify('Video not allowed', m);
+        setBusy(false); setProgress(null);
+        return;
+      }
       const msg = friendlyError(e) || 'Upload failed. Check your connection and try again.';
       setFailed(msg);
       notify('Could not post', `${msg}\nYour post was saved to Drafts — tap "Try again" when you're back online.`);
@@ -137,7 +145,7 @@ export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDra
           const r = await onPost({ ...post, scheduleAt }, (d, t) => setProgress(Math.round((d / t) * 100)));
           onClose(r === 'scheduled' ? `Scheduled for ${new Date(scheduleAt!).toLocaleString()}` : 'Posted');
         })}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.primaryT}>{failed ? 'Try again' : scheduleAt ? 'Schedule post' : 'Post'}</Text>}</Pressable>
-        {!!failed && !busy && <Text testID="post-error" style={{ color: '#E53935', textAlign: 'center', fontSize: 12 }}>Upload failed: {failed}. Saved to Drafts.</Text>}
+        {!!failed && !busy && <Text testID="post-error" style={{ color: '#E53935', textAlign: 'center', fontSize: 12 }}>{failed.startsWith('Upload blocked') ? failed : `Upload failed: ${failed}. Saved to Drafts.`}</Text>}
         {shown !== null && (
           <View style={{ gap: 6 }}>
             <View style={s.track}><View style={[s.fill, { width: `${shown}%` }]} /></View>

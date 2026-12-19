@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createAudioPlayer,
   RecordingPresets,
-  requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
   type AudioPlayer,
 } from 'expo-audio';
+import { ensureMicPermission, type MicPermission } from '../permissions';
 
 export interface RecordedVoiceClip {
   base64: string;
@@ -98,20 +98,23 @@ export function useVoiceSession() {
     [stopPlayback]
   );
 
-  const startRecording = useCallback(async (): Promise<boolean> => {
+  const startRecording = useCallback(async (): Promise<MicPermission> => {
     stopPlayback();
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) {
-      return false;
+    const perm = await ensureMicPermission();
+    if (perm !== 'granted') return perm;
+    try {
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setIsRecording(true);
+      return 'granted';
+    } catch {
+      setIsRecording(false);
+      return 'denied';
     }
-    await setAudioModeAsync({
-      allowsRecording: true,
-      playsInSilentMode: true,
-    });
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-    setIsRecording(true);
-    return true;
   }, [recorder, stopPlayback]);
 
   const stopRecording = useCallback(async (): Promise<RecordedVoiceClip | null> => {

@@ -1,52 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AiHostScreen, type AiHostImageInput, type AiHostUser } from './index';
 import { createScreenShareSession } from './screenShare';
+import { getDeviceId } from './deviceId';
 import { fetchMyProfile } from '../../lib/api';
 import { partnerOverview } from '../../lib/partner';
 import { useMyVip } from '../../components/Vip';
 import { supabase } from '../../lib/supabase';
-
-const DEVICE_ID_KEY = 'beetook.aiHost.deviceId';
-
-/** Stable id for guests (signed-in users are identified by their Supabase session on the server). */
-function useDeviceId(): string | null {
-  const [id, setId] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void AsyncStorage.getItem(DEVICE_ID_KEY)
-      .then((stored) => {
-        if (!alive) return;
-        if (stored) {
-          setId(stored);
-          return;
-        }
-        const fresh = `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-        setId(fresh);
-        void AsyncStorage.setItem(DEVICE_ID_KEY, fresh).catch(() => undefined);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
-  return id;
-}
 
 /** Wraps the Desu AI Host screen with the signed-in user's Bee Took stats, the screenshot picker and screen sharing. */
 export function AiHostPage({ onBack }: { onBack: () => void }) {
   const vip = useMyVip();
   const [me, setMe] = useState<Omit<AiHostUser, 'isVip'> | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const deviceId = useDeviceId();
+  const [deviceId, setDeviceId] = useState<string | null>(null);
   const screenShare = useMemo(() => createScreenShareSession(), []);
   const sharingRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
+    void getDeviceId().then((id) => { if (alive) setDeviceId(id); });
     void supabase.auth.getSession().then(({ data }) => { if (alive) setToken(data.session?.access_token ?? null); }).catch(() => undefined);
+    const sub = supabase.auth.onAuthStateChange((_e, session) => { if (alive) setToken(session?.access_token ?? null); });
     void Promise.all([
       fetchMyProfile(),
       partnerOverview().catch(() => null),
@@ -63,6 +39,7 @@ export function AiHostPage({ onBack }: { onBack: () => void }) {
     }).catch(() => undefined);
     return () => {
       alive = false;
+      sub.data.subscription.unsubscribe();
       if (sharingRef.current) {
         sharingRef.current = false;
         screenShare.stop();
@@ -110,6 +87,7 @@ export function AiHostPage({ onBack }: { onBack: () => void }) {
       onUser={user}
       authToken={token}
       deviceId={deviceId}
+      initialLanguage="en"
       onPickImage={pickImage}
       onStartScreenShare={startScreenShare}
       onStopScreenShare={stopScreenShare}

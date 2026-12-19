@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -12,7 +14,7 @@ import {
   BEE_TOOK_GUIDE_SECTIONS,
   type BeeTookCategoryId,
 } from '../data/beeTookGuide';
-import type { AiHostLanguage, AiHostUser } from '../types';
+import type { AiHostUser } from '../types';
 import {
   BookOpenIcon,
   ChevronDownIcon,
@@ -23,24 +25,21 @@ import {
 
 interface BeeTookGuideModalProps {
   visible: boolean;
-  language: AiHostLanguage;
   user?: AiHostUser | null;
   onClose: () => void;
-  onToggleLanguage: () => void;
   onAskTopic: (prompt: string) => void;
   onRequestScreenHelp?: () => void;
 }
 
 export const BeeTookGuideModal: React.FC<BeeTookGuideModalProps> = ({
   visible,
-  language,
   user,
   onClose,
-  onToggleLanguage,
   onAskTopic,
   onRequestScreenHelp,
 }) => {
-  const isAm = language === 'am';
+  // English-only UI.
+  const isAm = false;
   const [tab, setTab] = useState<'guide' | 'eligibility'>('guide');
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<BeeTookCategoryId | null>('gifts');
@@ -91,12 +90,11 @@ export const BeeTookGuideModal: React.FC<BeeTookGuideModalProps> = ({
   return (
     <Modal
       visible={visible}
-      transparent
       animationType="slide"
+      statusBarTranslucent
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
         <View style={styles.sheet}>
           {/* Header */}
           <View style={styles.header}>
@@ -114,9 +112,6 @@ export const BeeTookGuideModal: React.FC<BeeTookGuideModalProps> = ({
               </View>
             </View>
             <View style={styles.headerRight}>
-              <Pressable onPress={onToggleLanguage} style={styles.langBtn}>
-                <Text style={styles.langBtnText}>{isAm ? 'EN' : 'አማ'}</Text>
-              </Pressable>
               <Pressable onPress={onClose} style={styles.closeBtn}>
                 <CloseIcon size={20} color="#e5e7eb" />
               </Pressable>
@@ -433,20 +428,13 @@ export const BeeTookGuideModal: React.FC<BeeTookGuideModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0,0,0,0.62)',
+    backgroundColor: '#101114',
   },
   sheet: {
-    width: '90%',
-    maxWidth: 370,
-    height: '100%',
+    flex: 1,
+    width: '100%',
     backgroundColor: '#101114',
-    borderLeftWidth: 1,
-    borderLeftColor: 'rgba(251,191,36,0.22)',
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 44,
   },
   header: {
     flexDirection: 'row',
@@ -484,17 +472,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-  },
-  langBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-  },
-  langBtnText: {
-    color: '#fde68a',
-    fontSize: 11,
-    fontWeight: '700',
   },
   closeBtn: {
     width: 36,

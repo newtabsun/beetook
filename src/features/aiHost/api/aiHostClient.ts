@@ -1,4 +1,5 @@
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from '../../../lib/supabase';
+import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from '../../../lib/supabase';
+import { getDeviceId } from '../deviceId';
 import type {
   AiHostImageInput,
   AiHostLanguage,
@@ -40,14 +41,25 @@ export function resolveAiHostUrl(override?: string): string {
   return `${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/ai-host`;
 }
 
-function buildHeaders(authToken?: string | null, deviceId?: string | null): Record<string, string> {
-  const headers: Record<string, string> = {
+/**
+ * Always sends a fresh (auto-refreshed) session token plus the device id, so the server can
+ * identify the user even when the token has expired or the id was still loading.
+ */
+async function buildHeaders(authToken?: string | null, deviceId?: string | null): Promise<Record<string, string>> {
+  let token = authToken || null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    token = data.session?.access_token ?? token;
+  } catch {
+    // keep the token we were given
+  }
+  const device = deviceId || (await getDeviceId());
+  return {
     'Content-Type': 'application/json',
     apikey: SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${authToken || SUPABASE_ANON_KEY}`,
+    Authorization: `Bearer ${token || SUPABASE_ANON_KEY}`,
+    'x-device-id': device,
   };
-  if (deviceId) headers['x-device-id'] = deviceId;
-  return headers;
 }
 
 /** Maps Gemini quota / rate-limit failures to the one message users are shown. */
@@ -71,7 +83,7 @@ export async function fetchNewUserGreeting(
   const url = resolveAiHostUrl(options.edgeFunctionUrl);
   const res = await fetch(url, {
     method: 'POST',
-    headers: buildHeaders(options.authToken, options.deviceId),
+    headers: await buildHeaders(options.authToken, options.deviceId),
     body: JSON.stringify({
       action: 'greet',
       language,
@@ -94,7 +106,7 @@ export async function sendAiHostTurn(
   const url = resolveAiHostUrl(options.edgeFunctionUrl);
   const res = await fetch(url, {
     method: 'POST',
-    headers: buildHeaders(options.authToken, options.deviceId),
+    headers: await buildHeaders(options.authToken, options.deviceId),
     body: JSON.stringify({
       action: params.action,
       language: params.language,
@@ -116,4 +128,23 @@ export async function sendAiHostTurn(
     throw hostError(res.status, data);
   }
   return data as AiHostResponse;
+}
+
+/** Asks the server whether video frames contain sexual content. Fails open (returns false) on errors. */
+export async function moderateFrames(frames: AiHostImageInput[]): Promise<boolean> {
+  if (!frames.length) return false;
+  try {
+    const res = await fetch(resolveAiHostUrl(), {
+      method: 'POST',
+      headers: await buildHeaders(null, null),
+      body: JSON.stringify({
+        action: 'moderate',
+        images: frames.map((f) => ({ base64: f.base64, mimeType: f.mimeType })),
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { flagged?: boolean };
+    return res.ok && data.flagged === true;
+  } catch {
+    return false;
+  }
 }

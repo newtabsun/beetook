@@ -30,9 +30,16 @@ class ScreenCaptureModule : Module() {
     AsyncFunction("requestPermission") { promise: Promise ->
       mainHandler.post {
         try {
+          if (ScreenCaptureEngine.isActive) {
+            promise.resolve(true)
+            return@post
+          }
+          if (pendingPromise != null) {
+            promise.resolve(false)
+            return@post
+          }
           val ctx = appContext.reactContext ?: throw IllegalStateException("No context")
           val manager = ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-          pendingPromise?.resolve(false)
           pendingPromise = promise
           appContext.throwingActivity.startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CODE_SCREEN_CAPTURE)
         } catch (e: Throwable) {
@@ -92,9 +99,20 @@ class ScreenCaptureModule : Module() {
         } else {
           ctx.startService(serviceIntent)
         }
-        mainHandler.postDelayed({
-          promise.resolve(ScreenCaptureEngine.isActive)
-        }, 350)
+        // The foreground service creates the projection asynchronously: wait for it (up to ~4 s)
+        // instead of reporting a false "not allowed" that made users grant permission again.
+        var attempts = 0
+        val poll = object : Runnable {
+          override fun run() {
+            if (ScreenCaptureEngine.isActive || attempts >= 20) {
+              promise.resolve(ScreenCaptureEngine.isActive)
+            } else {
+              attempts += 1
+              mainHandler.postDelayed(this, 200)
+            }
+          }
+        }
+        mainHandler.postDelayed(poll, 200)
       } catch (e: Throwable) {
         promise.reject("E_SCREEN_CAPTURE", e.message ?: "Unable to start screen capture", e)
       }
