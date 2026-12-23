@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAudioPlayer } from 'expo-audio';
 import { useAppActive } from '../../lib/appActive';
-import { LAYERS, RACE_AUDIO, clamp01, loadOf, mixOf, revOf, voice, type CarTone } from './raceAudioConfig';
+import { LAYERS, RACE_AUDIO, clamp01, duckTarget, loadOf, mixOf, revOf, voice, type CarTone } from './raceAudioConfig';
 
 export type { CarTone } from './raceAudioConfig';
 
@@ -41,7 +41,7 @@ export function useRaceAudio(cars: { 0: CarTone; 1: CarTone }, playing: boolean,
     const s = live.current;
     if (!s.playing || s.level <= 0) return;
     const p = rev[side];
-    try { p.volume = clamp01(revOf(side, s.primarySide) * s.level); void p.seekTo(0); p.play(); } catch { /* ignore */ }
+    try { p.volume = clamp01(revOf(side, s.primarySide) * s.level * RACE_AUDIO.master * duckTarget()); void p.seekTo(0); p.play(); } catch { /* ignore */ }
   }, [rev]);
 
   useEffect(() => {
@@ -54,7 +54,7 @@ export function useRaceAudio(cars: { 0: CarTone; 1: CarTone }, playing: boolean,
         c.play(); h.play();
       } catch { /* ignore */ }
     });
-    let raf = 0; let last = 0;
+    let raf = 0; let last = 0; let duck = duckTarget();
     const loop = (t: number) => {
       raf = requestAnimationFrame(loop);
       // Volume / pitch easing needs ~20 updates per second, not 60: fewer native audio calls, same sound.
@@ -62,10 +62,12 @@ export function useRaceAudio(cars: { 0: CarTone; 1: CarTone }, playing: boolean,
       const dt = last ? Math.min((t - last) / 1000, 0.15) : 0; last = t;
       const e = 1 - Math.exp(-dt * (1000 / RACE_AUDIO.smoothMs));
       const s = live.current;
+      const want = duckTarget();
+      duck += (want - duck) * (1 - Math.exp(-dt / (want < duck ? 0.06 : 0.35))); // down at once, back up gently
       for (const side of [0, 1] as const) {
         const a = s.applied[side];
         a.load += (loadOf(s.cars[side]) - a.load) * e;
-        const v = voice(a.load, RACE_AUDIO.master * mixOf(side, s.primarySide) * s.level);
+        const v = voice(a.load, RACE_AUDIO.master * mixOf(side, s.primarySide) * s.level * duck);
         const cp = cruise[side]; const hp = high[side];
         if (Math.abs(v.vc - a.vc) > 0.004) { a.vc = v.vc; cp.volume = clamp01(v.vc); }
         if (Math.abs(v.vh - a.vh) > 0.004) { a.vh = v.vh; hp.volume = clamp01(v.vh); }

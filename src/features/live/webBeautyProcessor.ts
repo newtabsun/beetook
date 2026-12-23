@@ -1,13 +1,14 @@
 // Web beauty for the LiveKit camera track: WebGL smoothing + whitening, published as the processed track.
-// Low latency: exactly one render per camera frame (requestVideoFrameCallback), capped at 640 px wide (phones cannot run the
-// shader at 720p+ in real time; that was the lag), stepping down further on slow devices.
+// Low latency: exactly one render per camera frame (requestVideoFrameCallback), capped at 640 px on the short side,
+// with the blur on an even smaller copy, stepping down further on slow devices.
 // Never black: the processed track is only used once a first frame was really drawn; if none arrives within 1.5 s
 // (autoplay blocked, WebGL context lost, ...) the raw camera is used and `unsupported` is set so the UI can tell the user.
 import type { Track, TrackProcessor, VideoProcessorOptions } from 'livekit-client';
-import { BEAUTY_FS, BEAUTY_VS } from '../../../modules/gpupixel-camera/webShader';
+import { BeautyPipeline } from '../../../modules/gpupixel-camera/webShader';
 import type { BeautyLevels } from '../../../modules/gpupixel-camera';
 
-const MAX_WIDTHS = [640, 540, 426, 320];
+// Short side of the published picture and of the blur's working image, best first (a slow device steps down, never up).
+const QUALITY = [{ out: 640, blur: 360 }, { out: 540, blur: 270 }, { out: 432, blur: 216 }, { out: 360, blur: 180 }];
 const FIRST_FRAME_MS = 1500;
 type VideoEl = HTMLVideoElement & {
   requestVideoFrameCallback?: (cb: (now: number) => void) => number;
@@ -48,17 +49,8 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, desynchronized: true, powerPreference: 'high-performance' });
     if (!gl) { this.passThrough(opts.track); return; }
-    const sh = (t: number, s: string) => { const o = gl.createShader(t)!; gl.shaderSource(o, s); gl.compileShader(o); return o; };
-    const pr = gl.createProgram()!;
-    gl.attachShader(pr, sh(gl.VERTEX_SHADER, BEAUTY_VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, BEAUTY_FS)); gl.linkProgram(pr); gl.useProgram(pr);
-    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { this.passThrough(opts.track); return; }
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE));
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    const uPx = gl.getUniformLocation(pr, 'px'); const uSm = gl.getUniformLocation(pr, 'sm'); const uWh = gl.getUniformLocation(pr, 'wh');
-    gl.uniform1f(gl.getUniformLocation(pr, 'm'), 0); // un-mirrored: viewers see the real orientation
+    let pipe: BeautyPipeline;
+    try { pipe = new BeautyPipeline(gl); } catch { this.passThrough(opts.track); return; }
 
     const schedule = () => {
       this.handle = video.requestVideoFrameCallback ? video.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
@@ -66,15 +58,13 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
     const draw = (now: number) => {
       if (this.stopped) return;
       schedule();
-      const vw = video.videoWidth;
-      if (!vw || video.readyState < 2) return;
-      const w = Math.min(vw, MAX_WIDTHS[this.step]) & ~1;
-      const h = Math.round((video.videoHeight * w) / vw) & ~1;
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
-      gl.uniform2f(uPx, 1 / w, 1 / h);
-      gl.uniform1f(uSm, this.levels.smoothing); gl.uniform1f(uWh, this.levels.whitening);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const vw = video.videoWidth; const vh = video.videoHeight;
+      if (!vw || !vh || video.readyState < 2) return;
+      const q = QUALITY[this.step];
+      const k = Math.min(1, q.out / Math.min(vw, vh));
+      const w = Math.round(vw * k) & ~1; const h = Math.round(vh * k) & ~1;
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      pipe.draw(video, w, h, this.levels, false, q.blur); // un-mirrored: viewers see the real orientation
       if (this.gotFrame) { this.gotFrame(); this.gotFrame = undefined; }
       this.watch(now);
     };
@@ -97,7 +87,7 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
     if (dt < 2000) return;
     const src = (q?.totalVideoFrames ?? 0) - this.winSource;
     const slow = src > 0 ? this.winFrames < src * 0.85 : (this.winFrames * 1000) / dt < 20;
-    if (slow && this.step < MAX_WIDTHS.length - 1) this.step += 1;
+    if (slow && this.step < QUALITY.length - 1) this.step += 1;
     this.winStart = now; this.winFrames = 0; this.winSource = q?.totalVideoFrames ?? 0;
   }
 

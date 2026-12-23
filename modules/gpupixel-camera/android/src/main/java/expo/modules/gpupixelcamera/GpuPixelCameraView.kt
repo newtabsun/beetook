@@ -356,28 +356,6 @@ class GpuPixelCameraView(context: Context, appContext: AppContext) : ExpoView(co
     @Volatile var liveS = 0f
     @Volatile var liveW = 0f
 
-    /** One RGBA frame through the shared pipeline on the GPUPixel worker thread. Null = skip (slow / unavailable). */
-    fun beautyRgba(ctx: Context, rgba: ByteArray, w: Int, h: Int): ByteArray? {
-      val out = arrayOfNulls<ByteArray>(1)
-      val latch = java.util.concurrent.CountDownLatch(1)
-      work.post {
-        try {
-          ensurePipeline(ctx)
-          val src = source; val b = beauty; val sink = raw
-          if (src != null && b != null && sink != null) {
-            if (liveS != appliedS || liveW != appliedW) {
-              b.SetProperty("skin_smoothing", smoothCurve(liveS)); b.SetProperty("whiteness", liveW)
-              appliedS = liveS; appliedW = liveW
-            }
-            src.ProcessData(rgba, w, h, w * 4, GPUPixelSourceRawData.FRAME_TYPE_RGBA)
-            val buf = sink.GetRgbaBuffer()
-            if (buf != null && buf.size >= w * h * 4 && sink.GetWidth() == w) out[0] = buf
-          }
-        } catch (_: Throwable) { } finally { latch.countDown() }
-      }
-      return if (latch.await(50, java.util.concurrent.TimeUnit.MILLISECONDS)) out[0] else null
-    }
-
     /** Background pre-warm (app start) so the first camera open skips GPUPixel init. */
     fun prewarm(ctx: Context) { work.post { ensurePipeline(ctx) } }
 

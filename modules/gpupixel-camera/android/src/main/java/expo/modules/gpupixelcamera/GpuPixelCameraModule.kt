@@ -10,9 +10,7 @@ class GpuPixelCameraModule : Module() {
     OnCreate {
       appContext.reactContext?.let { CrashLog.install(it); GpuPixelCameraView.prewarm(it) }
       // Beauty for LiveKit camera tracks: track._setVideoEffect("gpupixel-beauty") in JS.
-      appContext.reactContext?.applicationContext?.let { c ->
-        try { com.oney.WebRTCModule.videoEffects.ProcessorProvider.addProcessor("gpupixel-beauty") { LiveBeautyProcessor(c) } } catch (_: Throwable) { }
-      }
+      try { com.oney.WebRTCModule.videoEffects.ProcessorProvider.addProcessor("gpupixel-beauty") { LiveBeautyProcessor() } } catch (_: Throwable) { }
     }
     Function("setLiveBeauty") { s: Double, w: Double -> GpuPixelCameraView.liveS = s.toFloat().coerceIn(0f, 1f); GpuPixelCameraView.liveW = w.toFloat().coerceIn(0f, 1f) }
     // Camera must not keep running (or be closed by the OS mid-frame) while the app is in the background.

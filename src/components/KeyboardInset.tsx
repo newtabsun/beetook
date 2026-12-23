@@ -1,7 +1,6 @@
-// App-wide keyboard handling. Android edge-to-edge ignores adjustResize, so we pad the
-// container by the measured keyboard height (native: Keyboard events, web: visualViewport).
-import { useEffect, useState, type ReactNode } from 'react';
-import { Keyboard, Platform, View, Dimensions, type StyleProp, type ViewStyle } from 'react-native';
+// App-wide keyboard handling (native: Keyboard events, web: visualViewport), see useKeyboardPad.
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Keyboard, Platform, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 
 export function useKeyboardHeight() {
   const [h, setH] = useState(0);
@@ -30,49 +29,48 @@ export function useKeyboardHeight() {
   return h;
 }
 
-/** Pads its bottom by the keyboard height so focused inputs and chat composers stay visible. */
-export function KeyboardInset({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  const h = useKeyboardHeight();
-  return <View style={[{ flex: 1 }, style, h ? { paddingBottom: h } : null]}>{children}</View>;
+/**
+ * Bottom padding that puts content right above the keyboard, whatever the phone does with its window.
+ * Some Android phones shrink the window for the keyboard, others draw the keyboard over it, and the reported window size does
+ * not tell which: counting the keyboard on a window that had already shrunk pushed the live comment box to the top of the
+ * screen. So the view itself is measured: only the part of the keyboard height that the view did NOT already lose is padded.
+ * Put `onLayout` on the full-height view whose bottom gets the padding (the padding must not change that view's own height).
+ */
+export function useKeyboardPad(): { pad: number; open: boolean; onLayout: (e: LayoutChangeEvent) => void } {
+  const kb = useKeyboardHeight();
+  const m = useRef({ full: 0, now: 0, w: 0, kb: 0, t: null as ReturnType<typeof setTimeout> | null });
+  const [pad, setPad] = useState(0);
+  const compute = useCallback(() => {
+    const c = m.current;
+    const lost = Math.max(0, c.full - c.now);
+    // iOS: the app-level KeyboardAvoidingView has already lifted everything. Web: a page either resizes or not, same rule.
+    const next = c.kb > 0 ? Math.max(0, Math.round(c.kb - lost)) : 0;
+    setPad((q) => (q === next ? q : next));
+  }, []);
+  /** Keyboard closed for a moment: the present height is the full height (rotation, split screen). */
+  const settle = useCallback(() => {
+    const c = m.current;
+    if (c.t) clearTimeout(c.t);
+    c.t = setTimeout(() => { c.t = null; if (!c.kb) c.full = c.now; }, 700);
+  }, []);
+  useEffect(() => { m.current.kb = kb; compute(); if (!kb) settle(); }, [kb, compute, settle]);
+  useEffect(() => () => { const { t } = m.current; if (t) clearTimeout(t); }, []);
+  const onLayout = useCallback((e: LayoutChangeEvent) => {
+    const { height, width } = e.nativeEvent.layout; const c = m.current;
+    if (width !== c.w) { c.w = width; c.full = height; }
+    c.now = height;
+    // The window can shrink a moment BEFORE the keyboard is reported, so the largest recent height counts as full.
+    c.full = Math.max(c.full, height);
+    compute();
+    if (!c.kb) settle();
+  }, [compute, settle]);
+  return { pad: Platform.OS === 'ios' ? 0 : pad, open: kb > 0, onLayout };
 }
 
-/**
- * Bottom padding that puts a full-screen overlay's composer right above the keyboard in every layout mode:
- * - iOS: the app-level KeyboardAvoidingView already lifts the content → 0.
- * - Android: the keyboard either overlays our window (edge-to-edge) → keyboard height, or the window itself
- *   resized → 0 (only the part the window did NOT already shrink by is padded, never both).
- * - Web: visualViewport gap.
- */
-export function useKeyboardOverlap(): number {
-  const [h, setH] = useState(0);
-  useEffect(() => {
-    if (Platform.OS === 'ios') return undefined;
-    if (Platform.OS === 'web') {
-      const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-      if (!vv) return undefined;
-      let raf = 0;
-      const update = () => {
-        cancelAnimationFrame(raf);
-        raf = requestAnimationFrame(() => {
-          const gap = Math.round(window.innerHeight - vv.height - vv.offsetTop);
-          setH((p) => { const n = gap > 80 ? gap : 0; return p === n ? p : n; });
-        });
-      };
-      vv.addEventListener('resize', update);
-      vv.addEventListener('scroll', update);
-      return () => { cancelAnimationFrame(raf); vv.removeEventListener('resize', update); vv.removeEventListener('scroll', update); };
-    }
-    let kb = 0;
-    let base = Dimensions.get('window').height;
-    const compute = () => {
-      const shrink = Math.max(0, base - Dimensions.get('window').height);
-      const next = kb > 0 ? Math.max(0, Math.round(kb - shrink)) : 0;
-      setH((p) => (p === next ? p : next));
-    };
-    const a = Keyboard.addListener('keyboardDidShow', (e) => { kb = Math.round(e.endCoordinates.height); compute(); });
-    const b = Keyboard.addListener('keyboardDidHide', () => { kb = 0; base = Dimensions.get('window').height; compute(); });
-    const c = Dimensions.addEventListener('change', (d) => { if (kb === 0) base = d.window.height; compute(); });
-    return () => { a.remove(); b.remove(); c.remove(); };
-  }, []);
-  return h;
+/** Pads its bottom so focused inputs and chat composers stay visible above the keyboard. */
+export function KeyboardInset({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const h = useKeyboardHeight();
+  const { pad, onLayout } = useKeyboardPad();
+  const bottom = Platform.OS === 'ios' ? h : pad;
+  return <View onLayout={onLayout} style={[{ flex: 1 }, style, bottom ? { paddingBottom: bottom } : null]}>{children}</View>;
 }

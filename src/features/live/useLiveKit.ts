@@ -14,7 +14,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const maskUrl = (u: string) => u.replace(/^(wss?:\/\/)([^.]{0,4})[^.]*/, '$1$2…');
 import { fetchLiveToken, initLiveKit, reapLive, syncLivePermissions } from '../../lib/livekit';
 import { attachLiveBeauty, jsMark, setLiveBeauty, type BeautyLevels } from '../../../modules/gpupixel-camera';
-import { useAppActive } from '../../lib/appActive';
+import { onAppActiveChange, useAppActive } from '../../lib/appActive';
+import { subscribeNetwork } from '../../lib/network';
 import { WebBeautyProcessor } from './webBeautyProcessor';
 import { hasLivePermissions } from '../../lib/livePermissions';
 import { fxMark, traced } from '../../lib/liveFlags';
@@ -35,9 +36,15 @@ interface Opts {
 
 const IS_WEB = Platform.OS === 'web';
 /** A viewer asks the server to close the live when the host has been gone this long (the server double-checks). */
-const HOST_GRACE_MS = 20_000;
+const HOST_GRACE_MS = 45_000;
+/** Lost connection: how long to wait before each automatic new join. After the last one the user gets "Try again". */
+const REJOIN_MS = [800, 2000, 4000, 6000, 8000, 10_000, 10_000];
+/** Server answers that no new attempt can change. */
+const FINAL_ERROR = /ended|not found|removed|fee not paid|sign in|not configured/i;
 /** Disconnect of the previous live (switching lives): the next join waits for it, so two rooms never run at once. */
 let prevLeave: Promise<unknown> = Promise.resolve();
+
+const LOST = 'The connection was lost. Check your internet, then tap Try again.';
 
 export type Facing = 'user' | 'environment';
 /** Camera side picked on the Go Live screen: the live opens the same camera (no surprise flip at start). */
@@ -45,15 +52,16 @@ let startFacing: Facing = 'user';
 export const setLiveStartFacing = (f: Facing) => { startFacing = f; };
 const beautyIsOn = (l: BeautyLevels) => l.smoothing > 0 || l.whitening > 0;
 
-// ~24 kbps speech Opus + DTX + RED; simulcast so viewers on weak links drop to a lower layer. maintain-framerate keeps motion
+// The voice goes first: when the link is short the picture gives way, never the sound. 540p at 1.1 Mbps fits a normal 4G upload
+// (1.4 Mbps filled weak ones up, which showed as freezes). 32 kbps speech Opus + DTX + RED; simulcast so viewers on weak links drop to a lower layer. maintain-framerate keeps motion
 // smooth (and latency low) by lowering resolution instead of frame rate when the link or CPU is short.
 const ROOM_OPTS = {
   adaptiveStream: true, dynacast: true, stopLocalTrackOnUnpublish: true,
   audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
   videoCaptureDefaults: { resolution: (IS_WEB ? VideoPresets.h720 : VideoPresets.h540).resolution, facingMode: 'user' as const },
   publishDefaults: {
-    dtx: true, red: true, simulcast: true, audioPreset: { maxBitrate: 24_000 },
-    videoEncoding: { maxBitrate: 1_400_000, maxFramerate: 24 },
+    dtx: true, red: true, simulcast: true, audioPreset: { maxBitrate: 32_000, priority: 'high' as const },
+    videoEncoding: { maxBitrate: 1_100_000, maxFramerate: 24, priority: 'low' as const },
     videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360],
     degradationPreference: 'maintain-framerate' as const,
   },
@@ -112,7 +120,7 @@ export function useLiveKit(o: Opts) {
   const [permRev, setPermRev] = useState(0);      // the server moved my publish permission (seat taken / left): publish state re-runs
   // Native beauty effect state per capture (MediaStreamTrack): a camera restart / flip creates a new one, which gets it again.
   const fxTracks = useRef(new WeakMap<object, boolean>());
-  /** Native: puts the GPUPixel frame effect on (or takes it off) a camera track — the same filter as the Go Live preview. */
+  /** Native: puts the beauty frame effect on (or takes it off) a camera track — runs on the graphics chip. */
   const fx = useCallback((track?: { mediaStreamTrack?: MediaStreamTrack } | null) => {
     if (IS_WEB) return;
     const mst = track?.mediaStreamTrack;
@@ -137,12 +145,45 @@ export function useLiveKit(o: Opts) {
   // Join steps go to the native freeze report in development builds only (no state, no re-render, nothing in production).
   const log = useCallback((line: string) => { if (__DEV__) jsMark(line); }, []);
   const [hostHere, setHostHere] = useState(true); // the host is in the LiveKit room (viewers: false for long = live is over)
-  const retry = useCallback(() => { setError(''); setLink('connecting'); setAttempt((n) => n + 1); }, []);
+  const retry = useCallback(() => { tries.current = 0; setError(''); setLink('connecting'); setAttempt((n) => n + 1); }, []);
+  // Automatic new join after a lost connection (tunnel, lift, Wi-Fi ↔ mobile data): same screen, no button to press.
+  const tries = useRef(0);
+  const wasOff = useRef(false);
+  const final = useRef(false); // the server said no for good (ended, removed)
+  const rejoinT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const everIn = useRef(false); // this live was joined once: "Reconnecting", not "Connecting"
+  /** True = a new attempt is planned. */
+  const rejoin = useCallback(() => {
+    if (rejoinT.current) return true;
+    const wait = REJOIN_MS[tries.current];
+    if (wait === undefined) return false;
+    tries.current += 1;
+    setLink(everIn.current ? 'reconnecting' : 'connecting');
+    rejoinT.current = setTimeout(() => { rejoinT.current = null; setAttempt((n) => n + 1); }, wait);
+    return true;
+  }, []);
+  useEffect(() => () => { if (rejoinT.current) clearTimeout(rejoinT.current); rejoinT.current = null; }, [roomId, me]);
+  useEffect(() => {
+    if (link !== 'connected') return undefined;
+    everIn.current = true;
+    const t = setTimeout(() => { tries.current = 0; }, 15_000); // stable again: the next loss gets the full set of attempts
+    return () => clearTimeout(t);
+  }, [link]);
+  // Given up, and then the internet or the app comes back: join again without waiting for a tap.
+  useEffect(() => {
+    if (link !== 'offline' || !me || ended || final.current) return undefined;
+    let first = true;
+    const offNet = subscribeNetwork((n) => { if (n.online && wasOff.current) retry(); wasOff.current = !n.online; });
+    const offApp = onAppActiveChange((a) => { if (a && first) { first = false; retry(); } });
+    return () => { offNet(); offApp(); };
+  }, [link, me, ended, retry]);
+
 
   useEffect(() => {
     if (!me) return undefined;
     initLiveKit();
-    let dead = false;
+    let dead = false; let joining = true;
+    final.current = false;
     const r = new Room(ROOM_OPTS);
     roomRef.current = r;
     const bump = traced('ev bump', () => setRev((n) => n + 1));
@@ -155,7 +196,8 @@ export function useLiveKit(o: Opts) {
       .on(RoomEvent.ConnectionQualityChanged, traced('ev quality', (q: ConnectionQuality, p: { isLocal: boolean }) => { if (p.isLocal) setQuality(q); }))
       .on(RoomEvent.ConnectionStateChanged, (s) => {
         log(`state: ${s}`);
-        setLink(s === ConnectionState.Connected ? 'connected' : s === ConnectionState.Disconnected ? 'offline' : s === ConnectionState.Connecting ? 'connecting' : 'reconnecting');
+        if (dead || s === ConnectionState.Disconnected) return; // a loss is handled by the Disconnected event / the join itself
+        setLink(s === ConnectionState.Connected ? 'connected' : s === ConnectionState.Connecting && !everIn.current ? 'connecting' : 'reconnecting');
       })
       .on(RoomEvent.SignalConnected, () => log('signal connected (websocket ok)'))
       .on(RoomEvent.MediaDevicesError, (e: Error) => log(`media device error: ${errText(e)}`))
@@ -177,7 +219,14 @@ export function useLiveKit(o: Opts) {
       .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
         if (dead) return; // our own cleanup
         log(`disconnected: ${reason !== undefined ? DisconnectReason[reason] ?? reason : 'unknown'}`);
-        if (reason === DisconnectReason.ROOM_DELETED) setEnded(true); else setDropped((n) => n + 1);
+        if (reason === DisconnectReason.ROOM_DELETED) { setEnded(true); setLink('offline'); return; }
+        setDropped((n) => n + 1); // the screen re-reads the live meanwhile: it may have ended
+        if (joining) return;      // the join below reports its own failure
+        // Same account in this live on another device, or taken out of the room: joining again would only fight it.
+        const own = reason === DisconnectReason.DUPLICATE_IDENTITY || reason === DisconnectReason.PARTICIPANT_REMOVED;
+        if (!own && rejoin()) return;
+        if (own) { final.current = true; setError(reason === DisconnectReason.DUPLICATE_IDENTITY ? 'This live is open on another device.' : 'You left this live.'); } else setError(LOST);
+        setLink('offline');
       })
       .on(RoomEvent.DataReceived, (payload, p: RemoteParticipant | undefined, _k, topic) => {
         if (topic === 'live_ended') { if (!p || p.identity === hostRef.current) setEnded(true); return; }
@@ -240,12 +289,16 @@ export function useLiveKit(o: Opts) {
         // Web only: browsers need startAudio() for autoplay. Never on native (see the AudioPlaybackStatusChanged note above).
         if (IS_WEB) await lim(r.startAudio(), 'Audio', 3000).catch(() => undefined);
         log('room ready → UI');
+        joining = false;
         setRoom(r); hostCheck(); setError(''); setLink('connected');
       } catch (e) {
         if (dead) return;
         log(`${step} FAILED: ${errText(e)}`);
         void r.disconnect().catch(() => undefined);
-        setError(`${step === 'Token' ? 'Could not get a live token' : 'Could not connect to the live server'}: ${errText(e)}`);
+        const msg = errText(e);
+        final.current = step === 'Token' && FINAL_ERROR.test(msg);
+        if (!final.current && rejoin()) return;
+        setError(final.current ? msg : LOST);
         setLink('offline');
       }
     })();
@@ -259,17 +312,20 @@ export function useLiveKit(o: Opts) {
     };
   }, [roomId, me, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Never an endless "connecting / reconnecting": after 20 s the join is abandoned with a clear error and a Try again button.
+  // Never an endless "connecting / reconnecting": a join that hangs is dropped after 32 s, and LiveKit's own repair of a running
+  // live (keeps camera, mic and seats) gets 45 s; then a fresh join is made automatically.
   useEffect(() => {
     if (!me || link === 'connected' || link === 'offline') return undefined;
     const t = setTimeout(() => {
-      log(`still ${link} after 20s → stopped`);
-      setError('Could not connect to the live server (timeout). Check your internet, then tap Try again.');
+      if (rejoinT.current) return;
+      log(`still ${link} → new join`);
+      if (rejoin()) return;
+      setError(LOST);
       setLink('offline');
       void roomRef.current?.disconnect().catch(() => undefined);
-    }, 20_000);
+    }, link === 'connecting' ? 32_000 : 45_000);
     return () => clearTimeout(t);
-  }, [link, me, attempt, log]);
+  }, [link, me, attempt, log, rejoin]);
 
   // Browser autoplay policy: if audio is blocked, the first tap / key press anywhere on the page unlocks it (no extra UI).
   useEffect(() => {
@@ -328,7 +384,7 @@ export function useLiveKit(o: Opts) {
       else if (on) webBeauty.current?.setLevels(lv);
     }).catch((e) => { console.warn('beauty processor', e); }); // beauty is optional: on failure the raw camera keeps publishing
   }, [room]);
-  // Native: the GPUPixel frame processor is attached only while beauty is ON and fully removed when OFF (raw camera, zero cost).
+  // Native: the beauty frame processor is attached only while beauty is ON and fully removed when OFF (raw camera, zero cost).
   // The preview track gets it too, so the very first frames (host's own view and the stream) already carry the filter.
   const applyNativeBeauty = useCallback(() => {
     fx(room?.localParticipant.getTrackPublication(Track.Source.Camera)?.videoTrack ?? previewRef.current);
@@ -427,8 +483,11 @@ export function useLiveKit(o: Opts) {
     } catch (e) { setError(`Camera: ${errText(e)}`); } finally { flipping.current = false; }
   }, [applyWebBeauty, fx]);
 
+  /** Beauty slider being dragged: straight to the running filter, no React render. The released value arrives as `beauty`. */
+  const tuneBeauty = useCallback((l: BeautyLevels) => { if (IS_WEB) webBeauty.current?.setLevels(l); else setLiveBeauty(l); }, []);
+
   // Stable API object: only changes when its parts change (screens may safely list `lk` in effect deps).
   const count = useMemo(() => (room ? room.numParticipants : 0), [room, rev]); // eslint-disable-line react-hooks/exhaustive-deps
-  return useMemo(() => ({ room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus, retry, hostHere, facing, flipCamera }),
-    [room, link, quality, speaking, videoOf, send, on, error, count, ended, dropped, camStatus, retry, hostHere, facing, flipCamera]);
+  return useMemo(() => ({ room, link, quality, speaking, videoOf, send, on, error, participants: count, ended, dropped, camStatus, retry, hostHere, facing, flipCamera, tuneBeauty }),
+    [room, link, quality, speaking, videoOf, send, on, error, count, ended, dropped, camStatus, retry, hostHere, facing, flipCamera, tuneBeauty]);
 }

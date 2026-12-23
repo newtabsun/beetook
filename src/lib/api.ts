@@ -885,10 +885,11 @@ export const BOOST_OPTIONS = [6, 24, 72] as const;
 export async function boostPost(postId: string, hours: number): Promise<{ coins: number; boosted_until: string }> {
   return must(await supabase.rpc(RPC.boost, { p_post: postId, p_hours: hours })) as { coins: number; boosted_until: string };
 }
-export async function reportPost(postId: string, reason: string) {
-  const me = await uid();
-  const r = await supabase.from(T.reports).insert({ post_id: postId, user_id: me, reason });
-  if (r.error?.code === '23505') throw new Error('You already reported this post');
+export type ReportKind = 'live' | 'group' | 'group_message' | 'chat' | 'video';
+/** Files a report for the admins. `target`: room / group / message / post id; for a private chat, the other person's id. */
+export async function sendReport(kind: ReportKind, target: string, reason: string, details = '') {
+  await uid();
+  const r = await supabase.rpc('app_9e1318caf6_report', { p_kind: kind, p_target: target, p_reason: reason, p_details: details || null });
   if (r.error) throw new Error(r.error.message);
 }
 export const soundOf = (p: Pick<Post, 'author'> & { sound_name?: string | null; edit?: MediaEdit | null }) =>

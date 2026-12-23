@@ -1,13 +1,15 @@
-// Admin panel: 15 real tools, each backed by guarded Supabase RPCs / admin-only RLS tables.
+// Admin panel: 16 real tools, each backed by guarded Supabase RPCs / admin-only RLS tables.
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Image, Pressable, Text, View } from 'react-native';
 import { Btn, Chip, Field, Group, O, Page, Row, reportFail, u } from '../profile/menuUi';
+import { AppModal } from '../../components/AppModal';
+import { SharedView } from '../inbox/InboxScreen';
 import * as A from '../../lib/admin';
 import { loadSocials, saveSocials } from '../../lib/menu';
 import * as Clipboard from 'expo-clipboard';
 import { notify } from '../../lib/notify';
 
-type Sec = null | 'redeem' | 'live' | 'post' | 'coins' | 'notify' | 'auth' | 'banner' | 'boost' | 'user' | 'social' | 'reg' | 'bgs' | 'notice' | 'groups' | 'support';
+type Sec = null | 'redeem' | 'live' | 'post' | 'coins' | 'notify' | 'auth' | 'banner' | 'boost' | 'user' | 'social' | 'reg' | 'bgs' | 'notice' | 'groups' | 'support' | 'reports';
 const DUR: [string, number | null][] = [['24h', 1], ['3 days', 3], ['7 days', 7], ['1 month', 30], ['Unlimited', null]];
 const fmt = (d?: string) => (d ? new Date(d).toLocaleString() : '');
 const msg = (e: unknown) => { reportFail(); Alert.alert('Admin', e instanceof Error ? e.message : String(e)); };
@@ -300,7 +302,75 @@ function AdminGroups() {
   </View>);
 }
 
+const KINDS: { k: A.AdminReport['kind'] | null; label: string }[] = [
+  { k: null, label: 'All' }, { k: 'live', label: 'Live' }, { k: 'video', label: 'Video' }, { k: 'chat', label: 'Private chat' }, { k: 'group', label: 'Group' }, { k: 'group_message', label: 'Group message' },
+];
+const KIND_NAME: Record<A.AdminReport['kind'], string> = { live: 'LIVE', video: 'VIDEO', chat: 'PRIVATE CHAT', group: 'GROUP', group_message: 'GROUP MESSAGE' };
+
+function Reports() {
+  const [st, setSt] = useState('open'); const [kind, setKind] = useState<A.AdminReport['kind'] | null>(null);
+  const [rows, setRows] = useState<A.AdminReport[] | null>(null); const [open, setOpen] = useState<string | null>(null);
+  const [note, setNote] = useState(''); const [sure, setSure] = useState<string | null>(null); const [watch, setWatch] = useState<string | null>(null);
+  const load = useCallback(() => A.listReports(st, kind).then(setRows).catch(msg), [st, kind]);
+  useEffect(() => { setRows(null); void load(); }, [load]);
+  const plain = (h?: string) => (h ?? '').replace(/<[^>]*>/g, '');
+  const who = (p: A.AdminReport['reporter']) => (p ? `${p.display_name || p.username} · @${p.username}` : 'Deleted account');
+  const finish = async (r: A.AdminReport, status: 'done' | 'dismissed') => { await A.closeReport(r.id, status, note); setNote(''); setOpen(null); setSure(null); await load(); };
+  // A second tap confirms everything that changes something for the reported person.
+  const act = (id: string, label: string, run: () => Promise<unknown>) => (sure === id
+    ? <Btn key={`${id}!`} label={`Tap again to confirm: ${label}`} danger onPress={() => run().catch(msg)} />
+    : <Btn key={id} label={label} danger onPress={() => setSure(id)} />);
+  const reasonOf = (r: A.AdminReport) => note.trim() || r.reason;
+  return (<View>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{[['open', 'New'], ['done', 'Done'], ['dismissed', 'Dismissed'], ['all', 'All']].map(([k, l]) => <Chip key={k} label={l} on={st === k} onPress={() => setSt(k)} />)}</View>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{KINDS.map((x) => <Chip key={x.label} label={x.label} on={kind === x.k} onPress={() => setKind(x.k)} />)}</View>
+    {rows?.map((r) => (
+      <View key={r.id} style={[u.card, { marginTop: 10 }]} testID="admin-report">
+        <Pressable accessibilityLabel={`Open report ${r.reason}`} onPress={() => { setOpen(open === r.id ? null : r.id); setSure(null); setNote(''); }}>
+          <Text style={{ color: O, fontSize: 11, fontWeight: '900' }}>{KIND_NAME[r.kind]}{r.same_target > 1 ? ` · reported ${r.same_target}×` : ''}{r.status !== 'open' ? ` · ${r.status}` : ''}</Text>
+          <Text style={[u.h3, { marginTop: 2 }]}>{r.reason}</Text>
+          {!!r.details && <Text style={u.rowT}>{r.details}</Text>}
+          <Text style={u.hint}>Reported: {who(r.reported)}{r.against_user > 1 ? ` (${r.against_user} reports in total)` : ''}</Text>
+          <Text style={u.hint}>By: {who(r.reporter)} · {fmt(r.created_at)}</Text>
+        </Pressable>
+        {open === r.id && (<View style={{ marginTop: 8 }}>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {!!r.snapshot.image && <Image source={{ uri: r.snapshot.image }} style={{ width: 64, height: 84, borderRadius: 8 }} />}
+            <View style={{ flex: 1 }}>
+              {!!r.snapshot.title && <Text style={u.rowT}>{plain(r.snapshot.title)}</Text>}
+              {!!r.snapshot.message && <Text style={u.rowT}>“{plain(r.snapshot.message)}”</Text>}
+              {r.kind !== 'chat' && <Text style={u.hint}>{r.exists ? (r.kind === 'live' ? 'Live right now' : 'Still available') : r.kind === 'live' ? 'The live has ended' : 'Already deleted'}</Text>}
+            </View>
+          </View>
+          {!!r.snapshot.media && <Pressable onPress={() => A.openLink(r.snapshot.media)}><Text style={{ color: O, fontWeight: '800', marginTop: 6 }}>Open attached file</Text></Pressable>}
+          {r.kind === 'video' && r.exists && <Pressable onPress={() => setWatch(r.target_id)}><Text style={{ color: O, fontWeight: '800', marginTop: 6 }}>Open video</Text></Pressable>}
+          {r.snapshot.messages?.map((m, i) => (
+            <View key={i} style={{ marginTop: 6, padding: 8, borderRadius: 10, maxWidth: '88%', alignSelf: m.from_reported ? 'flex-start' : 'flex-end', backgroundColor: m.from_reported ? 'rgba(255,59,48,0.18)' : 'rgba(255,255,255,0.08)' }}>
+              <Text style={u.hint}>{m.from_reported ? 'Reported person' : 'Reporter'} · {fmt(m.at)}</Text><Text style={u.rowT}>{plain(m.body)}</Text></View>))}
+          {r.status === 'open' ? (<>
+            <Field label="Note / reason shown to the reported person" value={note} onChangeText={setNote} />
+            {r.exists && r.kind === 'live' && act('live', 'End this live', () => A.adminLiveRemove(r.target_id, reasonOf(r), false).then(() => finish(r, 'done')))}
+            {r.exists && r.kind === 'video' && act('post', 'Delete video', () => A.deletePost(r.target_id).then(() => finish(r, 'done')))}
+            {r.exists && r.kind === 'group_message' && act('gm', 'Delete message', () => A.adminGroupMsgDelete(Number(r.target_id)).then(() => finish(r, 'done')))}
+            {r.exists && r.kind === 'group' && act('gh', 'Hide group from the list', () => A.adminGroupSet(r.target_id, true, null).then(() => finish(r, 'done')))}
+            {!!r.target_user && (<>
+              {act('warn', 'Send warning', () => A.warnUser(r.target_user!, reasonOf(r)).then(() => finish(r, 'done')))}
+              {r.kind === 'live' && act('bl', 'Block live access for 7 days', () => A.blockAccess('live', r.target_user, reasonOf(r), 7).then(() => finish(r, 'done')))}
+              {r.kind === 'video' && act('bp', 'Block posting for 7 days', () => A.blockAccess('post', r.target_user, reasonOf(r), 7).then(() => finish(r, 'done')))}
+              {act('ba', 'Block account', () => A.blockAccess('auth', r.target_user, reasonOf(r), null).then(() => finish(r, 'done')))}
+            </>)}
+            <Btn label="Mark as done" onPress={() => finish(r, 'done').catch(msg)} />
+            <Btn label="Dismiss (nothing wrong)" onPress={() => finish(r, 'dismissed').catch(msg)} />
+          </>) : !!r.admin_note && <Text style={u.hint}>Note: {r.admin_note}</Text>}
+        </View>)}
+      </View>))}
+    {watch && <AppModal onRequestClose={() => setWatch(null)}><View style={{ flex: 1, backgroundColor: '#000' }}><SharedView item={{ kind: 'video', id: watch }} onClose={() => setWatch(null)} /></View></AppModal>}
+    {rows?.length === 0 && <Text style={[u.hint, { marginTop: 12 }]}>No reports here.</Text>}
+  </View>);
+}
+
 const SECS: { k: Exclude<Sec, null>; label: string; icon: any }[] = [
+  { k: 'reports', label: 'Reports', icon: 'flag' },
   { k: 'groups', label: 'Groups control', icon: 'users' }, { k: 'support', label: 'Help & support chats', icon: 'comment' },
   { k: 'redeem', label: 'Withdrawal requests', icon: 'wallet' }, { k: 'live', label: 'Live access', icon: 'radio' }, { k: 'post', label: 'Post access', icon: 'video' },
   { k: 'coins', label: 'Add / subtract coins', icon: 'coin' }, { k: 'notify', label: 'Send notification', icon: 'send' }, { k: 'auth', label: 'Login & sign-up access', icon: 'lock' },
@@ -311,10 +381,12 @@ const SECS: { k: Exclude<Sec, null>; label: string; icon: any }[] = [
 export default function AdminScreen({ onBack }: { onBack: () => void }) {
   const [sec, setSec] = useState<Sec>(null);
   const cur = SECS.find((x) => x.k === sec);
-  const body = { redeem: <Redeems />, live: <Access kind="live" />, post: <Access kind="post" />, auth: <Access kind="auth" />, coins: <Coins />, notify: <Notify />, banner: <Banner />, boost: <Boost />, user: <UserTools />, social: <Social />, reg: <Reg />, bgs: <Bgs />, notice: <Notice />, groups: <AdminGroups />, support: <Support /> };
+  const body = { redeem: <Redeems />, live: <Access kind="live" />, post: <Access kind="post" />, auth: <Access kind="auth" />, coins: <Coins />, notify: <Notify />, banner: <Banner />, boost: <Boost />, user: <UserTools />, social: <Social />, reg: <Reg />, bgs: <Bgs />, notice: <Notice />, groups: <AdminGroups />, support: <Support />, reports: <Reports /> };
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => { if (!sec) void A.openReports().then(setWaiting).catch(() => undefined); }, [sec]);
   return (
     <Page title={cur ? cur.label : 'Admin panel'} onBack={() => (sec ? setSec(null) : onBack())}>
-      {sec ? body[sec] : <View style={u.gbox}>{SECS.map((x, i) => <Row key={x.k} icon={x.icon} label={x.label} last={i === SECS.length - 1} onPress={() => setSec(x.k)} />)}</View>}
+      {sec ? body[sec] : <View style={u.gbox}>{SECS.map((x, i) => <Row key={x.k} icon={x.icon} label={x.label} value={x.k === 'reports' && waiting ? `${waiting} new` : undefined} last={i === SECS.length - 1} onPress={() => setSec(x.k)} />)}</View>}
     </Page>
   );
 }

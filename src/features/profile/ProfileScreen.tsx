@@ -299,7 +299,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
               <RichTextInput label="Name" value={ds.nameHtml} onChange={(h) => setDs({ ...ds, nameHtml: h })} placeholder="Your display name" />
               <Text style={s.lbl}>Username (@)</Text>
               <RichTextInput label="Username" value={ds.usernameHtml} onChange={(h) => { setUsernameErr(''); setDs({ ...ds, usernameHtml: h.replace(/^\s*@+/, '') }); }} placeholder="abebe" />
-              <Text style={s.help}>እንግሊዝኛ ፊደል (a–z)፣ ቁጥር፣ _ እና . ብቻ · 3–24 ፊደል · @ በራስ-ሰር ይጨመራል</Text>
+              <Text style={s.help}>English letters (a–z), numbers, _ and . only · 3–24 characters · @ is added for you</Text>
               {!!usernameErr && <Text style={{ color: '#F87171', fontSize: 12 }}>{usernameErr}</Text>}
               <Text style={s.lbl}>Bio</Text>
               <RichTextInput label="Bio" multiline value={ds.bioHtml} onChange={(h) => setDs({ ...ds, bioHtml: h })} placeholder="Tell people about yourself" />

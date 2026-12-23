@@ -65,9 +65,11 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [busy, setBusy] = useState(false);
   const [releasing, setReleasing] = useState(false); // preview camera closed so the live stream can open it
   const bg = useLiveBg();
+  const [asked, setAsked] = useState(false); // the system permission dialogs have been answered
+  const needsPerm = asked && !!perm && !perm.granted;
   // Camera + microphone (+ Bluetooth / notifications on Android) are asked here, before Go Live, never inside the room.
   useEffect(() => {
-    void ensureLivePermissions(true, { quiet: true }).then((ok) => { if (ok) void askPerm().catch(() => undefined); });
+    void ensureLivePermissions(true, { quiet: true }).then(async (ok) => { if (ok) await askPerm().catch(() => undefined); }).finally(() => setAsked(true));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const bgAllowed = mode === 'audio' || layout !== 'fullscreen';
   useEffect(() => { if (!bgAllowed) setPanel((p) => (p === 'bg' ? 'none' : p)); }, [bgAllowed]);
@@ -132,9 +134,12 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       ) : (
         <View style={s.center}>
           {cover ? <Image source={{ uri: cover }} style={[StyleSheet.absoluteFill, { opacity: 0.45 }]} blurRadius={20} /> : null}
-          <Icon name={mode === 'audio' ? 'mic' : 'camera'} size={40} />
-          <Text style={s.centerT}>{mode === 'audio' ? 'Audio live · voice only' : 'Allow camera to preview your live'}</Text>
-          {mode === 'video' && <CameraBlocked perm={perm} ask={askPerm} />}
+          {/* The permission request shows only when the camera really is not allowed: never while the answer is still being
+              read, and never while the allowed camera is being handed over to the live. */}
+          {releasing ? <><ActivityIndicator color={colors.primary} size="large" /><Text style={s.centerT}>Starting your live…</Text></>
+            : mode === 'audio' ? <><Icon name="mic" size={40} /><Text style={s.centerT}>Audio live · voice only</Text></>
+            : needsPerm ? <><Icon name="camera" size={40} /><Text style={s.centerT}>Allow camera to preview your live</Text><CameraBlocked perm={perm} ask={askPerm} /></>
+            : null}
         </View>
       )}
       <View pointerEvents="none" style={s.scrimTop} />

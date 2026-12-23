@@ -80,3 +80,15 @@ export const adminGroupSet = (id: string, hidden: boolean | null, comments: bool
 export const adminGroupDelete = (id: string) => rpc('adm_group_delete', { p_group: id });
 export const adminGroupMessages = (id: string) => rpc<any[]>('adm_group_messages', { p_group: id });
 export const adminGroupMsgDelete = (id: number) => rpc('adm_group_msg_delete', { p_id: id });
+
+export interface AdminReport {
+  id: string; kind: 'live' | 'group' | 'group_message' | 'chat' | 'video'; target_id: string; target_user: string | null;
+  reason: string; details: string | null; status: 'open' | 'done' | 'dismissed'; admin_note: string | null; created_at: string;
+  snapshot: { title?: string; image?: string | null; message?: string; message_kind?: string; media?: string | null; group_id?: string; messages?: { from_reported: boolean; body: string; at: string }[] };
+  reporter: { id: string; username: string; display_name: string | null } | null;
+  reported: { id: string; username: string; display_name: string | null } | null;
+  same_target: number; against_user: number; exists: boolean;
+}
+export const listReports = (status: string, kind: string | null) => rpc<AdminReport[]>('adm_reports', { p_status: status, p_kind: kind });
+export const openReports = () => rpc<number>('adm_reports_open');
+export const closeReport = (id: string, status: 'done' | 'dismissed', note = '') => rpc('adm_report_set', { p_id: id, p_status: status, p_note: note });

@@ -22,14 +22,14 @@ export type UsernameProblem =
   | 'bad_edges' | 'double_dot' | 'reserved';
 
 export const USERNAME_MESSAGES: Record<UsernameProblem, string> = {
-  empty: 'Username አይቀርም።',
-  non_ascii: 'Username የሚፈቅደው እንግሊዝኛ ፊደል (a–z)፣ ቁጥር፣ _ እና . ብቻ ነው። አማርኛ ፊደላት አይቻልም — ስምዎን በ "Name" መስክ ላይ በአማርኛ መጻፍ ይችላሉ።',
-  invalid_chars: 'Username የሚፈቅደው እንግሊዝኛ ፊደል (a–z)፣ ቁጥር፣ _ እና . ብቻ ነው። ክፍት ቦታ፣ ሌሎች ምልክቶች እና emoji አይፈቀዱም።',
-  too_short: `Username ቢያንስ ${HANDLE_MIN} ፊደል መሆን አለበት።`,
-  too_long: `Username ከ ${HANDLE_MAX} ፊደል መብለጥ የለበትም።`,
-  bad_edges: 'Username በነጥብ (.) ወይም በ underscore (_) መጀመር ወይም መጨረስ አይችልም።',
-  double_dot: 'Username ተከታታይ ሁለት ነጥብ (..) መያዝ አይችልም።',
-  reserved: 'ይህ username ለራሳችን አገልግሎት ተይዟል። እባክዎ ሌላ ይምረጡ።',
+  empty: 'Username is required.',
+  non_ascii: 'Use only English letters (a–z), numbers, _ and . in a username. You can write your name in any language in the "Name" field.',
+  invalid_chars: 'Use only English letters (a–z), numbers, _ and . — no spaces, symbols or emoji.',
+  too_short: `Username needs at least ${HANDLE_MIN} characters.`,
+  too_long: `Username can have at most ${HANDLE_MAX} characters.`,
+  bad_edges: 'Username cannot start or end with a dot (.) or underscore (_).',
+  double_dot: 'Username cannot have two dots in a row (..).',
+  reserved: 'This username is reserved. Please choose another one.',
 };
 
 /** Reason the handle is unusable, or null when it is valid. */
@@ -89,9 +89,9 @@ export function usernameFromUrl(url: string | null | undefined): string | null {
 export function usernameErrorFromServer(message: string | null | undefined): string {
   const m = (message ?? '').toUpperCase();
   if (m.includes('USERNAME_TAKEN') || m.includes('DUPLICATE') || m.includes('UNIQUE')) {
-    return 'ይህ username ተይዟል። እባክዎ ሌላ ይምረጡ።';
+    return 'This username is taken. Please choose another one.';
   }
   const reason = /USERNAME_([A-Z_]+)/.exec(m)?.[1]?.toLowerCase();
   if (reason && reason in USERNAME_MESSAGES) return USERNAME_MESSAGES[reason as UsernameProblem];
-  return 'Username ማስቀመጥ አልተቻለም። እባክዎ እንደገና ይሞክሩ።';
+  return 'Could not save the username. Please try again.';
 }

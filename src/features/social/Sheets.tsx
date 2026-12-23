@@ -9,7 +9,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { listPackages } from '../../lib/admin';
 import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View , Platform } from 'react-native';
 import { BOOST_TYPES, basePriceFor, boostVideo, customLimits, discountFor, priceFor, type BoostKind } from '../../lib/boost';
-import { formatNum, getWallet, reportPost, sendGift, type Post } from '../../lib/api';
+import { formatNum, getWallet, sendGift, type Post } from '../../lib/api';
 import { colors } from '../../theme';
 import { Icon, type IconName } from '../../components/Icons';
 
@@ -79,7 +79,6 @@ export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, o
   );
 }
 
-const REASONS = ['Spam', 'Harassment', 'Nudity', 'Violence', 'False information'];
 const CUSTOM = -1;
 export function BoostSheet({ post, onClose }: { post: Post; onClose: () => void }) {
   const [coins, setCoins] = useCoins();
@@ -196,23 +195,6 @@ const b = StyleSheet.create({
   btn: { height: 44, borderRadius: 999, backgroundColor: O, alignItems: 'center', justifyContent: 'center' },
   btnT: { color: '#000', fontSize: 14, fontWeight: '800' },
 });
-
-export function ReportSheet({ post, onClose }: { post: Post; onClose: () => void }) {
-  const [other, setOther] = useState('');
-  const report = async (reason: string) => {
-    if (!reason.trim()) return;
-    try { await reportPost(post.id, reason.trim().slice(0, 200)); notify('Report sent'); onClose(); } catch (e) { notify('Error', friendlyError(e)); }
-  };
-  return (
-    <Sheet title="Report video" onClose={onClose}>
-      <View style={{ gap: 8 }}>
-        {REASONS.map((r) => <Pressable key={r} style={s.item} onPress={() => void report(r)}><Text style={s.text}>{r}</Text></Pressable>)}
-        <TextInput value={other} onChangeText={setOther} placeholder="Other reason…" placeholderTextColor="#777" style={s.input} maxLength={200} />
-        <Pressable style={s.btn} onPress={() => void report(other)}><Text style={s.btnT}>Send</Text></Pressable>
-      </View>
-    </Sheet>
-  );
-}
 
 const s = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },

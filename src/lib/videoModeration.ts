@@ -27,14 +27,14 @@ const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'med
 
 /** Text for the card people must close with OK. Null for every other error. */
 export function blockedCard(e: unknown): { title: string; message: string } | null {
-  const appeal = `If you think this is a mistake, write to ${SUPPORT_EMAIL}.\nስህተት ነው ብለው ካሰቡ በዚህ ኢሜይል ይጻፉልን።`;
+  const appeal = `If you think this is a mistake, write to ${SUPPORT_EMAIL}.`;
   if (e instanceof ContentBlockedError) {
-    const pause = e.until ? `\n\nYou cannot post for 24 hours, until ${when(e.until)}.\nለ24 ሰዓት መለጠፍ አይችሉም።` : '';
-    return { title: 'Video not allowed\nቪዲዮው አልተፈቀደም', message: `This video was not posted because it contains sexual content, which is not allowed on Bee Took.\nቪዲዮው በ Bee Took የተከለከለ ወሲባዊ ይዘት ስላለው አልተለጠፈም።${pause}\n\n${appeal}` };
+    const pause = e.until ? `\n\nYou cannot post for 24 hours, until ${when(e.until)}.` : '';
+    return { title: 'Video not allowed', message: `This video was not posted because it contains sexual content, which is not allowed on Bee Took.${pause}\n\n${appeal}` };
   }
   if (e instanceof PostingPausedError) {
-    const end = e.until ? `You can post again after ${when(e.until)}.\nከዚህ ሰዓት በኋላ እንደገና መለጠፍ ይችላሉ።` : 'Posting is blocked for your account.\nመለጠፍ ለአካውንትዎ ታግዷል።';
-    return { title: 'Posting is paused\nመለጠፍ ለጊዜው ታግዷል', message: `${e.reason ? `Reason: ${e.reason}\n\n` : ''}${end}\n\nYou can still save this post as a draft.\nልጥፉን እንደ draft ማስቀመጥ ይችላሉ።\n\n${appeal}` };
+    const end = e.until ? `You can post again after ${when(e.until)}.` : 'Posting is blocked for your account.';
+    return { title: 'Posting is paused', message: `${e.reason ? `Reason: ${e.reason}\n\n` : ''}${end}\n\nYou can still save this post as a draft.\n\n${appeal}` };
   }
   return null;
 }

@@ -21,6 +21,7 @@ import { blockedCard } from '../../lib/videoModeration';
 import { showNotice } from '../../components/DialogHost';
 import { colors } from '../../theme';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
+import { ReportSheet } from '../../components/ReportSheet';
 import { Icon } from '../../components/Icons';
 
 const A = '#FFA500';
@@ -228,6 +229,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
   const [sending, setSending] = useState(false);
   const [mine, setMine] = useState<Record<number, 'like' | 'dislike'>>({});
   const [menuFor, setMenuFor] = useState<GroupMessage | null>(null);
+  const [report, setReport] = useState<{ kind: 'group' | 'group_message'; target: string } | null>(null);
   const [editing, setEditing] = useState<GroupMessage | null>(null);
   const [editText, setEditText] = useState('');
   const [thread, setThread] = useState<GroupMessage | null>(null);
@@ -319,6 +321,7 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             {!own && <><RichTextView html={nameHtmlOf(m.author, 'Member')} style={s.author} numberOfLines={1} /><VipTag id={m.user_id} /></>}
             <View style={{ flex: 1 }} />
+            {!own && <Pressable accessibilityLabel="Report message" hitSlop={8} onPress={() => setReport({ kind: 'group_message', target: String(m.id) })}><Icon name="flag" size={13} color="rgba(255,255,255,0.45)" /></Pressable>}
             {own && m.kind === 'text' && <Pressable accessibilityLabel="Message options" hitSlop={8} onPress={() => setMenuFor(m)}><Icon name="more" size={16} color="#000" /></Pressable>}
             {own && m.kind !== 'text' && <Pressable accessibilityLabel="Message options" hitSlop={8} onPress={() => setMenuFor(m)}><Icon name="more" size={16} color="#000" /></Pressable>}
           </View>
@@ -340,10 +343,12 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
   return (
     <View style={[s.detail, { paddingTop: 36 }]}>
       <MediaViewer item={viewer} onClose={() => setViewer(null)} />
+      {report && <ReportSheet {...report} name={richToPlain(group.name)} onClose={() => setReport(null)} />}
       <View style={s.dHead}>
         <Pressable accessibilityLabel="Back" onPress={() => (screen === 'chat' ? onBack() : setScreen('chat'))} hitSlop={8}><Icon name="back" size={22} /></Pressable>
         <GroupAvatar photo={group.photo} title={richToPlain(group.name)} color={group.avatar_color} size={36} />
         <View style={{ flex: 1 }}><RichTextView html={group.name} style={s.name} numberOfLines={1} /><Text style={s.muted}>{group.member_count.toLocaleString('en-US')} members</Text></View>
+        {!isOwnerish && <Pressable accessibilityLabel="Report group" hitSlop={8} onPress={() => setReport({ kind: 'group', target: group.id })}><Icon name="flag" size={19} color="rgba(255,255,255,0.75)" /></Pressable>}
         {isOwnerish && (
           <>
             {owner && <Pressable accessibilityLabel="Group earnings" hitSlop={6} onPress={() => { loadEarn(); setScreen('earnings'); }}><Icon name="trending" size={20} color={A} /></Pressable>}

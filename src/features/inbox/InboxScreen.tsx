@@ -12,6 +12,7 @@ import {
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
 import { colors } from '../../theme';
+import { ReportSheet } from '../../components/ReportSheet';
 import { Icon } from '../../components/Icons';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { GroupsScreen } from '../social/GroupsScreen';
@@ -72,7 +73,7 @@ function State({ loading, error, empty }: { loading: boolean; error: string; emp
 }
 
 /** Opens shared content in its original place, or explains why it can't. */
-function SharedView({ item, onClose, onUser }: { item: Shared; onClose: () => void; onUser?: (id: string) => void }) {
+export function SharedView({ item, onClose, onUser }: { item: Shared; onClose: () => void; onUser?: (id: string) => void }) {
   const [post, setPost] = useState<Post | null>(null);
   const [room, setRoom] = useState<LiveRoom | null>(null);
   const [group, setGroup] = useState(false);
@@ -121,6 +122,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
   const [text, setText] = useState(draft ?? '');
   const [error, setError] = useState('');
   const [menu, setMenu] = useState<Message | null>(null);
+  const [reporting, setReporting] = useState(false);
   const [shared, setShared] = useState<Shared | null>(null);
   const load = useCallback(async () => {
     try { const [m, id] = await Promise.all([fetchThread(peer.id), myId()]); setMsgs(m); setMe(id); put(`thread:${peer.id}`, m); put('me:id', id); setError(''); refreshUnreadSoon(1200); }
@@ -154,6 +156,7 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
           <Avatar p={peer} />
           <View style={{ flex: 1 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Name p={peer} /><VipTag id={peer.id} /></View>{!!peer.username && <Text style={s.muted}>{handleOf(peer.username)}</Text>}</View>
         </Pressable>
+        {!!msgs?.length && <Pressable accessibilityLabel="Report chat" onPress={() => setReporting(true)} hitSlop={10} style={{ paddingHorizontal: 4 }}><Icon name="flag" size={19} color="rgba(255,255,255,0.75)" /></Pressable>}
       </View>
       <State loading={msgs === null} error={error} empty={msgs?.length === 0 && 'Send a message to start the conversation.'} />
       <FlatList showsVerticalScrollIndicator={false} data={msgs ?? []} keyExtractor={(m) => String(m.id)} contentContainerStyle={{ padding: 12, gap: 8 }}
@@ -166,10 +169,12 @@ function Thread({ peer, onBack, onUser, draft }: { peer: Peer; onBack: () => voi
           <View style={s.sheet}>
             <Pressable testID="delete-for-me" style={s.opt} onPress={() => void remove(false)}><Text style={s.optT}>Delete for me</Text></Pressable>
             {menu.sender_id === me && <Pressable testID="delete-for-everyone" style={s.opt} onPress={() => void remove(true)}><Text style={[s.optT, { color: '#FF4D5E' }]}>Delete for everyone</Text></Pressable>}
+            {menu.sender_id !== me && <Pressable style={s.opt} onPress={() => { setMenu(null); setReporting(true); }}><Text style={[s.optT, { color: '#FF4D5E' }]}>Report chat</Text></Pressable>}
             <Pressable style={s.opt} onPress={() => setMenu(null)}><Text style={[s.optT, { color: 'rgba(255,255,255,0.6)' }]}>Cancel</Text></Pressable>
           </View>
         </Pressable>
       )}
+      {reporting && <ReportSheet kind="chat" target={peer.id} name={peer.display_name || peer.username || undefined} onClose={() => setReporting(false)} />}
     </KeyboardAvoidingView>
   );
 }

@@ -27,10 +27,14 @@ import { loadFollowing, useFollowingIds } from '../../lib/follows';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
-import { useKeyboardOverlap } from '../../components/KeyboardInset';
+import { ConnectionQuality } from 'livekit-client';
+import { setRaceSpeech } from '../games/raceAudioConfig';
+import { ReportSheet } from '../../components/ReportSheet';
+import { BeautyPanel } from '../../components/BeautyPanel';
+import { useKeyboardPad } from '../../components/KeyboardInset';
 import { GameInviteSheet, LiveGameStage } from '../games/LiveGame';
 import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '../../lib/games';
-import { NO_BEAUTY, levelsOf, toggleBeauty, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
+import { NO_BEAUTY, levelsOf, setLiveBeautyOn, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
 import { ensureLivePermissions } from '../../lib/livePermissions';
 import { announceLiveEnded, markLiveEnded, onLiveEnded } from '../../lib/presence';
 import { Component } from 'react';
@@ -52,7 +56,7 @@ const handleOf = (p?: MiniProfile) => `@${p?.username || 'user'}`;
 type Sheet =
   | { kind: 'seat'; index: number } | { kind: 'gift'; index: number } | { kind: 'viewers' } | { kind: 'invite'; index: number }
   | { kind: 'confirm'; title: string; body: string; action: string; run: () => void } | { kind: 'more' } | { kind: 'pin' };
-type Panel = null | 'gift' | 'guest' | 'game' | 'settings' | 'share';
+type Panel = null | 'gift' | 'guest' | 'game' | 'settings' | 'share' | 'beauty';
 
 function Action({ icon, glyph, label, badge, active, danger, fill, onPress }: { icon?: IconName; glyph?: string; label: string; badge?: number; active?: boolean; danger?: boolean; fill?: string; onPress: () => void }) {
   return (
@@ -158,8 +162,12 @@ type LivePart = 'state' | 'seats' | 'events' | 'viewers' | 'gifts';
 const LIVE_PARTS: readonly LivePart[] = ['state', 'seats', 'events', 'viewers', 'gifts'];
 const LIVE_HEARTBEAT_MS = 15_000;
 const LIVE_FALLBACK_MS = 30_000;
-/** Viewer: the host has been missing from the LiveKit room this long → the live is treated as over (server re-checks). */
-const HOST_GONE_MS = 10_000;
+/** Viewer: the host dropped out of the LiveKit room. The app of a host with a weak connection comes back by itself within this
+ *  time, so the live waits for him; the server is asked every few seconds and closes it at once when it really is over. */
+const HOST_GONE_MS = 50_000;
+const HOST_ASK_MS = 12_000;
+
+const WEAK = 'Weak internet connection';
 
 /** New events first, de-duplicated, capped like the original 200-row query. */
 function mergeEvents(fresh: LiveEvent[], prev: LiveEvent[]): LiveEvent[] {
@@ -339,8 +347,9 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const [stickerSheet, setStickerSheet] = useState(false);
   const [moveFrom, setMoveFrom] = useState<number | null>(null);
   const [giftFx, setGiftFx] = useState<{ idx: number; key: number } | null>(null);
-  // Keyboard height (Android edge-to-edge + mobile web): the comment box sits right on top of the keyboard.
-  const kbd = useKeyboardOverlap();
+  // The comment box sits right on top of the keyboard on every phone (measured on the room view itself).
+  const { pad: kbPad, open: kbd, onLayout: onRootLayout } = useKeyboardPad();
+  const [reporting, setReporting] = useState(false);
   const seenInvite = useRef<number>(0);
   const startedAt = useRef(new Date(room.created_at).getTime());
 
@@ -471,7 +480,18 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     info: (uid) => { const x = seats.find((q) => q.user_id === uid); return x ? { muted: x.muted, camOff: x.cam_off, speaking: speakingIds.has(uid) } : undefined; },
     press: (uid) => { const x = seats.find((q) => q.user_id === uid); if (x) setSheet({ kind: 'seat', index: x.idx }); },
   }), [seats, speakingIds]);
+  const poor = lk.quality === ConnectionQuality.Poor || lk.quality === ConnectionQuality.Lost;
+  const [weak, setWeak] = useState(false); // only a weakness that lasts is worth a word
+  useEffect(() => { const t = setTimeout(() => setWeak(poor), poor ? 5000 : 1500); return () => clearTimeout(t); }, [poor]);
+  const linkNote = lk.link === 'reconnecting' ? 'Reconnecting…' : lk.link === 'connecting' ? 'Connecting…'
+    : hasMic && mode === 'video' && camOn && lk.camStatus === 'starting' ? 'Starting camera…'
+    : !isHost && !lk.hostHere ? 'The host is reconnecting…' : weak ? WEAK : '';
   useEffect(() => { if (lk.error) notify('Live', lk.error); }, [lk.error]);
+  // Car race: the engines step back while anybody in either room is talking.
+  const talking = inGame && (speakingIds.size > 0 || peer.speaking);
+  useEffect(() => { setRaceSpeech(talking); return () => setRaceSpeech(false); }, [talking]);
+  // Host back after a long loss of internet: the server closed the live meanwhile → the normal end screen, not an error.
+  useEffect(() => { if (isHost && lk.link === 'offline' && state && !state.is_live) setSummary((x) => x ?? { secs: Math.round((Date.now() - startedAt.current) / 1000) }); }, [isHost, lk.link, state]);
   // The host (or the server) closed the LiveKit room: leave through the normal "Live ended" screen at once, no waiting for polling.
   useEffect(() => { if (lk.ended && !summary) setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) }); }, [lk.ended, summary]);
   // Connection lost for any other reason: re-read the room so a live that was ended meanwhile is noticed immediately.
@@ -656,8 +676,11 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   useEffect(() => onLiveEnded((id) => { if (id === room.id && meRef.current !== room.host_id) endNow(); }), [room.id, room.host_id, endNow]);
   useEffect(() => {
     if (isHost || summary || lk.link !== 'connected' || lk.hostHere) return undefined;
+    let dead = false;
     const t = setTimeout(() => { void reapLive(room.id).catch(() => undefined); endNow(); }, HOST_GONE_MS);
-    return () => clearTimeout(t);
+    // Is it still running for the server? (`is_live` also turns off when the host app ended it while this phone missed the notice.)
+    const ask = setInterval(() => { void fetchRoomState(room.id).then((st) => { if (!dead && (!st || !st.is_live)) endNow(); }).catch(() => undefined); }, HOST_ASK_MS);
+    return () => { dead = true; clearTimeout(t); clearInterval(ask); };
   }, [isHost, summary, lk.link, lk.hostHere, room.id, endNow]);
   useEffect(() => { if (summary && !isHost) { markLiveEnded(room.host_id, room.id); setSheet(null); setPanel(null); setComposer(false); } }, [summary, isHost, room.id, room.host_id]);
   const swipe = useSwipe(!isHost && !sheet && !panel && !composer && !inGame ? onSwipe : undefined);
@@ -812,6 +835,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       <BottomSheet onClose={close}>
         <Item icon="pin" label="Pin live to top" onPress={() => setSheet({ kind: 'pin' })} />
         <Item icon="send" label="Share live" onPress={() => { close(); openShare(); }} />
+        {!isHost && !!me && <Item icon="flag" danger label="Report live" onPress={() => { close(); setReporting(true); }} />}
         {isHost && <Item icon="settings" label="Live settings" onPress={() => { close(); setPanel('settings'); }} />}
         {isHost
           ? <Item icon="logout" danger label="End live" onPress={() => confirm('End this live?', 'Everyone in the room will be disconnected.', 'End live', () => void endLive())} />
@@ -926,7 +950,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   ) : null;
 
   return (
-    <View ref={rootRef} collapsable={false} style={s.root} {...swipe}>
+    <View ref={rootRef} collapsable={false} style={s.root} onLayout={onRootLayout} {...swipe}>
       {bgAllowed && bgSource(bgKey) != null && (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
           <Image source={bgSource(bgKey)} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />
@@ -936,16 +960,22 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         : room.cover_url && mode === 'video' && !seated && !isHost ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike} />
-      {((hasMic && mode === 'video' && camOn && lk.camStatus !== 'on') || lk.link !== 'connected') && (
+      {lk.link === 'offline' || (lk.link === 'connected' && hasMic && mode === 'video' && camOn && lk.camStatus === 'error') ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', top: '40%', left: 24, right: 24, alignItems: 'center', gap: 10, zIndex: 25 }}>
           <Text pointerEvents="none" style={[s.rowS, { textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 }]}>
-            {lk.link === 'offline' && lk.error ? lk.error : lk.camStatus === 'error' ? (lk.error || 'Camera could not start') : lk.link !== 'connected' ? `Connecting… (${lk.link})` : 'Starting camera…'}
+            {lk.error || (lk.link === 'offline' ? 'The connection was lost.' : 'Camera could not start')}
           </Text>
-          {lk.link === 'offline' && (
-            <Pressable accessibilityLabel="Try again" onPress={lk.retry} style={[s.smallBtn, { paddingHorizontal: 22, paddingVertical: 10 }]}><Text style={s.smallBtnT}>Try again</Text></Pressable>
-          )}
+          {lk.link === 'offline' && <Pressable accessibilityLabel="Try again" onPress={lk.retry} style={[s.smallBtn, { paddingHorizontal: 22, paddingVertical: 10 }]}><Text style={s.smallBtnT}>Try again</Text></Pressable>}
         </View>
-      )}
+      ) : linkNote ? (
+        // Small line under the top bar: the picture, the chat and every button stay usable while the app repairs the link itself.
+        <View pointerEvents="none" testID="live-link-note" style={{ position: 'absolute', top: 104, left: 24, right: 24, alignItems: 'center', zIndex: 25 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 99 }}>
+            {linkNote !== WEAK && <ActivityIndicator size="small" color={OR} />}
+            <Text style={[s.rowS, { color: '#fff' }]}>{linkNote}</Text>
+          </View>
+        </View>
+      ) : null}
       <StickerLayer stickers={state?.stickers ?? []} host={isHost} onCommit={commitSticker} onHide={hideSticker} />
 
       {/* top bar */}
@@ -1035,7 +1065,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       {panel && (
         <View style={s.panel}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
-            <Text style={s.panelH}>{{ gift: 'Gift box', guest: isHost ? 'Guests' : 'Join a seat', game: 'Live games', settings: 'Live settings', share: 'Share live' }[panel]}</Text>
+            <Text style={s.panelH}>{{ gift: 'Gift box', guest: isHost ? 'Guests' : 'Join a seat', game: 'Live games', settings: 'Live settings', share: 'Share live', beauty: 'Beauty' }[panel]}</Text>
             <Pressable accessibilityLabel="Close panel" onPress={() => setPanel(null)}><Icon name="x" size={16} color="rgba(255,255,255,0.5)" /></Pressable>
           </View>
           <ScrollView style={{ maxHeight: 300 }} showsVerticalScrollIndicator={false}>
@@ -1106,6 +1136,12 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
                 </Pressable>
               </View>
             )}
+            {panel === 'beauty' && (
+              <View style={{ marginHorizontal: -12, gap: 6 }} testID="live-beauty">
+                <View style={{ paddingHorizontal: 12 }}><Toggle label="Beauty filter" on={beautyOn} onPress={() => setLiveBeautyOn(!beautyOn)} /></View>
+                {beautyOn && <BeautyPanel onLive={lk.tuneBeauty} />}
+              </View>
+            )}
             {panel === 'share' && (
               <View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 8 }}>
@@ -1137,7 +1173,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       )}
 
       {/* bottom bar */}
-      <View style={[s.bottom, { paddingBottom: kbd ? kbd + 8 : 16 }]} pointerEvents="box-none">
+      <View style={[s.bottom, { paddingBottom: kbd ? kbPad + 8 : 16 }]} pointerEvents="box-none">
         {composer && !comments && <Text testID="live-comments-off" style={[s.hint, { textAlign: 'center', marginBottom: 12 }]}>Comments are turned off for this LIVE</Text>}
         {composer && comments && (
           <View testID="live-composer" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: kbd ? 0 : 12 }}>
@@ -1148,7 +1184,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         {!kbd && (<View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           <Action icon="comment" label="Comments" active={composer} onPress={() => { setComposer((c) => !c); setPanel(null); }} />
           {hasMic && <Action icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mute microphone' : 'Unmute microphone'} danger={!micOn} onPress={() => (onSeat ? setMyMic(!micOn) : notify('Microphone'))} />}
-          {hasMic && mode === 'video' && camOn && <Action icon="sparkles" label={beautyOn ? 'Beauty off' : 'Beauty on'} active={beautyOn} onPress={() => { toggleBeauty(); notify(beautyOn ? 'Beauty off · normal camera' : 'Beauty on'); }} />}
+          {hasMic && mode === 'video' && camOn && <Action icon="sparkles" label="Beauty" active={beautyOn} onPress={() => { if (!beautyOn && panel !== 'beauty') setLiveBeautyOn(true); setComposer(false); setPanel(panel === 'beauty' ? null : 'beauty'); }} />}
           {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
           <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />
           {isHost && <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />}
@@ -1162,6 +1198,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         {hearts.map((h) => <FlyingHeart key={h.id} h={h} onEnd={endHeart} />)}
       </View>
       {renderSheet()}
+      {reporting && <ReportSheet kind="live" target={room.id} name={hostName} onClose={() => setReporting(false)} />}
       {stickerSheet && isHost && <StickerEditor stickers={state?.stickers ?? []} onChange={changeStickers} onClose={() => setStickerSheet(false)} />}
       {inviteGame && isHost && <GameInviteSheet game={inviteGame} roomId={room.id} me={me} onClose={() => setInviteGame(null)} />}
     </View>

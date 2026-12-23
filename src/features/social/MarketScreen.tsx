@@ -153,7 +153,7 @@ function Detail({ l, mine, onChanged }: { l: MarketItem; mine: boolean; onChange
   const name = l.seller ?? 'seller';
   const item = richToPlain(l.title).trim();
   const sold = l.status === 'sold';
-  const inquiry = `Hello ${name}, I am interested in '${item}' for ${birr(l.price_etb)}. Is it still available?\nሰላም ${name}፣ '${item}' በ ${l.price_etb.toLocaleString('en-US')} ብር የመግዛት ፍላጎት አለኝ። አሁንም አለ?`;
+  const inquiry = `Hello ${name}, I am interested in '${item}' for ${birr(l.price_etb)}. Is it still available?`;
   useEffect(() => { marketPhone(l.id).then(setPhone).catch(() => undefined); }, [l.id]);
   const toggleSold = async () => {
     setBusy(true); setErr('');

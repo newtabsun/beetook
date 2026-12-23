@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { Asset } from 'expo-asset';
 import { useAppActive } from '../../lib/appActive';
-import { LAYERS, RACE_AUDIO, loadOf, mixOf, revOf, voice, type CarTone } from './raceAudioConfig';
+import { LAYERS, RACE_AUDIO, duckTarget, loadOf, mixOf, revOf, voice, type CarTone } from './raceAudioConfig';
 
 export type { CarTone } from './raceAudioConfig';
 
@@ -85,7 +85,7 @@ export function useRaceAudio(cars: { 0: CarTone; 1: CarTone }, playing: boolean,
     if (!g || !s.playing || s.level <= 0) return;
     const src = g.ctx.createBufferSource();
     const gain = g.ctx.createGain();
-    gain.gain.value = revOf(side, s.primarySide) * s.level;
+    gain.gain.value = revOf(side, s.primarySide) * s.level * RACE_AUDIO.master * duckTarget();
     src.buffer = g.bufs.rev;
     src.connect(gain).connect(g.master);
     src.start();
@@ -97,17 +97,19 @@ export function useRaceAudio(cars: { 0: CarTone; 1: CarTone }, playing: boolean,
     const resume = () => { if (ctx.state !== 'running') void ctx.resume().catch(() => undefined); };
     resume();
     document.addEventListener('pointerdown', resume);
-    let dead = false; let raf = 0; let last = 0;
+    let dead = false; let raf = 0; let last = 0; let duck = duckTarget();
     const loop = (t: number) => {
       const g = graph.current;
       const dt = last ? Math.min((t - last) / 1000, 0.05) : 0; last = t;
       if (g) {
         const e = 1 - Math.exp(-dt * (1000 / RACE_AUDIO.smoothMs));
         const s = live.current; const now = g.ctx.currentTime;
+        const want = duckTarget();
+        duck += (want - duck) * (1 - Math.exp(-dt / (want < duck ? 0.06 : 0.35)));
         for (const side of [0, 1] as const) {
           const c = g.cars[side];
           c.load += (loadOf(s.cars[side]) - c.load) * e;
-          const v = voice(c.load, RACE_AUDIO.master * mixOf(side, s.primarySide) * s.level);
+          const v = voice(c.load, RACE_AUDIO.master * mixOf(side, s.primarySide) * s.level * duck);
           // short audio-rate ramps on top of the JS easing: no zipper noise
           c.cg.gain.setTargetAtTime(v.vc, now, 0.03);
           c.hg.gain.setTargetAtTime(v.vh, now, 0.03);

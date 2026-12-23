@@ -97,7 +97,7 @@ export function AuthScreen({ onBack, session, onGuest }: { onBack?: () => void; 
   const validate = () => {
     const e: Partial<Record<Key, string>> = {};
     if (mode === 'register') {
-      if (!form.name.trim()) e.name = 'Name አይቀርም';
+      if (!form.name.trim()) e.name = 'Name is required';
       if (!PHONE.test(form.phone.trim())) e.phone = 'Enter a valid phone number (e.g. +251 9…)';
       if (!EMAIL.test(form.email.trim())) e.email = 'Enter a valid email address';
       if (form.password.length < 6) e.password = 'Password must be 6+ characters';

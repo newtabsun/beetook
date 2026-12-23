@@ -2,7 +2,7 @@
 // other competitor's camera or voice. While a game runs, this hook adds a second, subscribe-only connection (never
 // publishing) to the OTHER room: the competitor cards show the real live video, and the other side's voices (the other
 // player and his seated guests) play here too, so both players and their audiences hear each other for every game.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { Room, RoomEvent, Track, type RemoteTrack, type RemoteTrackPublication, type VideoTrack } from 'livekit-client';
 import { fetchPeerToken, initLiveKit } from '../../lib/livekit';
@@ -12,12 +12,23 @@ const IS_WEB = Platform.OS === 'web';
 export function usePeerVideo(roomId: string, enabled: boolean) {
   const [room, setRoom] = useState<Room | null>(null);
   const [rev, setRev] = useState(0);
+  const [speaking, setSpeaking] = useState(false); // somebody in the other room is talking
+  const [attempt, setAttempt] = useState(0);
+  const tries = useRef(0);
 
   useEffect(() => {
     if (!enabled) return undefined;
     initLiveKit();
-    let dead = false;
+    let dead = false; let timer: ReturnType<typeof setTimeout> | null = null; let ok: ReturnType<typeof setTimeout> | null = null;
+    // The two players must hear each other for the whole game: a link that fails or drops is made again until the game ends.
+    const again = () => {
+      if (dead || timer) return;
+      timer = setTimeout(() => setAttempt((n) => n + 1), Math.min(8000, 700 * 2 ** tries.current));
+      tries.current += 1;
+    };
     const r = new Room({ adaptiveStream: true, dynacast: true });
+    r.on(RoomEvent.Disconnected, () => { setSpeaking(false); again(); })
+      .on(RoomEvent.ActiveSpeakersChanged, (l) => setSpeaking(l.length > 0));
     const audioEls = new Map<string, HTMLMediaElement>();
     const bump = () => setRev((n) => n + 1);
     const want = (pub: RemoteTrackPublication) => {
@@ -41,19 +52,22 @@ export function usePeerVideo(roomId: string, enabled: boolean) {
       try {
         const t = await fetchPeerToken(roomId);
         if (dead) return;
-        await r.connect(t.url, t.token, { autoSubscribe: false });
+        await r.connect(t.url, t.token, { autoSubscribe: false, websocketTimeout: 10_000, peerConnectionTimeout: 12_000, rtcConfig: (IS_WEB ? undefined : { enableSctpSnap: false }) as RTCConfiguration | undefined });
         if (dead) { void r.disconnect(); return; }
         r.remoteParticipants.forEach((p) => p.trackPublications.forEach(want));
         if (IS_WEB) await r.startAudio().catch(() => undefined);
         setRoom(r);
-      } catch { /* best effort: the card keeps showing the avatar */ }
+        ok = setTimeout(() => { tries.current = 0; }, 15_000);
+      } catch { again(); /* until then the card shows the avatar */ }
     })();
     return () => {
-      dead = true; setRoom(null);
+      dead = true; setRoom(null); setSpeaking(false);
+      if (timer) clearTimeout(timer);
+      if (ok) clearTimeout(ok);
       audioEls.forEach((e) => e.remove()); audioEls.clear();
       void r.disconnect().catch(() => undefined);
     };
-  }, [roomId, enabled]);
+  }, [roomId, enabled, attempt]);
 
   const videoOf = useCallback((uid: string): VideoTrack | undefined => {
     if (!room) return undefined;
@@ -62,5 +76,5 @@ export function usePeerVideo(roomId: string, enabled: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, rev]);
 
-  return { videoOf };
+  return { videoOf, speaking };
 }

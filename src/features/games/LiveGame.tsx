@@ -20,7 +20,7 @@ import {
 } from '../../lib/games';
 import { useRaceAudio } from './useRaceAudio';
 import { MOVE_COST, STEP, baselineDistance, carState, type Move, type MoveKind } from './carRace';
-import { ROAD_PX_PER_M, leadOffset, stepView } from './raceView';
+import { curveAt, planAt, planRace, type Plan } from './raceView';
 import { serverNow } from '../../lib/serverClock';
 import { SmokePlume, createEmitter, createSmokePool, observeFrame, smokeDrive, smokeSize, stepSmoke } from './exhaustSmoke';
 import { LiveVideo, useTileCtl, useVideoOf } from '../live/LiveVideo';
@@ -462,12 +462,13 @@ const CAR_PNG = LOW
   : [require('../../../assets/games/car-racing/car_1.png'), require('../../../assets/games/car-racing/car_2.png')];
 
 const CAR_H = 66; // car image height in px: the plume is anchored at its rear bumper
-const SEG = 0.25; // s — one native-driven linear segment per motion update (~4 JS→native updates/s)
+const SPAN = 4; // s — how far one plan reaches; a new one is made earlier only when somebody taps a pedal
+const REPLAN = 2.8; // s — age at which a plan is replaced anyway (long before it runs out)
 
-/** Vertical road. The race is evaluated here, every segment, from the move list and the SERVER clock
- *  (not from React state sampled at 5 Hz), then passed through `stepView` so a late or batched supporter
- *  move can never throw a car across the track. Road flow, car positions and tilt are native-driven
- *  linear segments that each start where the previous one is — no setValue resets, no restarts. */
+/** Vertical road. The next seconds of the race are worked out once from the move list and the SERVER clock (`planRace`) and
+ *  given to the native animation driver as complete curves: road, car positions and tilt run on the UI thread at the screen's
+ *  own frame rate, even on a weak phone whose JS thread is busy with video and chat. A pedal tap makes a new plan that starts
+ *  exactly where (and as fast as) the picture is, so there is no seam, no stop and no jump. */
 const RaceTrack = memo(function RaceTrack({ moves, startedAt, dur, running }: { moves: Move[]; startedAt: number | null; dur: number; running: boolean }) {
   const [hgt, setHgt] = useState(400);
   const [wid, setWid] = useState(360);
@@ -480,48 +481,46 @@ const RaceTrack = memo(function RaceTrack({ moves, startedAt, dur, running }: { 
   const yB = useRef(new Animated.Value(0.5)).current;
   const road = useRef(new Animated.Value(0)).current;
   const roadMod = useMemo(() => Animated.modulo(road, 64), [road]); // dash period = 64 px → seamless loop
-  const roadAcc = useRef(0);
   const t0 = useRef(new Animated.Value(0)).current;
   const t1 = useRef(new Animated.Value(0)).current;
   const tilt = useMemo(() => [t0, t1], [t0, t1]);
+  const sway = useRef(new Animated.Value(0)).current;
 
   const scale = Math.max(60, 0.3 * baselineDistance(Math.max(dur, 1)));
   const feed = useRef({ moves, startedAt, dur, scale });
   feed.current = { moves, startedAt, dur, scale };
   const active = useAppActive();
 
+  // The small side-to-side drift of a car at speed: one endless native loop, no work per frame.
+  useEffect(() => {
+    if (!running || !active) return undefined;
+    const leg = (toValue: number, duration: number) => Animated.timing(sway, { toValue, duration, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false });
+    const l = Animated.loop(Animated.sequence([leg(1, 900), leg(-0.6, 1300), leg(0.5, 1000), leg(-1, 1200), leg(0, 800)]));
+    l.start();
+    return () => l.stop();
+  }, [running, active, sway]);
+
   useEffect(() => {
     if (!running || !active) return undefined;
     const minDt = LOW ? 1 / 30 : 0;
-    const views = [{ d: 0, v: 0 }, { d: 0, v: 0 }];
-    const sm = { ia: 0, ib: 0, syA: 0.5, syB: 0.5, tA: 0.5, tB: 0.5, vA: 10, vB: 10, bA: false, bB: false };
-    let primed = false;
-    let raf = 0; let last = 0; let seg = SEG;
-    const slice = (span: number) => ({ duration: span * 1000, easing: Easing.linear, useNativeDriver: true, isInteraction: false }) as const;
+    let plan: Plan | null = null; let planned: Move[] | null = null;
+    let raf = 0; let last = 0;
 
-    const advance = (span: number) => {
-      const f = feed.current; const now = serverNow();
-      const ex = [carState(f.moves, 0, f.startedAt, f.dur, now, 'frame'), carState(f.moves, 1, f.startedAt, f.dur, now, 'frame')];
-      if (!primed) views.forEach((v, i) => { v.d = ex[i].d; v.v = ex[i].v; });
-      else views.forEach((v, i) => stepView(v, ex[i].d, ex[i].v, span));
-      sm.vA = views[0].v; sm.vB = views[1].v; sm.bA = ex[0].boost; sm.bB = ex[1].boost;
-      // Where the cars will be one segment from now, at the speed they have now.
-      const lead = leadOffset(views[0].d + views[0].v * span, views[1].d + views[1].v * span, f.scale);
-      sm.tA = 0.5 - lead; sm.tB = 0.5 + lead;
-      const want = (v: number, boost: boolean) => Math.min(1, Math.max(0, (v - 10) / 18) + (boost ? 0.45 : 0));
-      const tiltA = Math.max(-1, Math.min(1, (want(sm.vA, sm.bA) - 0.5) * 1.4));
-      const tiltB = Math.max(-1, Math.min(1, (want(sm.vB, sm.bB) - 0.5) * 1.4));
-      roadAcc.current += ((views[0].v + views[1].v) / 2) * ROAD_PX_PER_M * span;
-      if (!primed) {
-        primed = true; sm.syA = sm.tA; sm.syB = sm.tB;
-        yA.setValue(sm.tA); yB.setValue(sm.tB); road.setValue(roadAcc.current); t0.setValue(tiltA); t1.setValue(tiltB);
-        return;
-      }
-      Animated.timing(yA, { toValue: sm.tA, ...slice(span) }).start();
-      Animated.timing(yB, { toValue: sm.tB, ...slice(span) }).start();
-      Animated.timing(road, { toValue: roadAcc.current, ...slice(span) }).start();
-      Animated.timing(t0, { toValue: tiltA, ...slice(span) }).start();
-      Animated.timing(t1, { toValue: tiltB, ...slice(span) }).start();
+    const start = (v: Animated.Value, curve: number[], least: number) => {
+      const from = curve[0]; const n = curve.length - 1;
+      // The driver plays from + unit · easing(p), so the easing carries the curve itself. `unit` is the real end of the curve
+      // whenever that is a sound scale, so even a plan that ran out (JS frozen for seconds) ends at the right place.
+      const move = curve[n] - from; const far = curve.reduce((m, q) => Math.max(m, Math.abs(q - from)), 0);
+      const unit = Math.abs(move) > 1e-4 && Math.abs(move) * 2 >= far && Math.abs(move) > least * 0.05 ? move : least;
+      Animated.timing(v, { toValue: from + unit, duration: SPAN * 1000, easing: (p) => (curveAt(curve, p * n) - from) / unit, useNativeDriver: true, isInteraction: false }).start();
+    };
+    const makePlan = (now: number) => {
+      const f = feed.current;
+      const state = (side: 0 | 1, ms: number) => carState(f.moves, side, f.startedAt, f.dur, ms, 'frame');
+      const p = planRace(state, now, SPAN, LOW ? 0.1 : 0.05, f.scale, plan ? planAt(plan, now) : null);
+      if (!plan) { yA.setValue(p.y[0][0]); yB.setValue(p.y[1][0]); road.setValue(p.road[0]); t0.setValue(p.tilt[0][0]); t1.setValue(p.tilt[1][0]); }
+      plan = p; planned = f.moves;
+      start(yA, p.y[0], 1); start(yB, p.y[1], 1); start(road, p.road, 64); start(t0, p.tilt[0], 2); start(t1, p.tilt[1], 2);
     };
 
     const loop = (t: number) => {
@@ -531,25 +530,25 @@ const RaceTrack = memo(function RaceTrack({ moves, startedAt, dur, running }: { 
       if (dt < minDt) return;
       last = t;
       observeFrame(dt * 1000);
-      seg += dt;
-      if (seg >= SEG) { advance(Math.min(seg, 0.5)); seg = 0; }
-      if (!primed) return;
-      const kp = 1 - Math.exp(-dt / 0.35);
-      sm.syA += (sm.tA - sm.syA) * kp;
-      sm.syB += (sm.tB - sm.syB) * kp;
+      const now = serverNow();
+      const age = plan ? (now - plan.at) / 1000 : Infinity;
+      // Quick taps are gathered for a moment: at most ~7 new plans per second.
+      if (age > REPLAN || age < 0 || (planned !== feed.current.moves && age > 0.14)) makePlan(now);
+      if (!plan) return;
+      const shown = planAt(plan, now);
       const { hgt: h, puffPx: size } = geo.current;
       for (const side of [0, 1] as const) {
         const em = emitters[side];
-        const drive = smokeDrive(em, side === 0 ? sm.vA : sm.vB, side === 0 ? sm.bA : sm.bB, dt);
+        const drive = smokeDrive(em, shown.car[side].v, shown.boost[side], dt);
         // Rear bumper in px: car box top is y·h − 40 and the image is CAR_H tall.
-        const rear = (side === 0 ? sm.syA : sm.syB) * h - 40 + CAR_H - 6;
-        stepSmoke(pools[side], em, dt * 1000, { drive, x: 0, y: rear, h, size });
+        stepSmoke(pools[side], em, dt * 1000, { drive, x: 0, y: shown.y[side] * h - 40 + CAR_H - 6, h, size });
       }
     };
     raf = requestAnimationFrame(loop);
     return () => { cancelAnimationFrame(raf); [yA, yB, road, t0, t1].forEach((v) => v.stopAnimation()); };
-  }, [running, active, pools, emitters, road, tilt, yA, yB, t0, t1]);
+  }, [running, active, pools, emitters, road, yA, yB, t0, t1]);
 
+  const drift = (side: 0 | 1) => sway.interpolate({ inputRange: [-1, 1], outputRange: side === 0 ? [-2.5, 2.5] : [2, -2] });
   const ty = (v: Animated.Value) => v.interpolate({ inputRange: [-0.2, 1.2], outputRange: [-0.2 * hgt, 1.2 * hgt] });
   const rot = (v: Animated.Value) => v.interpolate({ inputRange: [-1, 0, 1], outputRange: ['1.2deg', '0deg', '-1.2deg'] });
   const dashes = useMemo(() => Array.from({ length: Math.ceil(hgt / 64) + 4 }, (_, i) => i), [hgt]);
@@ -557,7 +556,7 @@ const RaceTrack = memo(function RaceTrack({ moves, startedAt, dur, running }: { 
   const car = (side: 0 | 1, y: Animated.Value) => (
     <View style={[st.lane, side === 0 ? { left: 0 } : { right: 0 }]}>
       <SmokePlume pool={pools[side]} size={puffPx} />
-      <Animated.View style={[st.car, { transform: [{ translateY: Animated.add(ty(y), -40) }, { rotate: rot(tilt[side]) }] }]}>
+      <Animated.View style={[st.car, { transform: [{ translateY: Animated.add(ty(y), -40) }, { translateX: drift(side) }, { rotate: rot(tilt[side]) }] }]}>
         <Image source={CAR_PNG[side]} style={st.carImg} resizeMode="contain" />
       </Animated.View>
     </View>

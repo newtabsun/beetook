@@ -9,7 +9,8 @@ import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshContr
 import { useStableHeight } from './useStableHeight';
 import { isPostDeleted, onPostDeleted, fetchPostById, userIdByHandle, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, fetchForYou, formatNum, recordView, recordWatch, setFollow, subscribeTables, soundOf, toggleReaction, nameHtmlOf, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
-import { BoostSheet, GiftSheet, ReportSheet } from '../social/Sheets';
+import { BoostSheet, GiftSheet } from '../social/Sheets';
+import { ReportSheet } from '../../components/ReportSheet';
 import { loadFollowing, useFollowingIds, useIsFollowing } from '../../lib/follows';
 import { FeedCaption } from '../../components/FeedCaption';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
@@ -219,7 +220,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
       </View>
       {partnerOpen && <PartnerJoinScreen inviterId={p.user_id} postId={p.id} onClose={() => setPartnerOpen(false)} />}
       {open && <Comments post={p} onClose={() => setOpen(false)} onCount={setComments} />}
-      {opts && <ReportSheet post={p} onClose={() => setOpts(false)} />}
+      {opts && <ReportSheet kind="video" target={p.id} onClose={() => setOpts(false)} />}
       {giftOpen && <GiftSheet recipient={p.user_id} recipientName={name} postId={p.id} onSent={(_l, q) => setGifts((x) => x + q)} onClose={() => setGiftOpen(false)} />}
       {boost && <BoostSheet post={p} onClose={() => setBoost(false)} />}
       {shareOpen && <ShareSheet post={p} onClose={() => setShareOpen(false)} onShared={(n) => setShares((x) => x + n)} isOwner={mine} onBoost={() => setBoost(true)} onDuet={onDuet && p.kind === 'video' ? () => onDuet(p) : undefined} onReport={mine ? undefined : () => setOpts(true)} />}

@@ -3,6 +3,7 @@
 import { createElement, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import type { BeautyLevels, BeautyCameraHandle } from './types';
+import { BeautyPipeline } from './webShader';
 
 export type { BeautyLevels, BeautyCameraHandle } from './types';
 
@@ -16,14 +17,6 @@ export function jsMark(_line: string) { /* native only */ }
 export interface BeautyCameraProps extends ViewProps {
   facing: 'front' | 'back'; torch: boolean; levels: BeautyLevels;
 }
-
-const VS = 'attribute vec2 p;varying vec2 uv;uniform float m;void main(){uv=vec2(m>0.5?1.0-(p.x*0.5+0.5):p.x*0.5+0.5,0.5-p.y*0.5);gl_Position=vec4(p,0.,1.);}';
-const FS = `precision mediump float;varying vec2 uv;uniform sampler2D t;uniform vec2 px;uniform float sm;uniform float wh;
-void main(){vec4 c=texture2D(t,uv);vec3 sum=c.rgb;float ws=1.0;
-for(int i=-3;i<=3;i++)for(int j=-3;j<=3;j++){if(i==0&&j==0)continue;vec3 s=texture2D(t,uv+vec2(float(i),float(j))*px*2.0).rgb;
-float w=exp(-dot(s-c.rgb,s-c.rgb)*60.0)*exp(-float(i*i+j*j)/8.0);sum+=s*w;ws+=w;}
-vec3 b=sum/ws;float skin=smoothstep(0.02,0.12,c.r-c.b)*smoothstep(0.15,0.35,c.r);
-vec3 o=mix(c.rgb,b,sm*mix(0.35,1.0,skin));o=mix(o,1.0-(1.0-o)*(1.0-o*0.6),wh*0.6);gl_FragColor=vec4(o,1.);}`;
 
 /** Still frame from the fallback <video>. */
 function snapshot(v: HTMLVideoElement | null): HTMLCanvasElement | null {
@@ -60,23 +53,12 @@ export const BeautyCamera = forwardRef<BeautyCameraHandle, BeautyCameraProps>(fu
           cv.replaceWith(video); canvas.current = null; fallbackVideo.current = video;
           return;
         }
-        const sh = (type: number, src: string) => { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); return s; };
-        const pr = gl.createProgram()!; gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
-        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-        const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-        if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error('shader');
-        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-        [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((k) => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE));
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        const u = (n: string) => gl.getUniformLocation(pr, n);
+        const pipe = new BeautyPipeline(gl);
         const loop = () => {
           if (stop) return;
-          if (video.videoWidth && (cv.width !== video.videoWidth || cv.height !== video.videoHeight)) { cv.width = video.videoWidth; cv.height = video.videoHeight; gl.viewport(0, 0, cv.width, cv.height); }
+          if (video.videoWidth && (cv.width !== video.videoWidth || cv.height !== video.videoHeight)) { cv.width = video.videoWidth; cv.height = video.videoHeight; }
           if (video.readyState < 2) { schedule(); return; }
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
-          gl.uniform2f(u('px'), 1 / Math.max(1, cv.width), 1 / Math.max(1, cv.height));
-          gl.uniform1f(u('sm'), lv.current.smoothing); gl.uniform1f(u('wh'), lv.current.whitening); gl.uniform1f(u('m'), facing === 'front' ? 1 : 0);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          pipe.draw(video, cv.width, cv.height, lv.current, facing === 'front');
           schedule();
         };
         const v2 = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };

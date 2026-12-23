@@ -10,9 +10,9 @@ export type BeautyPreset = { id: string; name: string; levels: BeautyLevels | nu
 export const PRESETS: BeautyPreset[] = [
   { id: 'none', name: 'None', levels: { smoothing: 0, whitening: 0 } },
   { id: 'adjust', name: 'Adjust', levels: null },
-  { id: 'natural', name: 'Natural', levels: { smoothing: 0.3, whitening: 0.1 } },
-  { id: 'soft', name: 'Soft', levels: { smoothing: 0.5, whitening: 0.2 } },
-  { id: 'clear', name: 'Clear', levels: { smoothing: 0.7, whitening: 0.25 } },
+  { id: 'natural', name: 'Natural', levels: { smoothing: 0.4, whitening: 0.2 } },
+  { id: 'soft', name: 'Soft', levels: { smoothing: 0.6, whitening: 0.25 } },
+  { id: 'clear', name: 'Clear', levels: { smoothing: 0.75, whitening: 0.35 } },
   { id: 'glow', name: 'Glow', levels: { smoothing: 0.5, whitening: 0.5 } },
   { id: 'fair', name: 'Fair', levels: { smoothing: 0.4, whitening: 0.75 } },
   { id: 'porcelain', name: 'Porcelain', levels: { smoothing: 0.9, whitening: 0.55 } },
