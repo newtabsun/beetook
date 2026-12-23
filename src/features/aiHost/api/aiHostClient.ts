@@ -130,11 +130,11 @@ export async function sendAiHostTurn(
   return data as AiHostResponse;
 }
 
-export type ModerationResult = 'clean' | 'sexual' | 'unchecked';
+export type ModerationResult = { verdict: 'clean' | 'sexual' | 'unchecked'; blockedUntil?: string | null };
 
 /** Asks the server whether video frames contain sexual content. 'unchecked' = nobody could verify the video. */
 export async function moderateFrames(frames: AiHostImageInput[]): Promise<ModerationResult> {
-  if (!frames.length) return 'unchecked';
+  if (!frames.length) return { verdict: 'unchecked' };
   try {
     const res = await fetch(resolveAiHostUrl(), {
       method: 'POST',
@@ -144,10 +144,10 @@ export async function moderateFrames(frames: AiHostImageInput[]): Promise<Modera
         images: frames.map((f) => ({ base64: f.base64, mimeType: f.mimeType })),
       }),
     });
-    const data = (await res.json().catch(() => ({}))) as { flagged?: boolean; checked?: boolean };
-    if (data.flagged === true) return 'sexual';
-    return res.ok && data.flagged === false && data.checked !== false ? 'clean' : 'unchecked';
+    const data = (await res.json().catch(() => ({}))) as { flagged?: boolean; checked?: boolean; blockedUntil?: string | null };
+    if (data.flagged === true) return { verdict: 'sexual', blockedUntil: data.blockedUntil ?? null };
+    return { verdict: res.ok && data.flagged === false && data.checked !== false ? 'clean' : 'unchecked' };
   } catch {
-    return 'unchecked';
+    return { verdict: 'unchecked' };
   }
 }

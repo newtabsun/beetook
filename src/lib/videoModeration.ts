@@ -5,14 +5,38 @@ import * as VideoThumbnails from 'expo-video-thumbnails';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { createVideoPlayer } from 'expo-video';
 import { moderateFrames } from '../features/aiHost/api/aiHostClient';
+import { SUPPORT_EMAIL } from '../features/legal/legalContent';
 import type { AiHostImageInput } from '../features/aiHost/types';
-
-export const SEXUAL_CONTENT_MESSAGE = 'Upload blocked: this video contains sexual content, which is not allowed on Bee Took.';
 
 export const UNCHECKED_CONTENT_MESSAGE = 'This video could not be checked, so it was not posted. Please try again.';
 
-export function isContentBlocked(e: unknown): boolean {
-  return e instanceof Error && e.message === SEXUAL_CONTENT_MESSAGE;
+/** The video itself was refused. Posting is paused until `until` (null = no pause, for example for admins). */
+export class ContentBlockedError extends Error {
+  constructor(public until: string | null) { super('Upload blocked: this video contains sexual content, which is not allowed on Bee Took.'); }
+}
+/** The account may not post right now (after a blocked video, or by an admin). `until` null = no end date. */
+export class PostingPausedError extends Error {
+  constructor(public until: string | null, public reason: string) { super('Posting is paused for your account.'); }
+}
+
+export function isContentBlocked(e: unknown): e is ContentBlockedError {
+  return e instanceof ContentBlockedError;
+}
+
+const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+/** Text for the card people must close with OK. Null for every other error. */
+export function blockedCard(e: unknown): { title: string; message: string } | null {
+  const appeal = `If you think this is a mistake, write to ${SUPPORT_EMAIL}.\nስህተት ነው ብለው ካሰቡ በዚህ ኢሜይል ይጻፉልን።`;
+  if (e instanceof ContentBlockedError) {
+    const pause = e.until ? `\n\nYou cannot post for 24 hours, until ${when(e.until)}.\nለ24 ሰዓት መለጠፍ አይችሉም።` : '';
+    return { title: 'Video not allowed\nቪዲዮው አልተፈቀደም', message: `This video was not posted because it contains sexual content, which is not allowed on Bee Took.\nቪዲዮው በ Bee Took የተከለከለ ወሲባዊ ይዘት ስላለው አልተለጠፈም።${pause}\n\n${appeal}` };
+  }
+  if (e instanceof PostingPausedError) {
+    const end = e.until ? `You can post again after ${when(e.until)}.\nከዚህ ሰዓት በኋላ እንደገና መለጠፍ ይችላሉ።` : 'Posting is blocked for your account.\nመለጠፍ ለአካውንትዎ ታግዷል።';
+    return { title: 'Posting is paused\nመለጠፍ ለጊዜው ታግዷል', message: `${e.reason ? `Reason: ${e.reason}\n\n` : ''}${end}\n\nYou can still save this post as a draft.\nልጥፉን እንደ draft ማስቀመጥ ይችላሉ።\n\n${appeal}` };
+  }
+  return null;
 }
 
 const MIDDLE = [0.4, 0.45, 0.5, 0.55, 0.6];
@@ -106,10 +130,10 @@ export async function assertVideoAllowed(uri: string): Promise<void> {
   let frames: AiHostImageInput[] = [];
   try { frames = Platform.OS === 'web' ? await webFrames(uri) : await nativeFrames(uri); } catch { frames = []; }
   let result = await moderateFrames(frames);
-  if (result === 'unchecked' && frames.length) {
+  if (result.verdict === 'unchecked' && frames.length) {
     await new Promise((r) => setTimeout(r, 1500));
     result = await moderateFrames(frames);
   }
-  if (result === 'sexual') throw new Error(SEXUAL_CONTENT_MESSAGE);
-  if (result === 'unchecked') throw new Error(UNCHECKED_CONTENT_MESSAGE);
+  if (result.verdict === 'sexual') throw new ContentBlockedError(result.blockedUntil ?? null);
+  if (result.verdict === 'unchecked') throw new Error(UNCHECKED_CONTENT_MESSAGE);
 }

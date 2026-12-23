@@ -108,6 +108,7 @@ const TERMS: LegalDoc = {
         'Do not share passwords, verification codes, payment details or other people\'s private information with the AI host, including while you share your screen.',
         'You must not use the AI host to create content or get help with activity that breaks our Community standards or the law.',
         'We may limit how often you can use the AI host, and we may change or stop it at any time.',
+        'If you try to post a video with sexual content, it is not published and your account cannot post for 24 hours. Repeated violations can lead to stronger action under "Moderation and enforcement".',
         'If an automated check blocks your video and you think it is a mistake, contact us at ' + SUPPORT + ' and a person will review it.',
       ],
     },

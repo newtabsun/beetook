@@ -4,7 +4,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
-import { assertVideoAllowed } from './videoModeration';
+import { assertVideoAllowed, PostingPausedError } from './videoModeration';
 import { compressVideo, compressVideoLow, renderSlideshow, renderVideo } from '../../modules/media-compress';
 import { withRetry } from './retry';
 import { invalidate } from './swr';
@@ -279,9 +279,17 @@ export interface PostSettings {
 }
 export interface PostInput { id?: string; kind: Post['kind']; sources: string[]; caption: string; captionHtml: string; edit?: MediaEdit; scheduleAt?: number; settings: PostSettings }
 
+/** Stops before the upload when the account may not post. The database enforces the same rule. */
+async function assertCanPost() {
+  const r = await supabase.rpc(RPC.postBlock);
+  const b = r.data as { reason: string; until: string | null } | null;
+  if (!r.error && b) throw new PostingPausedError(b.until, b.reason);
+}
+
 /** Save as draft or publish/schedule. Uploads media (and custom thumbnail) first. */
 export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgress?: (done: number, total: number) => void): Promise<'draft' | 'scheduled' | 'posted'> {
   const me = await uid();
+  if (mode === 'publish') await assertCanPost();
   const total = p.sources.length + (p.settings.thumbnail ? 1 : 0) + 1;
   let done = 0;
   const tick = () => onProgress?.(++done, total);

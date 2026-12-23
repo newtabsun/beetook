@@ -1,6 +1,6 @@
 import { useSmoothProgress } from '../../lib/useSmoothProgress';
 import { friendlyError } from '../../lib/errors';
-import { isContentBlocked } from '../../lib/videoModeration';
+import { blockedCard, isContentBlocked } from '../../lib/videoModeration';
 // Port of Shell.tsx PostSteps: Edit → Details → Review, draft save, schedule, simulated posting.
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
@@ -12,6 +12,7 @@ import type { PostDraft } from './usePosts';
 import { Icon } from '../../components/Icons';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { notify } from '../../lib/notify';
+import { showNotice } from '../../components/DialogHost';
 import { DEFAULT_PUBLISH_OPTIONS, parseSchedule, PartnerToggle, PostOptionsPanel, scheduleError } from './PostOptions';
 
 const STEPS = ['Edit', 'Details', 'Review'] as const;
@@ -37,11 +38,11 @@ export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDra
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setFailed(null);
     try { await fn(); } catch (e) {
-      if (isContentBlocked(e)) {
-        const m = (e as Error).message;
-        setFailed(m);
-        notify('Video not allowed', m);
+      const card = blockedCard(e);
+      if (card) {
         setBusy(false); setProgress(null);
+        await showNotice(card.title, card.message);
+        if (isContentBlocked(e)) onClose(); // the video can never be posted; a paused account may still save a draft
         return;
       }
       const msg = friendlyError(e) || 'Upload failed. Check your connection and try again.';
@@ -145,7 +146,7 @@ export function PostFlowScreen({ mode = 'upload', initial, drafts, onPost, onDra
           const r = await onPost({ ...post, scheduleAt }, (d, t) => setProgress(Math.round((d / t) * 100)));
           onClose(r === 'scheduled' ? `Scheduled for ${new Date(scheduleAt!).toLocaleString()}` : 'Posted');
         })}>{busy ? <ActivityIndicator color="#000" /> : <Text style={s.primaryT}>{failed ? 'Try again' : scheduleAt ? 'Schedule post' : 'Post'}</Text>}</Pressable>
-        {!!failed && !busy && <Text testID="post-error" style={{ color: '#E53935', textAlign: 'center', fontSize: 12 }}>{failed.startsWith('Upload blocked') ? failed : `Upload failed: ${failed}. Saved to Drafts.`}</Text>}
+        {!!failed && !busy && <Text testID="post-error" style={{ color: '#E53935', textAlign: 'center', fontSize: 12 }}>{`Upload failed: ${failed}. Saved to Drafts.`}</Text>}
         {shown !== null && (
           <View style={{ gap: 6 }}>
             <View style={s.track}><View style={[s.fill, { width: `${shown}%` }]} /></View>

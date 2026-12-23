@@ -457,7 +457,14 @@ Deno.serve(async (req: Request) => {
           store: false,
         });
         const out = JSON.parse(res.output_text?.trim() || '{}') as { sexual?: boolean };
-        return jsonResponse({ flagged: out.sexual === true, checked: typeof out.sexual === 'boolean' });
+        // A blocked video pauses the uploader's posting for 24 hours (admins are exempt and can lift it).
+        let blockedUntil: string | null = null;
+        if (out.sexual === true) {
+          const { data, error } = await admin.rpc(`${P}content_strike`, { p_user: userKey.slice(2) });
+          if (error) console.error('content_strike failed', error.message);
+          else blockedUntil = (data as string | null) ?? null;
+        }
+        return jsonResponse({ flagged: out.sexual === true, checked: typeof out.sexual === 'boolean', blockedUntil });
       } catch (err) {
         console.error('moderate failed', err);
         return jsonResponse({ flagged: false, checked: false });

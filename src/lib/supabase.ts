@@ -25,6 +25,6 @@ export const RPC = {
   grpEdit: `${P}grp_msg_edit`, grpDel: `${P}grp_msg_delete`, grpReact: `${P}grp_react`, grpUnread: `${P}grp_unread`, grpRead: `${P}grp_mark_read`,
   grpPin: `${P}grp_pin`, grpUnpin: `${P}grp_unpin`, grpFind: `${P}grp_find_user`, grpReplace: `${P}grp_replace_owner`, grpAddOwner: `${P}grp_add_owner`, grpRemoveOwner: `${P}grp_remove_owner`, grpDelete: `${P}grp_delete`,
   unread: `${P}unread_counts`, markAll: `${P}mark_all_read`,
-  mktInquiry: `${P}market_inquiry`, mktStatus: `${P}mkt_set_status`, mktDelete: `${P}mkt_delete_item`, ensureSound: `${P}ensure_sound`,
+  mktInquiry: `${P}market_inquiry`, mktStatus: `${P}mkt_set_status`, mktDelete: `${P}mkt_delete_item`, ensureSound: `${P}ensure_sound`, postBlock: `${P}my_post_block`,
 } as const;
 export const BUCKET = `${P}media`;

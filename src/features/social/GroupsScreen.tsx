@@ -17,6 +17,8 @@ import {
   pinGroup, unpinGroup, findGroupUser, replaceGroupOwner, addGroupOwner, removeGroupOwner, deleteGroupOwner,
 } from '../../lib/api';
 import { T } from '../../lib/supabase';
+import { blockedCard } from '../../lib/videoModeration';
+import { showNotice } from '../../components/DialogHost';
 import { colors } from '../../theme';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { Icon } from '../../components/Icons';
@@ -266,6 +268,8 @@ function GroupDetail({ group, me, onBack, onChanged }: { group: Group; me: strin
       setNote(fee > 0 ? `${fee} coins charged for ${FEE_LABEL[feeKey(kind)].toLowerCase()}` : '');
       await loadMsgs(); loadEarn(); if (thread) await loadReplies(thread);
     } catch (e) {
+      const card = blockedCard(e);
+      if (card) { setAttach(null); await showNotice(card.title, card.message); return; }
       const m = (e as Error).message;
       setErr(/insufficient/i.test(m) ? `Not enough coins — ${FEE_LABEL[feeKey(kind)]} is ${feesOf(group)[feeKey(kind)]} coins` : friendlyError(e));
     } finally { setSending(false); }

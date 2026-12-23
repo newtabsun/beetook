@@ -21,6 +21,9 @@ export function showConfirm(o: { title: string; message?: string; ok?: string; c
   });
 }
 
+/** In-app card with one OK button. It stays until the person closes it. */
+export const showNotice = (title: string, message: string, ok = 'OK') => showConfirm({ title, message, ok, cancel: '' });
+
 export function DialogHost() {
   const [items, setItems] = useState<Toast[]>([]);
   const [dlg, setDlg] = useState<Confirm | null>(null);
@@ -37,7 +40,7 @@ export function DialogHost() {
         <Text style={s.dTitle}>{dlg.title}</Text>
         {!!dlg.message && <Text style={s.dMsg}>{dlg.message}</Text>}
         <View style={s.dRow}>
-          <Pressable onPress={() => close(false)} style={[s.dBtn, s.dCancel]}><Text style={s.dCancelT}>{dlg.cancel}</Text></Pressable>
+          {!!dlg.cancel && <Pressable onPress={() => close(false)} style={[s.dBtn, s.dCancel]}><Text style={s.dCancelT}>{dlg.cancel}</Text></Pressable>}
           <Pressable onPress={() => close(true)} style={[s.dBtn, { backgroundColor: dlg.destructive ? '#FF3B30' : '#FFA500' }]}>
             <Text style={[s.dOkT, { color: dlg.destructive ? '#fff' : '#000' }]}>{dlg.ok}</Text>
           </Pressable>
@@ -75,7 +78,7 @@ const s = StyleSheet.create({
   backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10000, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 28 },
   dlg: { width: '100%', maxWidth: 340, backgroundColor: '#1c1c1e', borderRadius: 18, padding: 18, gap: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
   dTitle: { color: '#fff', fontWeight: '900', fontSize: 16, textAlign: 'center' },
-  dMsg: { color: 'rgba(255,255,255,0.7)', fontSize: 13, textAlign: 'center' },
+  dMsg: { color: 'rgba(255,255,255,0.7)', fontSize: 13, lineHeight: 19, textAlign: 'center' },
   dRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
   dBtn: { flex: 1, minHeight: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   dCancel: { backgroundColor: 'rgba(255,255,255,0.1)' },
