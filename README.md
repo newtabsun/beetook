@@ -18,7 +18,8 @@ pnpm android    # native Android build (needs Android SDK)
 1. Push this repo to GitHub, then **Add New -> Project** in Vercel and import it.
 2. Framework Preset: **Other** (settings are read from `vercel.json`):
    - Install: `pnpm install --no-frozen-lockfile`
-   - Build: `npx expo export --platform web`
+   - Build: `npx expo export --platform web && node scripts/build-legal.mjs`
+     (the second step writes the public `/privacy`, `/terms` and `/delete-account` pages)
    - Output: `dist`
 3. Deploy.
 

@@ -115,6 +115,14 @@ async function userIdByEmail(email: string): Promise<string | null> {
   const { data } = await admin().rpc(`${P}user_id_by_email`, { p_email: email });
   return (data as string | null) ?? null;
 }
+/** Phone login: resolved here only, so the account email is never sent to the client. */
+async function emailByPhone(phone: string): Promise<string | null> {
+  const { data } = await admin().from(`${P}profiles`).select('id').eq('phone', phone).limit(1);
+  const id = (data as { id: string }[] | null)?.[0]?.id;
+  if (!id) return null;
+  const { data: u } = await admin().auth.admin.getUserById(id);
+  return u.user?.email?.toLowerCase() ?? null;
+}
 async function checkPassword(userId: string, email: string, password: string) {
   const db = admin();
   const { count } = await db.from(`${P}auth_challenges`).select('id', { count: 'exact', head: true })
@@ -216,8 +224,10 @@ async function handle(action: string, b: Body, req: Request, reqId: string) {
       return { ok: true, enabled: on };
     }
     case 'login': {
-      const email = str(b.email).toLowerCase();
+      const phone = str(b.phone).replace(/[\s-]/g, '');
       const password = String(b.password ?? '');
+      const email = phone ? (await emailByPhone(phone)) ?? '' : str(b.email).toLowerCase();
+      if (phone && password && !email) throw new HttpError(401, 'INVALID_CREDENTIALS');
       if (!EMAIL_RE.test(email) || !password) throw new HttpError(400, 'CREDENTIALS_REQUIRED');
       const { data, error } = await anon().auth.signInWithPassword({ email, password });
       if (error || !data.session || !data.user) {

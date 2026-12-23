@@ -420,11 +420,13 @@ Deno.serve(async (req: Request) => {
     const userKey = await userKeyOf(req);
 
     // Upload safety check (silent): classifies video frames, never stored and never counted as a reply.
+    // `checked: false` means the video could not be verified; the app must not publish it.
     if (action === 'moderate') {
+      if (!userKey.startsWith('u:')) return jsonResponse({ error: 'Please sign in first', checked: false }, 401);
       const imgs = (payload.images ?? [])
         .filter((i) => i?.base64 && i?.mimeType)
         .slice(0, 5);
-      if (!imgs.length) return jsonResponse({ flagged: false });
+      if (!imgs.length) return jsonResponse({ flagged: false, checked: false });
       try {
         const res = await createInteraction(ai, CHAT_MODELS, {
           system_instruction:
@@ -455,10 +457,10 @@ Deno.serve(async (req: Request) => {
           store: false,
         });
         const out = JSON.parse(res.output_text?.trim() || '{}') as { sexual?: boolean };
-        return jsonResponse({ flagged: out.sexual === true });
+        return jsonResponse({ flagged: out.sexual === true, checked: typeof out.sexual === 'boolean' });
       } catch (err) {
         console.error('moderate failed', err);
-        return jsonResponse({ flagged: false });
+        return jsonResponse({ flagged: false, checked: false });
       }
     }
 

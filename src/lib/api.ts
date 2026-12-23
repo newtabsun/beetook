@@ -4,7 +4,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
-import { SEXUAL_CONTENT_MESSAGE, videoHasSexualContent } from './videoModeration';
+import { assertVideoAllowed } from './videoModeration';
 import { compressVideo, compressVideoLow, renderSlideshow, renderVideo } from '../../modules/media-compress';
 import { withRetry } from './retry';
 import { invalidate } from './swr';
@@ -294,7 +294,8 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   for (const s of p.sources) {
     if (p.kind === 'video' && mode === 'publish' && !/^https?:/.test(s)) {
       // Safety check runs in parallel with the render/upload and is awaited before the post is created.
-      const check = videoHasSexualContent(s);
+      const check = assertVideoAllowed(s);
+      check.catch(() => undefined); // reported by the await below
       // Android: on-device Media3 mux of segments/speed/sound into one MP4 (falls back to compression only).
       const e = p.edit;
       // Filter + brightness/contrast/saturation are baked into the uploaded file (Android render).
@@ -312,8 +313,12 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
       const base = done;
       try { stream_uid = await uploadToStream(small, (f) => onProgress?.(base + f * 0.98, total)); media_urls.push(streamHls(stream_uid)); }
       catch (e) { if (/1 GB|10 minutes|1080p/.test((e as Error).message)) throw e; media_urls.push(await uploadMedia(small, 'video')); lowSrc = small; }
-      if (await check) throw new Error(SEXUAL_CONTENT_MESSAGE);
-    } else media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video'));
+      await check;
+    } else {
+      // Drafts are already online: check them before they become public.
+      if (p.kind === 'video' && mode === 'publish') await assertVideoAllowed(s);
+      media_urls.push(await uploadMedia(s, p.kind === 'photos' ? 'photo' : 'video'));
+    }
     tick();
   }
   let thumbnail_url = p.settings.thumbnail ? await uploadMedia(p.settings.thumbnail, 'photo', PHOTO_MAX.cover) : null;
@@ -726,9 +731,8 @@ export async function fetchGroupMessages(id: string): Promise<GroupMessage[]> {
 export async function sendGroupMessage(id: string, kind: GroupFeeKind, body: string, localMedia?: string, replyTo?: number | null): Promise<number> {
   let media: string | null = null;
   if (localMedia && kind === 'video') {
-    const check = videoHasSexualContent(localMedia);
+    await assertVideoAllowed(localMedia);
     media = await uploadMedia(localMedia, 'video');
-    if (await check) throw new Error(SEXUAL_CONTENT_MESSAGE);
   } else if (localMedia) media = kind === 'photo' ? await uploadMedia(localMedia, 'photo') : await uploadVoice(localMedia);
   return must(await supabase.rpc(RPC.grpSend, { p_group: id, p_kind: kind, p_body: body, p_media: media, p_reply: replyTo ?? null })) as number;
 }
@@ -773,42 +777,20 @@ async function uploadVoice(uri: string): Promise<string> {
   return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 }
 
-// ── Marketplace balance + escrow (all state transitions are server RPCs) ──
-export type OrderStatus = 'requested' | 'accepted' | 'shipped' | 'completed' | 'cancelled' | 'disputed' | 'admin_review';
-export interface Order {
-  id: string; item_id: string | null; item_title: string; item_photo: string | null; buyer_id: string; seller_id: string; price: number;
-  status: OrderStatus; message: string | null; notice: string | null; history: { status: OrderStatus; at: number; note?: string }[];
-  dispute: { reason?: string; photo?: string | null; buyer?: 'refund' | 'release'; seller?: 'refund' | 'release' } | null;
-  rating: number | null; created_at: string; buyerName?: string; sellerName?: string;
-}
-export type OrderAction = 'cancel' | 'decline' | 'accept' | 'ship' | 'confirm' | 'dispute' | 'propose' | 'admin' | 'rate' | 'dismiss';
-export async function getMarketBalance(): Promise<{ balance: number; locked: number }> {
-  return must(await supabase.rpc(RPC.mktBalance)) as { balance: number; locked: number };
-}
-export async function marketTransfer(dir: 'in' | 'out', amount: number) {
-  return must(await supabase.rpc(RPC.mktTransfer, { p_dir: dir, p_amount: Math.floor(amount) })) as { balance: number; locked: number };
-}
-export async function requestPurchase(itemId: string, message: string): Promise<string> {
-  return must(await supabase.rpc(RPC.mktRequest, { p_item: itemId, p_msg: message })) as string;
-}
+// ── Marketplace: listings only. Buyers and sellers talk in the Inbox or by phone; the app never handles the payment. ──
 /** Buyer shows interest: the server sends the seller's auto-reply once per product + buyer (no-op when off, repeated or self). */
 export async function marketInquiry(itemId: string): Promise<boolean> {
   const r = await supabase.rpc(RPC.mktInquiry, { p_item: itemId });
   return !r.error && !!(r.data as { auto_replied?: boolean } | null)?.auto_replied;
 }
-export async function orderAction(id: string, action: OrderAction, arg?: string, photo?: string) {
-  const media = photo ? await uploadMedia(photo, 'photo') : null;
-  must(await supabase.rpc(RPC.mktAct, { p_order: id, p_action: action, p_arg: arg ?? null, p_photo: media }));
+/** Seller marks an own product as sold, or puts it back on sale. */
+export async function setMarketStatus(itemId: string, status: 'active' | 'sold') {
+  must(await supabase.rpc(RPC.mktStatus, { p_item: itemId, p_status: status }));
 }
-export async function runMarketTimers() { await supabase.rpc(RPC.mktTimers); }
-export async function fetchOrders(): Promise<Order[]> {
-  const me = await uid();
-  const rows = must(await supabase.from(T.marketOrders).select('*').or(`buyer_id.eq.${me},seller_id.eq.${me}`).order('created_at', { ascending: false }).limit(100)) as Order[];
-  const people = await profilesById([...new Set(rows.flatMap((r) => [r.buyer_id, r.seller_id]))]);
-  return rows.map((r) => ({ ...r, buyerName: whoName(people.get(r.buyer_id)), sellerName: whoName(people.get(r.seller_id)) }));
-}
-export async function sellerRating(id: string): Promise<{ avg: number; count: number }> {
-  return must(await supabase.rpc(RPC.mktRating, { p_seller: id })) as { avg: number; count: number };
+/** The seller's phone is only loaded for signed-in people who open the product. */
+export async function marketPhone(itemId: string): Promise<string> {
+  const r = await supabase.from(T.market).select('phone').eq('id', itemId).maybeSingle();
+  return (r.data as { phone?: string } | null)?.phone ?? '';
 }
 export async function amIAdmin(): Promise<boolean> {
   const me = await uid();
@@ -829,10 +811,10 @@ export function subscribeTables(name: string, specs: { table: string; filter?: s
 export async function deleteGroup(id: string) { must(await supabase.from(T.groups).delete().eq('id', id)); }
 
 export const MARKET_CATS = ['Fashion', 'Electronics', 'Food', 'Services'] as const;
-export interface MarketItem { id: string; user_id: string; title: string; category: string; price_etb: number; description: string; photos: string[]; phone: string; address: string; delivery: boolean; auto_reply_on: boolean; auto_reply: string; status: string; seller?: string }
+export interface MarketItem { id: string; user_id: string; title: string; category: string; price_etb: number; description: string; photos: string[]; address: string; delivery: boolean; status: string; created_at: string; seller?: string }
 export interface NewMarketItem { title: string; description: string; photos: string[]; priceEtb: number; phone: string; address: string; delivery: boolean; autoReplyOn: boolean; autoReply: string }
 export async function fetchMarket(category: string): Promise<MarketItem[]> {
-  let q = supabase.from(T.market).select('*').order('created_at', { ascending: false }).limit(60);
+  let q = supabase.from(T.market).select('id,user_id,title,category,price_etb,description,photos,address,delivery,status,created_at').order('created_at', { ascending: false }).limit(60);
   if (category !== 'All') q = q.eq('category', category);
   const rows = must(await q) as MarketItem[];
   const people = await profilesById([...new Set(rows.map((r) => r.user_id))]);

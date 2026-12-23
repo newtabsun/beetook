@@ -130,9 +130,11 @@ export async function sendAiHostTurn(
   return data as AiHostResponse;
 }
 
-/** Asks the server whether video frames contain sexual content. Fails open (returns false) on errors. */
-export async function moderateFrames(frames: AiHostImageInput[]): Promise<boolean> {
-  if (!frames.length) return false;
+export type ModerationResult = 'clean' | 'sexual' | 'unchecked';
+
+/** Asks the server whether video frames contain sexual content. 'unchecked' = nobody could verify the video. */
+export async function moderateFrames(frames: AiHostImageInput[]): Promise<ModerationResult> {
+  if (!frames.length) return 'unchecked';
   try {
     const res = await fetch(resolveAiHostUrl(), {
       method: 'POST',
@@ -142,9 +144,10 @@ export async function moderateFrames(frames: AiHostImageInput[]): Promise<boolea
         images: frames.map((f) => ({ base64: f.base64, mimeType: f.mimeType })),
       }),
     });
-    const data = (await res.json().catch(() => ({}))) as { flagged?: boolean };
-    return res.ok && data.flagged === true;
+    const data = (await res.json().catch(() => ({}))) as { flagged?: boolean; checked?: boolean };
+    if (data.flagged === true) return 'sexual';
+    return res.ok && data.flagged === false && data.checked !== false ? 'clean' : 'unchecked';
   } catch {
-    return false;
+    return 'unchecked';
   }
 }

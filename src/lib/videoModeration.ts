@@ -9,6 +9,8 @@ import type { AiHostImageInput } from '../features/aiHost/types';
 
 export const SEXUAL_CONTENT_MESSAGE = 'Upload blocked: this video contains sexual content, which is not allowed on Bee Took.';
 
+export const UNCHECKED_CONTENT_MESSAGE = 'This video could not be checked, so it was not posted. Please try again.';
+
 export function isContentBlocked(e: unknown): boolean {
   return e instanceof Error && e.message === SEXUAL_CONTENT_MESSAGE;
 }
@@ -95,13 +97,19 @@ function webFrames(uri: string): Promise<AiHostImageInput[]> {
   });
 }
 
-/** True when the video shows sexual content. Never throws; fails open on errors. */
-export async function videoHasSexualContent(uri: string): Promise<boolean> {
-  if (/^https?:/.test(uri)) return false;
-  try {
-    const frames = Platform.OS === 'web' ? await webFrames(uri) : await nativeFrames(uri);
-    return await moderateFrames(frames);
-  } catch {
-    return false;
+/**
+ * Throws when the video is blocked, or when it could not be verified after a second try, so nothing is published unchecked.
+ * Processed streams (.m3u8) belong to posts that were already checked when they were first published.
+ */
+export async function assertVideoAllowed(uri: string): Promise<void> {
+  if (/\.m3u8(\?|$)/.test(uri)) return;
+  let frames: AiHostImageInput[] = [];
+  try { frames = Platform.OS === 'web' ? await webFrames(uri) : await nativeFrames(uri); } catch { frames = []; }
+  let result = await moderateFrames(frames);
+  if (result === 'unchecked' && frames.length) {
+    await new Promise((r) => setTimeout(r, 1500));
+    result = await moderateFrames(frames);
   }
+  if (result === 'sexual') throw new Error(SEXUAL_CONTENT_MESSAGE);
+  if (result === 'unchecked') throw new Error(UNCHECKED_CONTENT_MESSAGE);
 }

@@ -120,13 +120,6 @@ export function AuthScreen({ onBack, session, onGuest }: { onBack?: () => void; 
     return Object.keys(e).length === 0;
   };
 
-  // Phone login resolves the account email through the profile's phone column.
-  const resolveEmail = async (id: string) => {
-    if (EMAIL.test(id)) return id;
-    const { data } = await supabase.rpc('app_9e1318caf6_login_email', { p_phone: id.replace(/[\s-]/g, '') });
-    return (data as string | null) ?? null;
-  };
-
   const needsConsent = mode === 'register';
 
   const submit = async () => {
@@ -158,9 +151,7 @@ export function AuthScreen({ onBack, session, onGuest }: { onBack?: () => void; 
         await loginVerify(challenge.id, form.code);
         onBack?.();
       } else {
-        const email = await resolveEmail(form.identifier.trim());
-        if (!email) { setErrors({ identifier: 'No account found for this phone number' }); return; }
-        const r = await loginWithPassword(email, form.password);
+        const r = await loginWithPassword(form.identifier.trim(), form.password);
         if (r.status === 'code_required') {
           setChallenge({ id: r.challengeId, email: r.email }); setPhase('code'); setCooldown(RESEND_WAIT);
           setForm((f) => ({ ...f, code: '' }));

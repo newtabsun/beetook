@@ -27,7 +27,7 @@ function describe(code: string, x: Record<string, unknown>): string {
     case 'WRONG_PASSWORD': return left !== null ? `Wrong password. ${left} ${left === 1 ? 'try' : 'tries'} left` : 'Wrong password';
     case 'PASSWORD_SHORT': return 'Password must be 6+ characters';
     case 'PASSWORD_REJECTED': return 'This password is not accepted. Try a stronger one';
-    case 'INVALID_CREDENTIALS': return 'Wrong email or password';
+    case 'INVALID_CREDENTIALS': return 'Wrong email, phone number or password';
     case 'EMAIL_NOT_CONFIRMED': return 'Confirm your email first, then log in';
     case 'EMAIL_NOT_CONFIGURED': return 'Email sending is not set up yet';
     case 'EMAIL_SEND_FAILED': return 'We could not send the email. Please try again';
@@ -89,8 +89,10 @@ async function finish(r: LoginReply): Promise<LoginResult> {
   }
   return { status: 'code_required', challengeId: r.challenge_id, email: r.email };
 }
-export async function loginWithPassword(email: string, password: string): Promise<LoginResult> {
-  return finish(await call<LoginReply>('login', { email, password, device_id: await deviceId() }));
+/** `identifier` is an email or a phone number; phone numbers are resolved on the server only. */
+export async function loginWithPassword(identifier: string, password: string): Promise<LoginResult> {
+  const who = identifier.includes('@') ? { email: identifier } : { phone: identifier.replace(/[\s-]/g, '') };
+  return finish(await call<LoginReply>('login', { ...who, password, device_id: await deviceId() }));
 }
 export async function loginVerify(challengeId: string, code: string): Promise<LoginResult> {
   return finish(await call<LoginReply>('login_verify', { challenge_id: challengeId, code, device_id: await deviceId() }));
