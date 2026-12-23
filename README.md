@@ -27,7 +27,7 @@ pnpm android    # native Android build (needs Android SDK)
 - SQL migrations: `supabase/migrations/` (apply in filename order).
 - Edge functions: `supabase/functions/` (`auth-email`, `verify-purchase`, ...).
   Deploy with `supabase functions deploy <name>`.
-- Function secrets (`supabase secrets set ...`): `RESEND_API_KEY`, `RESEND_FROM_EMAIL`
+- Function secrets (`supabase secrets set ...`): `RESEND_API_KEY` (emails are sent from `no-reply@beetook.com`,
   (a sender on a domain verified in Resend), plus provider keys used by `verify-purchase`.
 - Supabase Dashboard -> Authentication -> URL Configuration: set **Site URL** and
   **Redirect URLs** to your Vercel domain.

@@ -52,7 +52,7 @@ async function sendEmail(to: string, subject: string, heading: string, intro: st
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: env('RESEND_FROM_EMAIL') || 'Bee Took <onboarding@resend.dev>', to: [to], subject, html, text }),
+    body: JSON.stringify({ from: 'Bee Took <no-reply@beetook.com>', to: [to], subject, html, text }),
   });
   if (!res.ok) {
     const body = await res.text();

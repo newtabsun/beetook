@@ -186,7 +186,7 @@ function buildSystemInstruction(
     '3. Live Streaming Requirements: At least 1,000 followers OR VIP membership (VIP lets you go Live even with 0 followers).\n' +
     '4. Paid Live (Joining Fee): Before starting Live, toggle "joining fee" ON and set your coin amount so only paying viewers can enter.\n' +
     '5. Group Earnings: Grow a popular group with useful posts, then require newcomers to send a gift before joining via Group Settings.\n' +
-    '6. Creator Rewards: Profile → top-right 3-line menu (☰) → "Creators Reward" → toggle ON. Requires 10,000+ followers, 100,000+ total video views, AND L2 Partner level. Earns from views, likes, comments, and engagement on ORIGINAL videos that follow Bee Took rules.\n' +
+    '6. Creator Rewards: Profile → top-right 3-line menu (☰) → "Creators Reward" → toggle ON. Requires 10,000+ followers, 100,000+ total video views, AND L2 Partner level. Every 100 likes on the same ORIGINAL video earn 30 coins (only likes received while it is ON count; views and comments do not).\n' +
     '7. Video Boost: Affordably Boost short videos to reach more users and promote products/services.\n' +
     '8. VIP Membership: 12,500 coins/month. Benefits: (1) Live access (0+ followers), (2) Create groups, (3) Colored text (comments, bio, anywhere), (4) Premium badge, (5) Profile ring.\n\n' +
     'Screenshot & Screen Help Rules:\n' +
