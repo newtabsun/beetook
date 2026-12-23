@@ -1,4 +1,4 @@
-// Legal documents shown in the app (Terms of Service, Privacy Policy). Plain English, no third-party names.
+// Legal documents shown in the app (Terms of Service, Privacy Policy). Plain English. Also published at /terms and /privacy by scripts/build-legal.mjs.
 
 export type LegalKind = 'terms' | 'privacy';
 
@@ -17,9 +17,11 @@ export interface LegalDoc {
   sections: LegalSection[];
 }
 
-export const LEGAL_VERSION = '2026-11-03';
-const UPDATED = 'November 3, 2026';
-const SUPPORT = 'support@beetook.com';
+export const LEGAL_VERSION = '2026-12-23';
+const UPDATED = 'December 23, 2026';
+/** The one support address used by the app and the public pages. */
+export const SUPPORT_EMAIL = 'beetook21@gmail.com';
+const SUPPORT = SUPPORT_EMAIL;
 
 const TERMS: LegalDoc = {
   title: 'Terms of Service',
@@ -96,6 +98,20 @@ const TERMS: LegalDoc = {
       ],
     },
     {
+      title: 'AI host and automated features',
+      paras: [
+        'Bee Took includes an AI host called Desu that answers questions by text or voice and can help you use the app. We also use automated tools to check videos before they are published.',
+      ],
+      bullets: [
+        'You are talking to a computer program, not a person. Its answers can be wrong, incomplete or out of date, so check anything important before you rely on it.',
+        'Answers from the AI host are general information. They are not medical, legal, financial or other professional advice, and they do not change these Terms.',
+        'Do not share passwords, verification codes, payment details or other people\'s private information with the AI host, including while you share your screen.',
+        'You must not use the AI host to create content or get help with activity that breaks our Community standards or the law.',
+        'We may limit how often you can use the AI host, and we may change or stop it at any time.',
+        'If an automated check blocks your video and you think it is a mistake, contact us at ' + SUPPORT + ' and a person will review it.',
+      ],
+    },
+    {
       title: 'Coins, gifts and purchases',
       paras: [
         'The Service lets you buy virtual coins and use them to send virtual gifts, unlock features and support creators. Coins and gifts are limited licenses to use virtual items inside Bee Took.',
@@ -120,6 +136,20 @@ const TERMS: LegalDoc = {
         'You are responsible for providing correct payout details and for any taxes or duties on money you receive.',
         'We may delay, refuse or reverse a redemption if we suspect fraud, abuse, money laundering, a violation of these Terms, or if the law requires us to.',
         'Earnings that come from fraud, manipulation, fake accounts or self-gifting are not eligible and may be removed.',
+      ],
+    },
+    {
+      title: 'Creator Rewards',
+      paras: [
+        'Creator Rewards is an optional program that gives eligible creators virtual coins for genuine likes on their videos. It is not employment, a salary or a guaranteed income.',
+      ],
+      bullets: [
+        'Eligibility: to turn Creator Rewards on you currently need at least 10,000 followers, 100,000 video views and Partner level 2. Your progress is shown on the Creator Rewards page.',
+        'How rewards are counted: every 100 counted likes on the same video currently earn 30 coins, which are added to your Earnings balance. A video with fewer than 100 counted likes does not earn a reward.',
+        'Only likes received while Creator Rewards is ON are counted. Likes on your own videos, likes received while it is OFF, and repeated likes from the same person on the same video are not counted.',
+        'Redeeming these coins follows the section "Earnings and redemption" above.',
+        'You must not buy, sell, trade or automate likes, use fake accounts, or ask others to do so. We may refuse, reverse or cancel rewards and remove access to the program if we find such activity or another violation of these Terms.',
+        'We may change the requirements or reward rates, or pause or end the program. We will give notice in the app, and changes will not reduce coins already earned from genuine activity.',
       ],
     },
     {
@@ -252,6 +282,8 @@ const PRIVACY: LegalDoc = {
         'Your content: videos, photos, captions, comments, messages, sounds, live broadcasts, notes, and the likes, follows, shares and reports you make.',
         'Transaction details: coins you buy, gifts you send or receive, rewards, redemption requests, payout details you provide, and payment status. We do not store full card numbers; payments are handled by licensed payment processors and app stores.',
         'Partner program details: whether you take part, who you invited or who invited you, and activity needed to calculate levels and rewards.',
+        'Creator Rewards details: whether the program is on, your eligibility (followers, views and Partner level), which accounts liked your videos while it was on, and the coins you earned.',
+        'AI host details: the messages, voice recordings, photos and screenshots you send to the AI host, images of your screen while you choose to share it, its replies, and how many replies you use each day.',
         'Device and usage information: device model, operating system, app version, language, time zone, network type, crash reports, performance data, and how you use features such as videos watched, searches and time spent.',
         'Identifiers and security signals: account and device identifiers, IP address, login history and verification events, used to protect accounts and prevent fraud.',
         'Support communications: messages you send to our support team and any details you include.',
@@ -261,7 +293,8 @@ const PRIVACY: LegalDoc = {
       title: 'Device permissions',
       paras: ['The app asks for permission before it uses certain features of your device. You can change these at any time in your device settings, though some features will not work without them.'],
       bullets: [
-        'Camera and microphone: to record videos, take photos, go live and join live rooms.',
+        'Camera and microphone: to record videos, take photos, go live, join live rooms and speak to the AI host.',
+        'Screen sharing: only when you start it and confirm it on your device, so the AI host can see what you need help with. You can stop it at any time.',
         'Photos, media and storage: to choose content you want to upload and to save content you choose to download.',
         'Notifications: to tell you about likes, comments, follows, messages and live rooms.',
         'Network state: to adapt video quality and show connection status.',
@@ -271,12 +304,26 @@ const PRIVACY: LegalDoc = {
       title: 'How we use information',
       bullets: [
         'To create and manage your account, verify your identity and keep you signed in securely.',
-        'To provide the Service: show videos and live rooms, deliver messages, process gifts, coins, rewards and redemptions, and operate the Partner program.',
+        'To provide the Service: show videos and live rooms, deliver messages, process gifts, coins, rewards and redemptions, and operate the Partner program and Creator Rewards.',
         'To personalize your experience, such as recommending videos and creators, and to adjust quality for your connection.',
         'To keep the community safe: detect spam, fraud, abuse and violations of our Terms, review reports, and protect minors.',
         'To communicate with you: send verification codes, security alerts, receipts, service updates and replies from support.',
         'To measure, test and improve the Service, fix bugs and develop new features.',
         'To comply with legal obligations, resolve disputes and enforce our agreements.',
+      ],
+    },
+    {
+      title: 'AI features and automated checks',
+      paras: [
+        'Some features use artificial intelligence provided by Google (the Gemini service). When you use them, the information below is sent through our servers to Google so that it can create a result for us.',
+      ],
+      bullets: [
+        'AI host (Desu): we send what you type or say, the photos or screenshots you attach, images of your screen while you share it, recent messages from the same conversation, and basic account details that help it answer, such as your display name, follower and view counts, Partner level and VIP status. We do not send your password or payment details.',
+        'Video safety check: before a video is published, we send a few still images from it to detect sexual content. We use the result only to decide whether the video can be published, and we do not keep these images after the check.',
+        'What we keep: the text of your conversation with the AI host, including a written version of what you say, is stored with your account (or with a device identifier if you are not signed in) so the conversation can continue. A copy is also kept on your device. We do not store your voice recordings, attached photos or shared screen images on our servers after the reply is created.',
+        'Your choice: the AI host is optional. If you do not want this information to be processed by an AI service, do not use it. Please do not share sensitive information with it.',
+        'Review: automated checks can make mistakes. If your video is blocked, you can ask for a person to review it at ' + SUPPORT + '.',
+        'Google handles the information under its own terms and privacy policy.',
       ],
     },
     {
@@ -301,7 +348,7 @@ const PRIVACY: LegalDoc = {
       paras: ['We do not sell your personal information. We share it only in the following limited cases:'],
       bullets: [
         'With other users, as described above and according to your settings.',
-        'With service providers who help us run the Service, such as hosting, storage, video delivery, messaging, email, payment processing, analytics and customer support. They may use the information only to provide services to us, under contractual commitments to protect it.',
+        'With service providers who help us run the Service, such as hosting, storage, video delivery, live streaming, messaging, email, payment processing, artificial intelligence, analytics and customer support. They may use the information only to provide services to us, under contractual commitments to protect it.',
         'With payment processors, app stores and banks, to complete purchases and payouts and to prevent fraud.',
         'For legal and safety reasons: to comply with law, court orders or valid government requests, to enforce our Terms, or to protect the rights, safety and property of users, the public or Bee Took.',
         'In a business change, such as a merger, acquisition, financing or sale of assets, where information may be transferred under the same protections.',

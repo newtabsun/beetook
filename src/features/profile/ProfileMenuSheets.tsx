@@ -25,11 +25,11 @@ import {
 import { BottomSheet, Btn, Chip, Field, Group, O, Page, Row, Toggle, u } from './menuUi';
 import { creatorRewardsOverview, creatorRewardsSet, type CreatorOverview } from '../../lib/creatorRewards';
 import { LegalView } from '../legal/LegalView';
-import { LEGAL } from '../legal/legalContent';
+import { LEGAL, SUPPORT_EMAIL } from '../legal/legalContent';
 
 export const APP_VERSION = '1.4.0';
 const BUILD = '214';
-const SUPPORT = 'support@beetook.com';
+const SUPPORT = SUPPORT_EMAIL;
 const VIP_PRICE = 12500;
 const FAQS = [
   ['How do I buy coins?', 'Open Wallet → Buy coins. In the Android app you pay with Google Play; on the web you can also use Chapa (telebirr, CBE Birr, M-Pesa, cards) or USDT on BEP20. Coins go to your Purchased balance.'],
@@ -616,7 +616,7 @@ function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
     try {
       await creatorRewardsSet(on);
       await load();
-      notify(on ? 'Creator Rewards ON' : 'Creator Rewards OFF', on ? 'Engagement on your videos now counts toward coins.' : 'Engagement while OFF is not counted.');
+      notify(on ? 'Creator Rewards ON' : 'Creator Rewards OFF', on ? 'Likes on your videos now count toward coins.' : 'Likes while OFF are not counted.');
     } catch (e) { err(e); } finally { setBusy(false); }
   };
   if (!ov) return <Page title="Bee Took Creator Rewards Program" onBack={onBack}><ActivityIndicator color={O} style={{ marginTop: 32 }} /></Page>;
@@ -633,7 +633,7 @@ function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
           <View style={s.crIco}><Icon name="coin" size={24} color={O} /></View>
           <View style={{ flex: 1, paddingRight: 6 }}>
             <Text style={s.crHeroT}>Engagement income</Text>
-            <Text style={[u.hint, { marginTop: 2 }]}>Earn from views, likes, comments and more</Text>
+            <Text style={[u.hint, { marginTop: 2 }]}>Every 100 likes on a video earns 30 coins</Text>
           </View>
           <View style={[s.crBadge, ov.enabled && { backgroundColor: 'rgba(52,211,153,0.18)' }]}>
             <Text style={[s.crBadgeT, ov.enabled && { color: '#34D399' }]}>{ov.enabled ? 'ON' : 'OFF'}</Text>
@@ -643,11 +643,11 @@ function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
           disabled={busy || !ov.eligible} onPress={() => void toggle(!ov.enabled)} style={[s.crToggle, !ov.eligible && { opacity: 0.5 }]}>
           <View style={{ flex: 1, paddingRight: 12 }}>
             <Text style={s.crToggleT}>Creator Rewards {ov.enabled ? 'is ON' : 'is OFF'}</Text>
-            <Text style={[u.hint, { marginTop: 2, lineHeight: 16 }]}>{ov.eligible ? (ov.enabled ? 'Engagement you receive now counts toward coins.' : 'Turn on to start earning from engagement.') : 'Meet all requirements below to turn it on.'}</Text>
+            <Text style={[u.hint, { marginTop: 2, lineHeight: 16 }]}>{ov.eligible ? (ov.enabled ? 'Likes you receive now count toward coins.' : 'Turn on to start earning from likes.') : 'Meet all requirements below to turn it on.'}</Text>
           </View>
           {busy ? <ActivityIndicator color={O} /> : <Toggle on={ov.enabled} />}
         </Pressable>
-        <Text style={s.crNote}>Engagement received while Creator Rewards is ON counts toward your rewards. Coins are added to your main Earnings balance.</Text>
+        <Text style={s.crNote}>Likes received while Creator Rewards is ON count toward your rewards. Coins are added to your main Earnings balance.</Text>
       </View>
 
       <Group icon="shield" title="Eligibility">

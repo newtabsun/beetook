@@ -9,11 +9,10 @@ import ts from 'typescript';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = resolve(process.argv[2] ?? join(root, 'dist'));
-const SUPPORT = 'support@beetook.com';
 
 const source = readFileSync(join(root, 'src/features/legal/legalContent.ts'), 'utf8');
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { LEGAL } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+const { LEGAL, SUPPORT_EMAIL: SUPPORT } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 
 const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const text = (t) => esc(t).replaceAll(SUPPORT, `<a href="mailto:${SUPPORT}">${SUPPORT}</a>`);
