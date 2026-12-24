@@ -5,7 +5,7 @@ const P = 'app_9e1318caf6_';
 const env = (k: string) => (Deno.env.get(k) ?? '').trim();
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-client-platform',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 const reply = (b: Record<string, unknown>, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
