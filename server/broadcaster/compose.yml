@@ -1,0 +1,16 @@
+# The whole broadcast server: our program plus Caddy, which gets the https certificate by itself.
+services:
+  broadcaster:
+    build: .
+    restart: always
+    env_file: .env
+    environment: { PUBLIC_URL: "https://${DOMAIN}" }
+    volumes: [data:/data]
+    stop_grace_period: 20s
+  web:
+    image: caddy:2
+    restart: always
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${DOMAIN} --to broadcaster:8080
+    volumes: [caddy:/data]
+volumes: { data: {}, caddy: {} }
