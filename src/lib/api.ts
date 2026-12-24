@@ -1,3 +1,4 @@
+import type { LayoutKey } from '../features/live/layouts';
 import { Platform } from 'react-native';
 // Single data-access layer for Supabase. All screens go through here.
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -27,7 +28,7 @@ export interface Post {
   liked?: boolean; saved?: boolean; pinned?: boolean; partner_enabled?: boolean;
 }
 export interface Comment { id: string; body: string; body_html?: string | null; parent_id?: string | null; reply_to_user?: string | null; created_at: string; user_id: string; author?: { username: string | null; display_name?: string | null; avatar_url?: string | null; links?: Record<string, string> | null } | null }
-export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; pin_coins?: number; mode?: 'video' | 'audio'; layout?: 'fullscreen' | 'seats' | 'seats2' | 'seats3'; bg?: string | null; join_fee?: number; host?: { display_name: string | null; username: string | null } | null }
+export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; pin_coins?: number; mode?: 'video' | 'audio'; layout?: LayoutKey; bg?: string | null; join_fee?: number; host?: { display_name: string | null; username: string | null } | null }
 
 /** Mention lookup: `@abebe` → that user's id (by handle, then by exact display name). */
 export async function userIdByHandle(name: string): Promise<string | null> {
@@ -502,7 +503,7 @@ export async function fetchLiveRooms(category: string, prev?: LiveRoom[]): Promi
   withA.forEach((r) => hosts.set(r.host_id, r.author ?? null));
   return rows.map((r) => ({ ...r, host: hosts.get(r.host_id) ?? null }));
 }
-export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: 'fullscreen' | 'seats' | 'seats2' | 'seats3' = 'fullscreen', bg: string | null = null, joinFee = 0, stickers: LiveSticker[] = []): Promise<LiveRoom> {
+export async function createLiveRoom(title: string, category: string, cover?: string, mode: 'video' | 'audio' = 'video', layout: LayoutKey = 'fullscreen', bg: string | null = null, joinFee = 0, stickers: LiveSticker[] = []): Promise<LiveRoom> {
   const me = await uid();
   const cover_url = cover ? (/^https?:\/\//.test(cover) ? cover : await uploadMedia(cover, 'photo', PHOTO_MAX.cover)) : null;
   const row: Record<string, unknown> = { host_id: me, title: title.trim(), category, cover_url, mode, layout, ...(joinFee > 0 ? { join_fee: Math.floor(joinFee) } : {}) };
@@ -885,7 +886,7 @@ export const BOOST_OPTIONS = [6, 24, 72] as const;
 export async function boostPost(postId: string, hours: number): Promise<{ coins: number; boosted_until: string }> {
   return must(await supabase.rpc(RPC.boost, { p_post: postId, p_hours: hours })) as { coins: number; boosted_until: string };
 }
-export type ReportKind = 'live' | 'group' | 'group_message' | 'chat' | 'video';
+export type ReportKind = 'live' | 'group' | 'group_message' | 'chat' | 'video' | 'buzz';
 /** Files a report for the admins. `target`: room / group / message / post id; for a private chat, the other person's id. */
 export async function sendReport(kind: ReportKind, target: string, reason: string, details = '') {
   await uid();
@@ -992,7 +993,11 @@ export interface LiveSeat { room_id: string; idx: number; user_id: string | null
 export interface LiveViewer { room_id: string; user_id: string; joined_at: string; last_seen: string; kicked: boolean }
 export interface LiveRoomState {
   allow_comments: boolean; allow_gifts: boolean; auto_accept: boolean; fs_split: boolean; paused: boolean;
-  peak_viewers: number; is_live: boolean; bg?: string | null; stickers: LiveSticker[]; pin_coins?: number; removed_reason?: string | null;
+  layout?: LayoutKey; peak_viewers: number; is_live: boolean; bg?: string | null; stickers: LiveSticker[]; pin_coins?: number; removed_reason?: string | null;
+}
+/** Host: another seat layout while live. The server moves guests whose seat is gone; answers how many had to leave the stage. */
+export async function setLiveLayout(roomId: string, layout: LayoutKey): Promise<number> {
+  return Number(must(await supabase.rpc('app_9e1318caf6_live_set_layout', { p_room: roomId, p_layout: layout })));
 }
 export interface LivePinStatus { pin_coins: number; rank: number; top: number; need: number; live: boolean }
 export async function livePinStatus(room: string): Promise<LivePinStatus> {
@@ -1031,7 +1036,7 @@ export async function patchSeat(roomId: string, idx: number, patch: Partial<Pick
 /** Host takes seat 0 and creates the 9 guest seats. */
 export async function initSeats(roomId: string) {
   const me = await uid();
-  const rows = Array.from({ length: 10 }, (_, idx) => ({ room_id: roomId, idx, user_id: idx === 0 ? me : null }));
+  const rows = Array.from({ length: 16 }, (_, idx) => ({ room_id: roomId, idx, user_id: idx === 0 ? me : null }));
   must(await supabase.from(T.liveSeats).upsert(rows, { onConflict: 'room_id,idx', ignoreDuplicates: true }));
 }
 export async function heartbeatViewer(roomId: string): Promise<boolean> {

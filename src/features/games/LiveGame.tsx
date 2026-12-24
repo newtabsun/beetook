@@ -36,6 +36,7 @@ const OR = colors.primary;
 const BLUE = '#06b6d4';
 const AMBER = '#22c55e'; // car 2 (green)
 const DURATIONS = [1, 3, 5, 10, 15, 30];
+const PK_DURATIONS = [3, 5, 10, 15];
 const nameOf = (p?: MiniProfile | null) => p?.display_name || p?.username || 'Player';
 const secsLeft = (iso?: string | null, now = Date.now()) => (iso ? Math.max(0, Math.ceil((Date.parse(iso) - now) / 1000)) : 0);
 const mins = (t: number) => `${Math.round(t / 60)} min`;
@@ -54,7 +55,8 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
   const [list, setList] = useState<Candidate[] | null>(null);
   const [err, setErr] = useState('');
   const [pick, setPick] = useState<Candidate | null>(null);
-  const [dur, setDur] = useState(1);
+  const pk = game === 'pk';
+  const [dur, setDur] = useState(pk ? 5 : 1);
   const [customDur, setCustomDur] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
@@ -93,7 +95,7 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
       <View style={st.sheet}>
         <View style={st.sheetHead}>
           <SvgXml xml={GAME_SVG[game]} width={36} height={36} />
-          <View style={{ flex: 1 }}><Text style={st.h}>{gameName(game)}</Text><Text style={st.sub}>Challenge a player · live duel</Text></View>
+          <View style={{ flex: 1 }}><Text style={st.h}>{gameName(game)}</Text><Text style={st.sub}>{pk ? 'Two lives, one battle' : 'Challenge a player · live duel'}</Text></View>
           <Pressable accessibilityLabel="Close" onPress={onClose} style={st.iconBtn}><Icon name="x" size={16} /></Pressable>
         </View>
 
@@ -137,8 +139,9 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
             </ScrollView>
 
             <Text style={st.label}>Duration</Text>
-            <View style={st.chips}>{DURATIONS.map((d) => <Pressable key={d} onPress={() => { setDur(d); setCustomDur(''); }} style={[st.chip, !customDur && dur === d && st.chipOn]}><Text style={[st.chipT, !customDur && dur === d && { color: '#000' }]}>{d} min</Text></Pressable>)}
+            <View style={st.chips}>{(pk ? PK_DURATIONS : DURATIONS).map((d) => <Pressable key={d} onPress={() => { setDur(d); setCustomDur(''); }} style={[st.chip, !customDur && dur === d && st.chipOn]}><Text style={[st.chipT, !customDur && dur === d && { color: '#000' }]}>{d} min</Text></Pressable>)}
               <TextInput value={customDur} onChangeText={(t) => setCustomDur(t.replace(/\D/g, '').slice(0, 2))} placeholder="1–60 min" keyboardType="number-pad" placeholderTextColor="rgba(255,255,255,0.4)" style={[st.chip, st.chipIn, !!customDur && st.chipOn]} /></View>
+            {pk && <Text style={[st.sub, { marginTop: 10 }]}>Gifts to you = points, your viewers can also cheer for free, and the last 30 seconds count double. No stake: nobody wins or loses coins. Seat guests go back to the audience while you battle.</Text>}
             {badDur && <Text style={st.warn}>Duration must be 1 to 60 minutes</Text>}
             <Pressable disabled={!pick || badDur || busy} onPress={send} style={[st.btn, { backgroundColor: OR, marginTop: 12, opacity: !pick || badDur || busy ? 0.4 : 1 }]}>
               {busy ? <ActivityIndicator color="#000" /> : <Text style={[st.btnT, { color: '#000' }]}>{pick ? `Challenge ${nameOf(pick)}` : 'Pick a player'}</Text>}
@@ -203,7 +206,7 @@ export function IncomingGameInvites({ userId }: { userId: string | null }) {
             <VipAvatar userId={inv.host_id} uri={host?.avatar_url} name={nameOf(host)} size={44} />
             <View><Text style={st.name}>{nameOf(host)}</Text><Text style={st.sub}>{handleOf(host?.username ?? 'user')} invites you to play live</Text></View>
           </View>
-          <View style={st.stakeBox}><Text style={st.stakeT}>⏱ {mins(inv.duration_s)}</Text><Text style={st.sub}>Free live game · just for fun</Text></View>
+          <View style={st.stakeBox}><Text style={st.stakeT}>⏱ {mins(inv.duration_s)}</Text><Text style={st.sub}>{inv.game === 'pk' ? 'Gifts and cheers count as points · no stake' : 'Free live game · just for fun'}</Text></View>
           <View style={st.bar}><View style={[st.barFill, { width: `${(left / 30) * 100}%` }]} /></View>
           <Text style={st.sub}>{left}s to answer</Text>
           <Pressable disabled={busy} onPress={() => void answer(true)} style={[st.btn, { backgroundColor: OR, alignSelf: 'stretch', marginTop: 14 }]}>

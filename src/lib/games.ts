@@ -24,12 +24,13 @@ export interface GameSession {
 }
 
 export const LIVE_GAMES = [
+  { key: 'pk', name: 'PK Battle' },
   { key: 'front-war', name: 'Front War' }, { key: 'car-racing', name: 'Car Racing' }, { key: 'motor-racing', name: 'Motor Racing' },
   { key: 'marathon', name: 'Marathon' }, { key: 'boxing-match', name: 'Boxing Match' }, { key: 'shootout', name: 'Shootout' },
   { key: 'number-spin', name: 'Number Spin' }, { key: 'fast-tap', name: 'Fast Tap' }, { key: 'gift-bomb', name: 'Gift Bomb' },
 ] as const;
 /** Games with a playable live duel. The session flow is generic; add keys here as more duels ship. */
-export const PLAYABLE = new Set<string>(['car-racing']);
+export const PLAYABLE = new Set<string>(['pk', 'car-racing']);
 export const gameName = (k: string) => LIVE_GAMES.find((g) => g.key === k)?.name ?? k;
 
 /** Missing table/RPC (migration not applied yet) → readable message instead of a raw PostgREST error. */
@@ -67,7 +68,7 @@ export async function fetchRoomGame(roomId: string): Promise<GameSession | null>
   const rows = check(await supabase.from(GAME_TABLE).select('*').or(`host_room.eq.${roomId},opp_room.eq.${roomId}`)
     .in('status', ['active', 'finished']).order('created_at', { ascending: false }).limit(1)) as GameSession[];
   const g = rows[0] ? toNum(rows[0]) : null;
-  if (g?.status === 'finished' && Date.now() - Date.parse(g.finished_at ?? g.created_at) > 20_000) return null;
+  if (g?.status === 'finished' && Date.now() - Date.parse(g.finished_at ?? g.created_at) > (g.game === 'pk' ? PK_TALK_S * 1000 : 20_000)) return null;
   return g;
 }
 export async function fetchIncomingInvites(me: string): Promise<GameSession[]> {
@@ -124,6 +125,29 @@ export async function findOpponents(me: string, query: string): Promise<Candidat
 
 // Same content → keep the old object, so a poll that changed nothing never re-renders the live room.
 const sameJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+// ---- PK battle ----
+/** The last seconds count double (server rule in migration 061). */
+export const PK_RUSH_S = 30;
+/** After the result both hosts stay on the screen together this long. */
+export const PK_TALK_S = 60;
+export interface PkSupporter { user_id: string; side: 0 | 1; points: number }
+/** Free cheer taps; answers how many are left for me in this battle. */
+export async function cheerPk(id: string, side: 0 | 1, taps: number): Promise<number> {
+  return Number(check(await supabase.rpc(`${P}pk_cheer`, { p_session: id, p_side: side, p_taps: taps })));
+}
+export async function fetchPkSupport(id: string): Promise<PkSupporter[]> {
+  const q = (side: number) => supabase.from(`${P}pk_support`).select('user_id,side,points').eq('session_id', id).eq('side', side).order('points', { ascending: false }).limit(3);
+  const [a, b] = await Promise.all([q(0), q(1)]);
+  return [...((a.data ?? []) as PkSupporter[]), ...((b.data ?? []) as PkSupporter[])].map((x) => ({ ...x, points: Number(x.points) }));
+}
+/** PK battles won in a row, newest backwards. */
+export async function fetchPkStreak(user: string): Promise<number> {
+  const { data } = await supabase.from(GAME_TABLE).select('winner_id').eq('game', 'pk').eq('status', 'finished').or(`host_id.eq.${user},opponent_id.eq.${user}`).order('finished_at', { ascending: false }).limit(20);
+  const l = (data ?? []) as { winner_id: string | null }[];
+  const i = l.findIndex((x) => x.winner_id !== user);
+  return i < 0 ? l.length : i;
+}
 
 // ---- hooks ----
 /** Subscribe to one session by id (realtime; a slow foreground-only poll is the safety net). */

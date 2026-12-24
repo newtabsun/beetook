@@ -4,7 +4,7 @@ import { friendlyError } from '../../lib/errors';
 import { useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
 import { createLiveRoom, endMyStaleLives, lastLiveSetup, type LiveRoom } from '../../lib/api';
 import { closeLiveRoom } from '../../lib/livekit';
@@ -15,37 +15,13 @@ import { BeautyCamera, type BeautyCameraHandle } from '../../../modules/gpupixel
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { NO_BEAUTY, levelsOf, setLiveBeautyOn, useBeauty, useLiveBeautyOn } from '../../lib/beautyStore';
 import { CameraBlocked } from '../../components/CameraBlocked';
+import { LayoutPicker, layoutHasBg, type LayoutKey } from './layouts';
 import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 import { loadStickerKit } from './liveStickers';
 import { setLiveStartFacing } from './useLiveKit';
 
-type Layout = 'fullscreen' | 'seats' | 'seats2' | 'seats3';
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'fee' | 'category' | 'bg';
 const CATS = ['Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
-function LayoutThumb({ k }: { k: Layout }) {
-  const b = (on?: boolean): ViewStyle => ({ borderRadius: 2, backgroundColor: on ? 'rgba(255,165,0,0.85)' : 'rgba(255,255,255,0.3)' });
-  if (k === 'fullscreen') return <View style={[b(true), { width: '100%', aspectRatio: 0.75 }]} />;
-  if (k === 'seats3') return (
-    <View style={{ aspectRatio: 0.75, justifyContent: 'center', gap: 2 }}>
-      {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', justifyContent: 'center', gap: 2 }}>{r.map((i) => <View key={i} style={[b(i === 0), { width: '28%', aspectRatio: 1 }]} />)}</View>)}
-    </View>
-  );
-  if (k === 'seats') return (
-    <View style={{ gap: 2, aspectRatio: 0.75, justifyContent: 'center' }}>
-      <View style={{ flexDirection: 'row', gap: 2 }}><View style={[b(true), { flex: 1, aspectRatio: 1 }]} /><View style={[b(), { flex: 1, aspectRatio: 1 }]} /></View>
-      {[0, 1].map((r) => <View key={r} style={{ flexDirection: 'row', gap: 2 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={[b(), { flex: 1, aspectRatio: 1 }]} />)}</View>)}
-    </View>
-  );
-  return (
-    <View style={{ flexDirection: 'row', gap: 2, aspectRatio: 0.75 }}>
-      <View style={[b(true), { flex: 1 }]} />
-      <View style={{ flex: 1, gap: 2 }}>{[0, 1, 2, 3].map((r) => <View key={r} style={{ flex: 1, flexDirection: 'row', gap: 2 }}><View style={[b(), { flex: 1 }]} /><View style={[b(), { flex: 1 }]} /></View>)}</View>
-    </View>
-  );
-}
-
-const LAYOUTS: { k: Layout; label: string }[] = [{ k: 'fullscreen', label: 'Fullscreen' }, { k: 'seats', label: 'Seats 1' }, { k: 'seats2', label: 'Seats 2' }, { k: 'seats3', label: 'Seats 3' }];
-
 export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) => void; onClose: () => void }) {
   const [perm, askPerm] = useCameraPermissions();
   const [facing, setFacing] = useState<CameraType>('front');
@@ -53,7 +29,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   const [cat, setCat] = useState('Music');
   const [cover, setCover] = useState<string>();
   const [mode, setMode] = useState<'video' | 'audio'>('video');
-  const [layout, setLayout] = useState<Layout>('fullscreen');
+  const [layout, setLayout] = useState<LayoutKey>('fullscreen');
   const [feeOn, setFeeOn] = useState(false);
   const [fee, setFee] = useState('');
   const beautyOn = useLiveBeautyOn(); // OFF by default: preview and live use the plain camera
@@ -71,7 +47,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   useEffect(() => {
     void ensureLivePermissions(true, { quiet: true }).then(async (ok) => { if (ok) await askPerm().catch(() => undefined); }).finally(() => setAsked(true));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const bgAllowed = mode === 'audio' || layout !== 'fullscreen';
+  const bgAllowed = mode === 'audio' || layoutHasBg(layout);
   useEffect(() => { if (!bgAllowed) setPanel((p) => (p === 'bg' ? 'none' : p)); }, [bgAllowed]);
   const toggle = (p: Panel) => setPanel((x) => (x === p ? 'none' : p));
   useEffect(() => {
@@ -170,15 +146,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
       <View style={s.bottom}>
         {panel === 'filters' && beautyOn && <BeautyPanel onLive={(l) => gpu.current?.setLevels(l)} />}
         {panel === 'type' && <Chips items={[{ k: 'video' as const, label: 'Video live' }, { k: 'audio' as const, label: 'Audio live' }]} value={mode} onPick={setMode} />}
-        {panel === 'layout' && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.strip}>
-            {LAYOUTS.map((l) => (
-              <Pressable key={l.k} accessibilityLabel={l.label} onPress={() => setLayout(l.k)} style={[{ width: 64, padding: 6, borderRadius: 12, borderWidth: 2, borderColor: layout === l.k ? colors.primary : 'rgba(255,255,255,0.25)', backgroundColor: 'rgba(0,0,0,0.5)' }]}>
-                <LayoutThumb k={l.k} />
-              </Pressable>
-            ))}
-          </ScrollView>
-        )}
+        {panel === 'layout' && <LayoutPicker value={layout} onPick={setLayout} />}
         {panel === 'fee' && (
           <View style={{ backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 16, padding: 12, gap: 10 }}>
             <Pressable accessibilityLabel="Toggle joining fee" onPress={() => setFeeOn((v) => !v)} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>

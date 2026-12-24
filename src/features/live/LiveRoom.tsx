@@ -15,7 +15,7 @@ import { T } from '../../lib/supabase';
 import { useActiveInterval } from '../../lib/appActive';
 import {
   endLiveRoom, fetchFriends, fetchLiveRoomById, fetchLiveRooms, fetchLiveEvents, fetchLiveEventsSince, fetchMiniProfiles, subscribeTables, fetchProfile, fetchRoomGifts, fetchRoomState, fetchSeats,
-  fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, livePin, livePinStatus, myId, patchSeat, postLiveEvent, sendGift, sendMessage as sendDirectMessage, setFollow, touchLiveHost, updateRoom,
+  fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, livePin, livePinStatus, setLiveLayout, myId, patchSeat, postLiveEvent, sendGift, sendMessage as sendDirectMessage, setFollow, touchLiveHost, updateRoom,
   type LiveEvent, type LivePinStatus, type LiveRoom, type LiveRoomState, type LiveSticker, type LiveSeat, type LiveViewer, type MiniProfile,
   nameHtmlOf,
 } from '../../lib/api';
@@ -29,6 +29,9 @@ import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
 import { ConnectionQuality } from 'livekit-client';
 import { setRaceSpeech } from '../games/raceAudioConfig';
+import { BuzzLayer, BuzzSheet } from './Buzz';
+import { LayoutPicker, cellStyle, layoutDef, type LayoutKey } from './layouts';
+import { PkStage } from '../games/PkBattle';
 import { ReportSheet } from '../../components/ReportSheet';
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { useKeyboardPad } from '../../components/KeyboardInset';
@@ -47,7 +50,7 @@ import { LiveVideo, TileCtlContext, VideoOfContext, type TileCtl } from './LiveV
 
 const OR = colors.primary;
 const RED = '#FF3B30';
-const LIVE_GAMES = ['Front War:front-war', 'Car Racing:car-racing', 'Motor Racing:motor-racing', 'Marathon:marathon', 'Boxing Match:boxing-match', 'Shootout:shootout', 'Number Spin:number-spin', 'Fast Tap:fast-tap', 'Gift Bomb:gift-bomb'].map((x) => { const [name, key] = x.split(':'); return { name, key }; });
+const LIVE_GAMES = ['PK Battle:pk', 'Front War:front-war', 'Car Racing:car-racing', 'Motor Racing:motor-racing', 'Marathon:marathon', 'Boxing Match:boxing-match', 'Shootout:shootout', 'Number Spin:number-spin', 'Fast Tap:fast-tap', 'Gift Bomb:gift-bomb'].map((x) => { const [name, key] = x.split(':'); return { name, key }; });
 const RANK = ['#FFD54A', '#CFD8DC', '#D08A4E'];
 const clip10 = (s: string) => { const c = Array.from(s); return c.length > 10 ? `${c.slice(0, 10).join('')}…` : s; };
 const nameOf = (p?: MiniProfile) => p?.display_name || p?.username || 'User';
@@ -294,7 +297,6 @@ function LiveEndedView({ hostP, hostName, others, onPick, onClose, onSwipe }: { 
 function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveRoom; onClose: () => void; others: LiveRoom[]; onPick: (r: LiveRoom) => void; onSwipe: (dir: 1 | -1) => void }) {
   const [me, setMe] = useState('');
   const isHost = !!me && me === room.host_id;
-  const seated = room.layout === 'seats' || room.layout === 'seats2' || room.layout === 'seats3';
   const mode = room.mode ?? 'video';
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -311,6 +313,11 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   }, []);
 
   const [state, setState] = useState<LiveRoomState | null>(null);
+  // The host can switch the layout while live: the room row is the truth, the value from the list only the first picture.
+  const layout = layoutDef(state?.layout ?? room.layout);
+  const seated = layout.k !== 'fullscreen';
+  const [layoutBusy, setLayoutBusy] = useState(false);
+  const [buzzOpen, setBuzzOpen] = useState(false);
   const [seats, setSeats] = useState<LiveSeat[]>([]);
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [viewers, setViewers] = useState<LiveViewer[]>([]);
@@ -472,7 +479,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   });
   const speakingIds = lk.speaking;
   // During a game the other competitor streams from another room: add a video-only link to it (viewers + players alike).
-  const peer = usePeerVideo(room.id, !!me && (isHost || !!gate?.paid) && !summary && roomGame?.status === 'active');
+  const peer = usePeerVideo(room.id, !!me && (isHost || !!gate?.paid) && !summary && (roomGame?.status === 'active' || (roomGame?.status === 'finished' && roomGame.game === 'pk')));
   const lkVideoOf = lk.videoOf; const peerVideoOf = peer.videoOf;
   const videoOf = useCallback((uid: string) => lkVideoOf(uid) ?? peerVideoOf(uid), [lkVideoOf, peerVideoOf]);
   // The two game cards behave exactly like seats: same seat rows (mic / camera state), same LiveKit tracks, same seat sheet.
@@ -550,7 +557,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const hostName = nameOf(host);
 
   const run = (p: Promise<unknown>, ok?: string) => p.then(() => { if (ok) notify(ok); return load(); }).catch((e) => notify('Error', friendlyError(e)));
-  const freeSeat = () => seats.findIndex((x) => x.idx > 0 && (seated || x.idx <= 8) && !x.user_id && !x.locked);
+  const freeSeat = () => seats.findIndex((x) => x.idx > 0 && x.idx < layout.seats && !x.user_id && !x.locked);
   const confirm = (title: string, body: string, action: string, fn: () => void) => setSheet({ kind: 'confirm', title, body, action, run: fn });
 
   const accept = (u: string) => {
@@ -710,6 +717,20 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   };
   const leave = () => { forfeitRef.current?.(); if (onSeat) void patchSeat(room.id, seats[mySeat].idx, { user_id: null }).catch(() => undefined); onClose(); };
   const setRoom = (patch: Partial<LiveRoomState>, msg?: string) => void run(updateRoom(room.id, patch), msg);
+  const changeLayout = (k: LayoutKey) => {
+    if (k === layout.k || layoutBusy) return;
+    if (inGame) { notify('You can change the layout after the game'); return; }
+    setLayoutBusy(true);
+    setLiveLayout(room.id, k).then((left) => {
+      setState((p) => (p ? { ...p, layout: k } : p));
+      notify(`Layout: ${layoutDef(k).label}`, left ? `${left} guest${left === 1 ? '' : 's'} went back to the audience.` : undefined);
+      return refresh(['state', 'seats']);
+    }).catch((e) => notify('Layout', friendlyError(e))).finally(() => setLayoutBusy(false));
+  };
+  const joinFromBuzz = (r: LiveRoom) => {
+    const go = () => { setSheet(null); if (onSeat) void patchSeat(room.id, seats[mySeat].idx, { user_id: null }).catch(() => undefined); onPick(r); };
+    if (onSeat) confirm('Leave this live?', 'You will also leave your seat.', 'Go to the other live', go); else go();
+  };
   // Stickers: show at once, store in the room for viewers, and keep the host's kit for the next lives.
   const changeStickers = (next: LiveSticker[]) => {
     setState((p) => (p ? { ...p, stickers: next } : p));
@@ -734,7 +755,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     if (x.locked) notify('This seat is locked by the host');
   };
 
-  const seatEl = (idx: number, o: { big?: boolean; tall?: boolean } = {}) => {
+  const seatEl = (idx: number, o: { big?: boolean; tall?: boolean; tiny?: boolean } = {}) => {
     const x = seats.find((q) => q.idx === idx);
     if (!x) return <View key={idx} style={[s.seat, o.tall ? { flex: 1 } : { aspectRatio: 1 }]} />;
     const u = x.user_id ? people[x.user_id] : undefined;
@@ -747,10 +768,10 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
           <>
             {mode === 'video' && !x.cam_off ? <LiveVideo track={videoOf(x.user_id)} mirror={isMe && lk.facing === 'user'} /> : null}
             <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
-            <View testID={`seat-gifts-${idx}`} style={[s.pill, { position: 'absolute', right: 4, top: idx === 0 ? 20 : 4, zIndex: 5 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
+            <View testID={`seat-gifts-${idx}`} style={[s.pill, o.tiny && { display: 'none' }, { position: 'absolute', right: 4, top: idx === 0 ? 20 : 4, zIndex: 5 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
             <View style={mode === 'video' && !x.cam_off && !!videoOf(x.user_id) ? { position: 'absolute', right: 4, bottom: 26 } : undefined}>
-              {!(mode === 'video' && !x.cam_off && !!videoOf(x.user_id)) && <Avatar p={u} size={o.big ? 56 : 36} speaking={!x.muted && speakingIds.has(x.user_id)} />}
+              {!(mode === 'video' && !x.cam_off && !!videoOf(x.user_id)) && <Avatar p={u} size={o.big ? 56 : o.tiny ? 30 : 36} speaking={!x.muted && speakingIds.has(x.user_id)} />}
               {x.muted && <View style={[s.dot, { right: -2, backgroundColor: RED }]}><Icon name="micOff" size={10} /></View>}
             </View>
             <View style={s.seatFoot}>
@@ -833,6 +854,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     if (sheet.kind === 'pin') return <PinSheet roomId={room.id} onClose={close} />;
     if (sheet.kind === 'more') return (
       <BottomSheet onClose={close}>
+        {!!me && <Item icon="trending" label="Buzz · bring viewers from other lives" onPress={() => { close(); setBuzzOpen(true); }} />}
         <Item icon="pin" label="Pin live to top" onPress={() => setSheet({ kind: 'pin' })} />
         <Item icon="send" label="Share live" onPress={() => { close(); openShare(); }} />
         {!isHost && !!me && <Item icon="flag" danger label="Report live" onPress={() => { close(); setReporting(true); }} />}
@@ -969,7 +991,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         </View>
       ) : linkNote ? (
         // Small line under the top bar: the picture, the chat and every button stay usable while the app repairs the link itself.
-        <View pointerEvents="none" testID="live-link-note" style={{ position: 'absolute', top: 104, left: 24, right: 24, alignItems: 'center', zIndex: 25 }}>
+        <View pointerEvents="none" testID="live-link-note" style={{ position: 'absolute', top: inGame ? 300 : 104, left: 24, right: 24, alignItems: 'center', zIndex: 25 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 99 }}>
             {linkNote !== WEAK && <ActivityIndicator size="small" color={OR} />}
             <Text style={[s.rowS, { color: '#fff' }]}>{linkNote}</Text>
@@ -1008,11 +1030,15 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       {/* stage */}
       {inGame ? null : seated ? (
         <View style={{ marginTop: 12, paddingHorizontal: 4 }}>
-          {room.layout === 'seats3' ? (
+          {layout.cells ? (
+            <View testID={`stage-${layout.k}`} style={{ width: '100%', aspectRatio: 1, borderRadius: 18, overflow: 'hidden' }}>
+              {layout.cells.map((c, i) => <View key={i} style={[cellStyle(c), { padding: 1.5 }]}>{seatEl(i, { tall: true, big: c.w >= 0.5 || c.h >= 0.45, tiny: c.w < 0.25 })}</View>)}
+            </View>
+          ) : layout.k === 'seats3' ? (
             <View style={{ gap: 4 }}>
               {[[0], [1, 2, 3], [4, 5, 6], [7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', justifyContent: r.length > 1 ? 'space-evenly' : 'center' }}>{r.map((i) => <View key={i} style={{ width: '24.5%' }}>{seatEl(i)}</View>)}</View>)}
             </View>
-          ) : room.layout === 'seats' ? (
+          ) : layout.k === 'seats' ? (
             <View style={{ gap: 4 }}>
               <View style={{ flexDirection: 'row', gap: 4 }}>{[0, 1].map((i) => <View key={i} style={{ flex: 1 }}>{seatEl(i, { big: true })}</View>)}</View>
               {[[2, 3, 4, 5], [6, 7, 8, 9]].map((r) => <View key={r[0]} style={{ flexDirection: 'row', gap: 4 }}>{r.map((i) => <View key={i} style={{ flex: 1 }}>{seatEl(i)}</View>)}</View>)}
@@ -1034,7 +1060,8 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       {inGame && roomGame && (
         <VideoOfContext.Provider value={videoOf}>
           <TileCtlContext.Provider value={tileCtl}>
-            <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />
+            {roomGame.game === 'pk' ? <PkStage key={roomGame.id} game={roomGame} me={me} onDone={dismissGame} onForfeitRef={forfeitRef} onGift={giftsOn ? () => setPanel('gift') : undefined} />
+              : <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />}
           </TileCtlContext.Provider>
         </VideoOfContext.Provider>
       )}
@@ -1068,7 +1095,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
             <Text style={s.panelH}>{{ gift: 'Gift box', guest: isHost ? 'Guests' : 'Join a seat', game: 'Live games', settings: 'Live settings', share: 'Share live', beauty: 'Beauty' }[panel]}</Text>
             <Pressable accessibilityLabel="Close panel" onPress={() => setPanel(null)}><Icon name="x" size={16} color="rgba(255,255,255,0.5)" /></Pressable>
           </View>
-          <ScrollView style={{ maxHeight: 300 }} showsVerticalScrollIndicator={false}>
+          <ScrollView style={{ maxHeight: 300, flexShrink: 1 }} showsVerticalScrollIndicator={false}>
             {panel === 'gift' && <><GiftGrid onPick={(g) => doGift(room.host_id, g, seated ? 0 : -1)} /><Qty v={giftQty} set={setGiftQty} /></>}
             {panel === 'guest' && (isHost ? (
               <View style={{ gap: 8 }}>
@@ -1114,6 +1141,8 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
             )}
             {panel === 'settings' && state && (
               <View style={{ gap: 8 }}>
+                <Text style={[s.rowS, { fontWeight: '800', marginTop: 4 }]}>Layout</Text>
+                <View style={{ marginHorizontal: -12 }}><LayoutPicker value={layout.k} busy={layoutBusy} onPick={changeLayout} /></View>
                 <Toggle label="Allow comments" on={comments} onPress={() => setRoom({ allow_comments: !comments })} />
                 <Toggle label="Allow gifts" on={giftsOn} onPress={() => setRoom({ allow_gifts: !giftsOn })} />
                 <Toggle label="Auto-accept guest requests" on={state.auto_accept} onPress={() => setRoom({ auto_accept: !state.auto_accept })} />
@@ -1198,6 +1227,8 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         {hearts.map((h) => <FlyingHeart key={h.id} h={h} onEnd={endHeart} />)}
       </View>
       {renderSheet()}
+      {!!me && <BuzzLayer roomId={room.id} enabled={isHost || !!gate?.paid} canJoin={!isHost} onJoin={joinFromBuzz} />}
+      {buzzOpen && <BuzzSheet room={room} me={me} host={host} mine={isHost} onClose={() => setBuzzOpen(false)} />}
       {reporting && <ReportSheet kind="live" target={room.id} name={hostName} onClose={() => setReporting(false)} />}
       {stickerSheet && isHost && <StickerEditor stickers={state?.stickers ?? []} onChange={changeStickers} onClose={() => setStickerSheet(false)} />}
       {inviteGame && isHost && <GameInviteSheet game={inviteGame} roomId={room.id} me={me} onClose={() => setInviteGame(null)} />}
@@ -1272,7 +1303,7 @@ const s = StyleSheet.create({
   chatName: { borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.15)', paddingHorizontal: 8, paddingVertical: 2 },
   chatNameT: { color: '#fff', fontSize: 10, fontWeight: '800' },
   chatT: { color: 'rgba(255,255,255,0.9)', fontSize: 12 },
-  panel: { marginHorizontal: 12, marginBottom: 8, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.8)', padding: 12, zIndex: 20 },
+  panel: { flexShrink: 1, minHeight: 120, marginHorizontal: 12, marginBottom: 8, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.8)', padding: 12, zIndex: 20 },
   panelH: { color: 'rgba(255,255,255,0.6)', fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
   bottom: { paddingHorizontal: 12, paddingTop: 4, zIndex: 20 },
   act: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },

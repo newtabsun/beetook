@@ -9,7 +9,7 @@ import { showToast } from './DialogHost';
 import { Icon } from './Icons';
 
 const REASONS = ['Nudity or sexual content', 'Child safety', 'Violence or dangerous acts', 'Hate or harassment', 'Scam or fraud', 'Spam', 'False information', 'Other'];
-const TITLE: Record<ReportKind, string> = { live: 'Report live', group: 'Report group', group_message: 'Report message', chat: 'Report chat', video: 'Report video' };
+const TITLE: Record<ReportKind, string> = { live: 'Report live', group: 'Report group', group_message: 'Report message', chat: 'Report chat', video: 'Report video', buzz: 'Report Buzz' };
 
 export function ReportSheet({ kind, target, name, onClose }: { kind: ReportKind; target: string; name?: string; onClose: () => void }) {
   const [reason, setReason] = useState('');

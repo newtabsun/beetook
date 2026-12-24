@@ -303,9 +303,9 @@ function AdminGroups() {
 }
 
 const KINDS: { k: A.AdminReport['kind'] | null; label: string }[] = [
-  { k: null, label: 'All' }, { k: 'live', label: 'Live' }, { k: 'video', label: 'Video' }, { k: 'chat', label: 'Private chat' }, { k: 'group', label: 'Group' }, { k: 'group_message', label: 'Group message' },
+  { k: null, label: 'All' }, { k: 'live', label: 'Live' }, { k: 'video', label: 'Video' }, { k: 'chat', label: 'Private chat' }, { k: 'group', label: 'Group' }, { k: 'group_message', label: 'Group message' }, { k: 'buzz', label: 'Buzz' },
 ];
-const KIND_NAME: Record<A.AdminReport['kind'], string> = { live: 'LIVE', video: 'VIDEO', chat: 'PRIVATE CHAT', group: 'GROUP', group_message: 'GROUP MESSAGE' };
+const KIND_NAME: Record<A.AdminReport['kind'], string> = { live: 'LIVE', video: 'VIDEO', chat: 'PRIVATE CHAT', group: 'GROUP', group_message: 'GROUP MESSAGE', buzz: 'BUZZ' };
 
 function Reports() {
   const [st, setSt] = useState('open'); const [kind, setKind] = useState<A.AdminReport['kind'] | null>(null);
@@ -352,6 +352,7 @@ function Reports() {
             {r.exists && r.kind === 'live' && act('live', 'End this live', () => A.adminLiveRemove(r.target_id, reasonOf(r), false).then(() => finish(r, 'done')))}
             {r.exists && r.kind === 'video' && act('post', 'Delete video', () => A.deletePost(r.target_id).then(() => finish(r, 'done')))}
             {r.exists && r.kind === 'group_message' && act('gm', 'Delete message', () => A.adminGroupMsgDelete(Number(r.target_id)).then(() => finish(r, 'done')))}
+            {r.exists && r.kind === 'buzz' && act('bz', 'Remove this Buzz', () => A.hideBuzz(r.target_id).then(() => finish(r, 'done')))}
             {r.exists && r.kind === 'group' && act('gh', 'Hide group from the list', () => A.adminGroupSet(r.target_id, true, null).then(() => finish(r, 'done')))}
             {!!r.target_user && (<>
               {act('warn', 'Send warning', () => A.warnUser(r.target_user!, reasonOf(r)).then(() => finish(r, 'done')))}
