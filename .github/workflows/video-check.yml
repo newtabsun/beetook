@@ -1,0 +1,22 @@
+# Checks what the video service really answers (qualities, sizes), so playback and offline code rests on facts.
+name: Video check
+on:
+  push:
+    branches: [live-improvements]
+    paths: ['.github/workflows/video-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          B=https://videodelivery.net/1a2899d309b7e3665885da194825ba11/manifest
+          for q in "" "?clientBandwidthHint=0.4" "?clientBandwidthHint=1.5"; do echo "=== $q"; curl -sS -D - "$B/video.m3u8$q" | tee /tmp/m; done
+          curl -sS "$B/video.m3u8" > /tmp/m
+          for l in $(grep -v '^#' /tmp/m | head -3) $(grep -o 'URI="[^"]*"' /tmp/m | cut -d'"' -f2); do
+            u=$(python3 -c "import sys,urllib.parse as p;print(p.urljoin(sys.argv[1],sys.argv[2]))" "$B/video.m3u8" "$l")
+            echo "=== $u"; curl -sS -D - "$u" | head -40
+          done
+          curl -sSI https://videodelivery.net/1a2899d309b7e3665885da194825ba11/downloads/default.mp4
