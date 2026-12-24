@@ -86,8 +86,7 @@ begin
   end if;
   return new;
 end $function$;
-drop trigger if exists app_9e1318caf6_rl_room_guard on public.app_9e1318caf6_live_rooms;
-create trigger app_9e1318caf6_rl_room_guard before insert or update on public.app_9e1318caf6_live_rooms
+create or replace trigger app_9e1318caf6_rl_room_guard before insert or update on public.app_9e1318caf6_live_rooms
   for each row execute function public.app_9e1318caf6_rl_room_guard();
 
 create or replace function public.app_9e1318caf6_rl_day(p timestamptz default now()) returns date
