@@ -273,6 +273,7 @@ export function EditedVideo(props: VideoProps) {
   const last = useRef({ t: -1, at: Date.now() });
   const resume = useRef(0);
   const gap = useRef(false);
+  const got = useRef(0); // loaded up to this second
   const uri = native ? pick : low && (saver || forceLow) ? low : props.uri;
   const noticeSeen = useDataSaverNoticeSeen();
   const gated = feed && saver && !noticeSeen && !tapped;
@@ -302,10 +303,12 @@ export function EditedVideo(props: VideoProps) {
     note('stall', uri, `at ${resume.current.toFixed(1)}s online=${getNetwork().online}`);
     if (!getNetwork().online) { setWaiting(true); return; }
     if (native) {
+      // Enough of it is here already: the phone is busy, not the line. Starting over in another quality would only cost more.
+      if (savedAddress(props.uri) || got.current - resume.current > 3) { setStalled(false); last.current.at = Date.now(); return; }
       const i = stepOf(pick);
       lineStalled(pick);
       // The part before this second is missing in the new quality: complete only after one more full round.
-      if (i > 0) { if (resume.current > 0) gap.current = true; setPick(withStep(props.uri, i - 1)); setStalled(false); } else setWaiting(true);
+      if (i > 0) { if (resume.current > 0) gap.current = true; got.current = 0; setPick(withStep(props.uri, i - 1)); setStalled(false); } else setWaiting(true);
     } else if (low && !forceLow) { setForceLow(true); setStalled(false); } else if (feed) setWaiting(true);
   }, [stalled]); // eslint-disable-line react-hooks/exhaustive-deps
   // Still stalled → wait for a good connection, then reload the video automatically.
@@ -329,7 +332,9 @@ export function EditedVideo(props: VideoProps) {
     }
     props.onProgress?.(now, dur);
   };
-  const onBuffered = (end: number, dur: number) => { if (plain && !gap.current && resume.current < end && end >= dur - 0.3) complete(); };
+  const onBuffered = (end: number, dur: number) => {
+    got.current = end;
+    if (plain && !gap.current && resume.current < end && end >= dur - 0.3) complete(); };
   // Listed as saved but it cannot be opened without internet: the phone has cleared it.
   const onBroken = () => { if (!getNetwork().online && last.current.t < 0) forgetSaved(props.uri); };
   const onPaused = (pz: boolean) => { userPaused.current = pz; last.current.at = Date.now(); if (pz) setBuffering(false); props.onPaused?.(pz); };
