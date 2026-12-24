@@ -12,11 +12,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - run: |
-          B=https://videodelivery.net/1a2899d309b7e3665885da194825ba11/manifest
-          for q in "" "?clientBandwidthHint=0.4" "?clientBandwidthHint=1.5"; do echo "=== $q"; curl -sS -D - "$B/video.m3u8$q" | tee /tmp/m; done
-          curl -sS "$B/video.m3u8" > /tmp/m
-          for l in $(grep -v '^#' /tmp/m | head -3) $(grep -o 'URI="[^"]*"' /tmp/m | cut -d'"' -f2); do
-            u=$(python3 -c "import sys,urllib.parse as p;print(p.urljoin(sys.argv[1],sys.argv[2]))" "$B/video.m3u8" "$l")
-            echo "=== $u"; curl -sS -D - "$u" | head -40
-          done
-          curl -sSI https://videodelivery.net/1a2899d309b7e3665885da194825ba11/downloads/default.mp4
+          for v in 1a2899d309b7e3665885da194825ba11 22c288c95c1f1973d1c8e1715cb24558 2a9e0515a891109e97de3449d9139eab d50c769a359be5562ccebf0c61379b6d edd398179b368ac43323fe3169409932 ad57eac551d4ee84cff6ef527b646157 86be4aea999c3a9d793ad59c9be6c712 f1e37a0aad628b1067e1448d9fb20704 61662b439a19da22b651757fe3fd73ce 18b9639765626f1b0554e43d5505a299; do for q in 0.4 0.7 1.1 2 5; do
+            echo "=== $v hint $q"; curl -sS "https://videodelivery.net/$v/manifest/video.m3u8?clientBandwidthHint=$q" | grep -o "RESOLUTION=[0-9x]*\|AVERAGE-BANDWIDTH=[0-9]*" | paste - -
+          done; done
