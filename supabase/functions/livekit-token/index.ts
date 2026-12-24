@@ -98,9 +98,11 @@ Deno.serve(async (req) => {
     // Car racing duel: the two players live in two different LiveKit rooms (host room / opponent room). Everybody in one of
     // them gets a subscribe-only token for the OTHER room, so the competitor cards show the real camera instead of an avatar.
     if (body.action === 'peer') {
-      const { data: g } = await db.from(`${P}game_sessions`).select('host_room,opp_room').eq('status', 'active')
+      const { data: g } = await db.from(`${P}game_sessions`).select('*').in('status', ['active', 'finished'])
         .or(`host_room.eq.${roomId},opp_room.eq.${roomId}`).order('created_at', { ascending: false }).limit(1).maybeSingle();
-      if (!g || !g.opp_room) return reply({ error: 'No game is running' }, 404);
+      // After a PK both sides still talk for a minute: a dropped connection must be able to come back then, too.
+      const talking = g?.status === 'finished' && g.game === 'pk' && !g.closed_at && Date.now() - new Date(g.finished_at).getTime() < 65_000;
+      if (!g || !g.opp_room || (g.status !== 'active' && !talking)) return reply({ error: 'No game is running' }, 404);
       const other = String(g.host_room === roomId ? g.opp_room : g.host_room);
       const { data: o } = await db.from(`${P}live_rooms`).select('id,is_live').eq('id', other).maybeSingle();
       if (!o?.is_live) return reply({ error: 'The other live has ended' }, 410);
