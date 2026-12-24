@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       output:
-        description: APK to install on a phone, or AAB for Google Play
+        description: apk = test app next to the real one, play-link = for Play Console internal app sharing, aab = release
         type: choice
-        options: [apk, aab]
+        options: [apk, play-link, aab]
         default: apk
 permissions:
   contents: read
@@ -51,9 +51,11 @@ jobs:
             echo "::error::Google Play needs the signing key. Add the ANDROID_KEYSTORE_* secrets first."; exit 1
           else
             echo "::warning::No signing key: this APK is for testing only (Bee Took Test)."
+            if [ "$OUTPUT" = apk ]; then
             sed -i "s/applicationId 'com.beetook.app'/applicationId 'com.beetook.app.test'/" app/build.gradle
             sed -i 's#\(<string name="app_name"[^>]*>\)[^<]*#\1Bee Took Test#' app/src/main/res/values/strings.xml
             grep -q "applicationId 'com.beetook.app.test'" app/build.gradle && grep -q "Bee Took Test" app/src/main/res/values/strings.xml
+            fi # play-link keeps the real package name: Google signs it again itself (any key is accepted there)
             # A fresh throw-away key per build: some phones cancel the install of anything signed with Android's public debug key.
             # (An older Bee Took Test has to be removed before a newer one is installed.)
             pass=$(openssl rand -hex 16); echo "::add-mask::$pass"
@@ -70,7 +72,7 @@ jobs:
           ./gradlew ":app:$task" --no-daemon "${sign[@]}"
           rm -f "$RUNNER_TEMP/release.keystore" "$RUNNER_TEMP/test.keystore"
       - name: Check that the APK can be installed
-        if: inputs.output == 'apk'
+        if: inputs.output != 'aab'
         run: |
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           apk=$(ls android/app/build/outputs/apk/release/*.apk)
