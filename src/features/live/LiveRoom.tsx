@@ -343,7 +343,14 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const likeRef = useRef<View>(null);
   const likePulse = useRef(new Animated.Value(1)).current;
   const [inviteGame, setInviteGame] = useState<string | null>(null);
-  const { game: roomGame, dismiss: dismissGame, reload: reloadGame } = useRoomGame(room.id);
+  const { game: anyGame, dismiss: dismissGame, reload: reloadGame } = useRoomGame(room.id);
+  const roomGame = anyGame?.closed_at ? null : anyGame;
+  // The other side of the PK left: back to this live at once.
+  useEffect(() => {
+    if (!anyGame?.closed_at) return;
+    if (me === anyGame.host_id || me === anyGame.opponent_id) notify('PK ended', anyGame.result === 'forfeit' && anyGame.winner_id === me ? 'The other side left. You win!' : 'You are back in your own live');
+    dismissGame();
+  }, [anyGame, me, dismissGame]);
   const inGame = !!roomGame && (roomGame.status === 'active' || roomGame.status === 'finished');
   const forfeitRef = useRef<(() => void) | null>(null);
   const [gate, setGate] = useState<{ fee: number; paid: boolean } | null>(null);
@@ -525,6 +532,15 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   // Game start/stop is pushed over the data channel (instant); the DB row stays the source of truth for late joiners.
   const lkOn = lk.on; const lkSend = lk.send;
   useEffect(() => lkOn('game', () => void reloadGame()), [lkOn, reloadGame]);
+  const hadGame = useRef(false);
+  useEffect(() => {
+    if (!isHost) return undefined;
+    if (roomGame) { hadGame.current = true; return undefined; }
+    if (!hadGame.current) return undefined;
+    hadGame.current = false;
+    const ts = [700, 2500].map((ms) => setTimeout(() => lkSend('game', { st: 'closed' }), ms)); // after the server has written it
+    return () => ts.forEach(clearTimeout);
+  }, [isHost, roomGame, lkSend]);
   useEffect(() => { if (isHost && roomGame) lkSend('game', { id: roomGame.id, st: roomGame.status }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isHost, roomGame?.id, roomGame?.status, lk.link]);
   const comments = state?.allow_comments ?? true;
   const giftsOn = state?.allow_gifts ?? true;

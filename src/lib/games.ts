@@ -21,6 +21,8 @@ export interface GameSession {
   host_support: number; opp_support: number; winner_id: string | null; result: 'win' | 'draw' | 'forfeit' | null;
   payout: number; settled: boolean; expires_at: string; started_at: string | null; ends_at: string | null;
   finished_at: string | null; created_at: string;
+  /** PK: one side left, so both go back to their own live. */
+  closed_at?: string | null;
 }
 
 export const LIVE_GAMES = [
@@ -59,6 +61,15 @@ export async function supportSide(id: string, side: 0 | 1, coins: number): Promi
 }
 export async function settleGame(id: string): Promise<GameSession> { return toNum(check(await supabase.rpc(R.settle, { p_session: id })) as GameSession); }
 export async function forfeitGame(id: string): Promise<GameSession> { return toNum(check(await supabase.rpc(R.forfeit, { p_session: id })) as GameSession); }
+/** Leave a PK for both sides at once. Tried again on a weak network, because the other side waits for it. */
+export async function leavePk(id: string) {
+  for (let i = 0; ; i++) {
+    const { error } = await supabase.rpc(`${P}pk_leave`, { p_session: id });
+    if (!error) return;
+    if (i >= 4) throw new Error(error.message);
+    await new Promise((r) => setTimeout(r, 600 * (i + 1)));
+  }
+}
 export async function fetchGame(id: string): Promise<GameSession | null> {
   const d = check(await supabase.from(GAME_TABLE).select('*').eq('id', id).maybeSingle()) as GameSession | null;
   return d ? toNum(d) : null;
@@ -179,13 +190,19 @@ export function useRoomGame(roomId: string) {
     try {
       const g = await fetchRoomGame(roomId); setError('');
       const next = g && g.id === dismissed.current ? null : g;
-      setGame((cur) => (sameJson(cur, next) ? cur : next));
+      // A closed PK is only passed on to somebody who was watching it (the room then says goodbye); others never see it.
+      setGame((cur) => (sameJson(cur, next) ? cur : next?.closed_at && cur?.id !== next.id ? null : next));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }, [roomId]);
   useEffect(() => {
     void load();
     const off = subscribeTables(`roomgame-${roomId}`, [{ table: GAME_TABLE, filter: `host_room=eq.${roomId}` }, { table: GAME_TABLE, filter: `opp_room=eq.${roomId}` }],
-      (row) => { const r = row as unknown as GameSession; if (r.id && r.id !== dismissed.current && (r.status === 'active' || r.status === 'finished')) setGame((cur) => { const n = toNum(r); return sameJson(cur, n) ? cur : n; }); });
+      (row) => { const r = row as unknown as GameSession; if (r.id && r.id !== dismissed.current && (r.status === 'active' || r.status === 'finished')) setGame((cur) => {
+        const n = toNum(r);
+        if (cur && cur.id !== n.id && Date.parse(n.created_at) < Date.parse(cur.created_at)) return cur; // late news of an older game (rematch running)
+        if (n.closed_at && cur?.id !== n.id) return cur;
+        return sameJson(cur, n) ? cur : n;
+      }); });
     return off;
   }, [roomId, load]);
   useActiveInterval(load, 6000);

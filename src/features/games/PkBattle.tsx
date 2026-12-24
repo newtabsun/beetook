@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icons';
 import { VipAvatar } from '../../components/Vip';
 import { isAppActive } from '../../lib/appActive';
 import { fetchMiniProfiles, type MiniProfile } from '../../lib/api';
-import { PK_RUSH_S, PK_TALK_S, cheerPk, fetchPkStreak, fetchPkSupport, forfeitGame, inviteToGame, settleGame, useGameSession, type GameSession, type PkSupporter } from '../../lib/games';
+import { PK_RUSH_S, PK_TALK_S, cheerPk, fetchPkStreak, fetchPkSupport, leavePk, inviteToGame, settleGame, useGameSession, type GameSession, type PkSupporter } from '../../lib/games';
 import { friendlyError } from '../../lib/errors';
 import { notify } from '../../lib/notify';
 import { serverNow } from '../../lib/serverClock';
@@ -133,9 +133,11 @@ export const PkStage = memo(function PkStage({ game, me, bg, onDone, onForfeitRe
   useEffect(() => { if (over && talk === 0) onDone(); }, [over, talk, onDone]);
   useEffect(() => {
     if (!onForfeitRef) return undefined;
-    onForfeitRef.current = player && g.status === 'active' ? () => void forfeitGame(g.id).catch(() => undefined) : null;
+    onForfeitRef.current = player ? () => void leavePk(g.id).catch(() => undefined) : null;
     return () => { onForfeitRef.current = null; };
-  }, [player, g.status, g.id, onForfeitRef]);
+  }, [player, g.id, onForfeitRef]);
+  // Finish: this phone leaves at once, and the server sends the other side and all viewers back to their own live too.
+  const finish = () => { void leavePk(g.id).catch(() => undefined); onDone(); };
 
   // Free cheers are collected for 2.5 s and sent as one number.
   const taps = useRef<[number, number]>([0, 0]);
@@ -209,7 +211,7 @@ export const PkStage = memo(function PkStage({ game, me, bg, onDone, onForfeitRe
               {player && (
                 <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'center', marginTop: 8 }}>
                   <Pressable disabled={asked} onPress={() => void rematch()} style={[s.btn, { backgroundColor: PINK }, asked && { opacity: 0.5 }]}><Text style={s.btnT}>{asked ? 'Asked…' : 'Rematch'}</Text></Pressable>
-                  <Pressable onPress={onDone} style={s.btn}><Text style={s.btnT}>Finish</Text></Pressable>
+                  <Pressable onPress={finish} style={s.btn}><Text style={s.btnT}>Finish</Text></Pressable>
                 </View>
               )}
             </>
