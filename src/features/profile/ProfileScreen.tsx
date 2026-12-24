@@ -50,13 +50,16 @@ export function ActionButtons({ buttons, onEmpty }: { buttons: ActionButton[]; o
   );
 }
 
+/** Three lines, all of it after a tap: the bio sits in the part of the profile that stays on screen. */
 export function ProfileBio({ st }: { st: ProfileStyle }) {
+  const [all, setAll] = useState(false);
   if (!richToPlain(st.bioHtml)) return null;
   return st.bioMarquee
     ? <View style={{ marginTop: 16 }}><MarqueeRich html={st.bioHtml} style={s.bioM} /></View>
-    : <RichTextView html={st.bioHtml} style={s.bio} />;
+    : <Pressable onPress={() => setAll((v) => !v)}><RichTextView html={st.bioHtml} style={s.bio} numberOfLines={all ? undefined : 3} /></Pressable>;
 }
 
+const STICKY = [1];
 type PTab = 'videos' | 'private' | 'saved' | 'liked';
 type Dest = 'wallet' | 'groups' | 'market' | 'auth' | MenuSheet;
 const O = '#FFA500';
@@ -189,7 +192,8 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.content} onScroll={paging.onScroll} scrollEventThrottle={200}>
+      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.content} onScroll={paging.onScroll} scrollEventThrottle={200} stickyHeaderIndices={STICKY}>
+        <View>
         <View style={s.bar}>
           <Pressable accessibilityLabel="Edit profile" style={s.hBtn} onPress={openEdit}><Icon name="pencil" size={16} color={O} /></Pressable>
           {st ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}><RichTextView html={st.nameHtml || name} style={s.barT} numberOfLines={1} />{vip && <VipBadge />}</View> : <Text style={s.barT}>Profile</Text>}
@@ -200,32 +204,42 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
         <NoticeCard />
         {!!err && <Text style={{ color: '#E53935', textAlign: 'center' }}>{err}</Text>}
         {p && st && (
-          <>
-            <View style={{ alignItems: 'center' }}>
-              <VipAvatar userId={p.id} uri={p.avatar_url} name={initials(name)} size={96} />
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.name}>@<RichTextView html={st.usernameHtml} style={s.name} /></Text></View>
-              <PublicId p={p} />
-              {plevel !== null && <View style={{ marginTop: 6 }}><PartnerBadge level={plevel} scale={1.1} /></View>}
+          <View style={{ alignItems: 'center' }}>
+            <VipAvatar userId={p.id} uri={p.avatar_url} name={initials(name)} size={96} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={s.name}>@<RichTextView html={st.usernameHtml} style={s.name} /></Text></View>
+            <PublicId p={p} />
+            {plevel !== null && <View style={{ marginTop: 6 }}><PartnerBadge level={plevel} scale={1.1} /></View>}
+          </View>
+        )}
+        </View>
+        {/* Second child = sticky: numbers, buttons, bio and tabs stay at the top while the videos scroll under them. */}
+        <View style={s.pinned} testID="profile-pinned">
+          {p && st && (
+            <>
               <View style={s.stats}>
                 {stats.map(([l, n], i) => (
                   <View key={l} style={[s.stat, i > 0 && s.statDiv]}><Text style={s.statN}>{formatNum(n ?? 0)}</Text><Text style={s.statL}>{l}</Text></View>
                 ))}
               </View>
-            </View>
-            <ActionButtons buttons={st.actionButtons} onEmpty={openEdit} />
-            <ProfileBio st={st} />
-            <View style={s.tabs}>
-              {PTABS.map(([id, l, ic]) => {
-                const on = tab === id;
-                return (
-                  <Pressable key={id} accessibilityLabel={l} onPress={() => (id === tab ? setReload((n) => n + 1) : setTab(id))} style={s.tab}>
-                    <Icon name={ic} size={20} color={on ? O : 'rgba(255,255,255,0.4)'} />
-                    <Text style={[s.tabT, on && { color: O }]}>{l}</Text>
-                    {on && <View style={s.tabLine} />}
-                  </Pressable>
-                );
-              })}
-            </View>
+              <ActionButtons buttons={st.actionButtons} onEmpty={openEdit} />
+              <ProfileBio st={st} />
+              <View style={s.tabs}>
+                {PTABS.map(([id, l, ic]) => {
+                  const on = tab === id;
+                  return (
+                    <Pressable key={id} accessibilityLabel={l} onPress={() => (id === tab ? setReload((n) => n + 1) : setTab(id))} style={s.tab}>
+                      <Icon name={ic} size={20} color={on ? O : 'rgba(255,255,255,0.4)'} />
+                      <Text style={[s.tabT, on && { color: O }]}>{l}</Text>
+                      {on && <View style={s.tabLine} />}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          )}
+        </View>
+        {p && st && (
+          <View>
             {posts === null ? <ActivityIndicator color={O} style={{ marginTop: 24 }} /> : posts.length === 0 ? (
               <View style={s.empty}>
                 <View style={s.emptyI}><Icon name={PTABS.find((t) => t[0] === tab)![2]} size={28} color="rgba(255,255,255,0.4)" /></View>
@@ -236,7 +250,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
             ) : (
               <VideoGrid posts={posts} onOpen={setPlayAt} showPinned limit={paging.limit} boosts={boosts} />
             )}
-          </>
+          </View>
         )}
       </ScrollView>
       {playAt !== null && posts && posts.length > 0 && (
@@ -349,7 +363,8 @@ const s = StyleSheet.create({
   avT: { color: O, fontSize: 30, fontWeight: '800' },
   name: { color: '#fff', fontSize: 15, fontWeight: '700', marginTop: 12, textAlign: 'center' },
   handle: { color: 'rgba(255,255,255,0.45)', fontSize: 12, fontWeight: '600', marginTop: 2 },
-  stats: { flexDirection: 'row', marginTop: 16, width: '100%', maxWidth: 384 },
+  pinned: { backgroundColor: colors.background, marginHorizontal: -16, paddingHorizontal: 16, paddingTop: 16 },
+  stats: { flexDirection: 'row', alignSelf: 'center', width: '100%', maxWidth: 384 },
   stat: { flex: 1, alignItems: 'center', paddingHorizontal: 4 },
   statDiv: { borderLeftWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
   statN: { color: '#fff', fontSize: 18, fontWeight: '800' },
@@ -358,7 +373,7 @@ const s = StyleSheet.create({
   action: { flex: 1, height: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,165,0,0.7)' },
   actionT: { color: '#fff', fontSize: 14, fontWeight: '700' },
   bio: { color: 'rgba(255,255,255,0.85)', fontSize: 13, lineHeight: 20, textAlign: 'center', marginTop: 16 },
-  tabs: { flexDirection: 'row', borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.1)', marginTop: 24 },
+  tabs: { flexDirection: 'row', borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.1)', marginTop: 16 },
   tab: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 10 },
   tabT: { color: 'rgba(255,255,255,0.4)', fontSize: 10, fontWeight: '700' },
   tabLine: { position: 'absolute', bottom: 0, width: 40, height: 2, borderRadius: 1, backgroundColor: O },

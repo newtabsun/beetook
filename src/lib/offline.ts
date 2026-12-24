@@ -1,39 +1,83 @@
-// Remembers progressive (MP4) videos that already played on this device; the player keeps them in its disk
-// cache, so they can be watched again without a connection ("Watch downloaded videos").
-// Also owns the 1 GB media cache budget, its usage meter and the "Clear cache" action.
+// Videos that can be watched again without a connection. The player keeps every downloaded piece in its disk cache; a video is
+// listed here once ALL of it arrived, together with the exact address (quality) that was cached and the post itself, so the
+// feed can show it again after the app was closed. Also owns the 1 GB media cache budget, its meter and "Clear cache".
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image as ExpoImage } from 'expo-image';
 import { Directory, Paths, type File } from 'expo-file-system';
 import { clearVideoCacheAsync, getCurrentVideoCacheSize, setVideoCacheSizeAsync } from 'expo-video';
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
+import type { Post } from './api';
+import { storedUserId } from './storedSession';
 
-const KEY = 'beetook_played_v1';
-const MAX = 200;
-let played: string[] = [];
-void AsyncStorage.getItem(KEY).then((v) => { if (v) played = JSON.parse(v) as string[]; }).catch(() => undefined);
+const KEY = 'beetook_offline_v2';
+const MAX = 150;
+type Saved = { base: string; play: string; at: number; post?: Post };
+let saved: Saved[] = [];
+let owner = 'guest';
+let loaded = false;
+const libSubs = new Set<() => void>();
+const baseOf = (uri: string) => (/videodelivery\.net/.test(uri) ? uri.split('?')[0] : uri);
 
-/** Android caches HLS too (Stream videos are HLS), so they count in the meter and play offline once watched. */
-export const isCacheable = (uri: string) => /^https?:/.test(uri) && (Platform.OS === 'android' || !/\.m3u8/.test(uri));
+/** Reads the list of the person signed in on this phone (friends-only videos must not show up for the next account). */
+export async function loadSaved(): Promise<void> {
+  owner = (await storedUserId()) ?? 'guest';
+  try {
+    const v = await AsyncStorage.getItem(`${KEY}:${owner}`);
+    const old = v ? JSON.parse(v) as Saved[] : [];
+    saved = [...saved, ...old.filter((x) => !saved.some((y) => y.base === x.base))];
+  } catch { /* start empty */ }
+  loaded = true;
+  libSubs.forEach((f) => f());
+}
+let saveT: ReturnType<typeof setTimeout> | null = null;
+function store() {
+  libSubs.forEach((f) => f());
+  if (saveT) return;
+  saveT = setTimeout(() => { saveT = null; void AsyncStorage.setItem(`${KEY}:${owner}`, JSON.stringify(saved)).catch(() => undefined); }, 400);
+}
+
+/** Android caches HLS too (Stream videos are HLS). iPhone caches plain files only; browsers manage their own cache. */
+export const isCacheable = (uri: string) => /^https?:/.test(uri) && (Platform.OS === 'android' || (Platform.OS !== 'web' && !/\.m3u8/.test(uri)));
 
 /** One source shape for feed, preload and warm-up players so they all share the same disk cache entry. */
 export const playerSource = (uri: string): string | { uri: string; useCaching: boolean } =>
   !/^https?:/.test(uri) || (Platform.OS !== 'android' && /\.m3u8/.test(uri)) ? uri : { uri, useCaching: true };
 
-export function markPlayed(uri: string) {
-  if (!isCacheable(uri) || played.includes(uri)) return;
-  played = [uri, ...played].slice(0, MAX);
-  void AsyncStorage.setItem(KEY, JSON.stringify(played)).catch(() => undefined);
+/** The post behind the video on screen, remembered so it can be listed when the video is complete. */
+const posts = new Map<string, Post>();
+export function rememberPost(p: Post) {
+  if (p.kind !== 'video' || !p.media_urls[0]) return;
+  if (posts.size > 80) posts.delete(posts.keys().next().value as string);
+  posts.set(baseOf(p.media_urls[0]), p);
 }
-export const isPlayed = (uri?: string) => !!uri && played.includes(uri);
-export const hasPlayed = () => played.length > 0;
 
-let only = false;
-const subs = new Set<(v: boolean) => void>();
-export function setDownloadedOnly(v: boolean) { only = v; subs.forEach((f) => f(v)); }
-export function useDownloadedOnly(): boolean {
-  const [v, setV] = useState(only);
-  useEffect(() => { subs.add(setV); setV(only); return () => { subs.delete(setV); }; }, []);
+/** All of this video is on the phone now, in the quality of `play`. */
+export function markSaved(uri: string, play: string) {
+  if (!isCacheable(play)) return;
+  const base = baseOf(uri);
+  const had = saved.find((x) => x.base === base);
+  const post = posts.get(base) ?? had?.post;
+  if (had && had.play === play && (had.post || !post) && saved[0] === had) return;
+  saved = [{ base, play, at: Date.now(), post }, ...saved.filter((x) => x !== had)].slice(0, MAX);
+  store();
+}
+/** The phone removed (part of) it to make room: it failed to play without internet. */
+export function forgetSaved(uri: string) {
+  const base = baseOf(uri);
+  if (!saved.some((x) => x.base === base)) return;
+  saved = saved.filter((x) => x.base !== base);
+  store();
+}
+/** The cached address of a video that is complete on this phone. */
+export const savedAddress = (uri: string): string | null => saved.find((x) => x.base === baseOf(uri))?.play ?? null;
+export const isPlayed = (uri?: string) => !!uri && !!savedAddress(uri);
+/** Posts that can be watched without internet, last watched first. */
+export const savedPosts = (): Post[] => saved.flatMap((x) => (x.post ? [x.post] : []));
+export const savedReady = () => loaded;
+export function useSavedPosts(): Post[] {
+  const [v, setV] = useState(savedPosts);
+  useEffect(() => { const f = () => setV(savedPosts()); libSubs.add(f); f(); return () => { libSubs.delete(f); }; }, []);
   return v;
 }
 
@@ -65,6 +109,7 @@ export async function mediaCacheBytes(): Promise<number> {
 
 /** Applies the cache limit. Must run before the first video player is created (app start). */
 export function initMediaCache() {
+  void loadSaved();
   if (!native) return;
   void setVideoCacheSizeAsync(VIDEO_CACHE_BYTES).catch(() => undefined);
 }
@@ -73,9 +118,6 @@ export function initMediaCache() {
 /** Clears cached videos and images; previously watched videos then need a connection again. */
 export async function clearMediaCache(): Promise<boolean> {
   let ok = true;
-  played = [];
-  setDownloadedOnly(false);
-  await AsyncStorage.removeItem(KEY).catch(() => undefined);
   if (native) {
     // The player refuses to clear while a video player is alive: retry briefly until it is released.
     ok = false;
@@ -88,5 +130,7 @@ export async function clearMediaCache(): Promise<boolean> {
   if (!native && typeof caches !== 'undefined') {
     try { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); } catch { /* unsupported */ }
   }
+  // The list goes only when the files are gone, otherwise videos that still play would vanish from it.
+  if (ok) { saved = []; store(); }
   return ok;
 }

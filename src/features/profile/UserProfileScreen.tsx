@@ -16,6 +16,7 @@ import { readStyle } from '../../lib/profileStyle';
 import { PublicId } from '../../components/PublicId';
 import { ActionButtons, ProfileBio } from './ProfileScreen';
 
+const STICKY = [1];
 type Full = Profile & { followed: boolean; isMe: boolean };
 
 export function Stats({ p }: { p: Profile }) {
@@ -71,7 +72,9 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={s.root} contentContainerStyle={{ padding: 16, gap: 12 }} onScroll={paging.onScroll} scrollEventThrottle={200}>
+    <View style={s.root}>
+    <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={s.root} contentContainerStyle={{ padding: 16 }} onScroll={paging.onScroll} scrollEventThrottle={200} stickyHeaderIndices={STICKY}>
+      <View style={{ gap: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Pressable onPress={onBack}><Text style={s.back}>Back</Text></Pressable>
         {p ? <View style={{ flex: 1, alignItems: 'center', marginRight: 40 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><RichTextView html={readStyle(p).nameHtml || p.display_name || p.username} style={s.name} numberOfLines={1} /><VipTag id={p.id} /></View></View> : null}
@@ -79,11 +82,18 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
       {!p && !err && <ActivityIndicator color={colors.primary} />}
       {!!err && <Text style={{ color: '#E53935' }}>{err}</Text>}
       {p && (
-        <View style={s.card}>
+        <View style={[s.card, s.cardTop]}>
           <View style={{ alignSelf: 'center' }}><VipAvatar userId={p.id} uri={p.avatar_url} name={p.display_name || p.username} size={84} color={colors.primary} /></View>
           <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6 }}><Text style={[s.name, { textAlign: 'center' }]}>@<RichTextView html={readStyle(p).usernameHtml} style={s.name} /></Text></View>
           <PublicId p={p} />
           <WarnLine id={p.id} />
+        </View>
+      )}
+      </View>
+      {/* Second child = sticky: numbers, buttons and bio stay at the top while the videos scroll under them. */}
+      <View style={s.pinned} testID="profile-pinned">
+      {p && (
+        <View style={[s.card, s.cardBottom]}>
           <Stats p={p} />
           <ActionButtons buttons={readStyle(p).actionButtons} />
           <ProfileBio st={readStyle(p)} />
@@ -111,12 +121,14 @@ export function UserProfileScreen({ userId, onBack, onMessage, onUser }: { userI
           )}
         </View>
       )}
+      </View>
       <View>
         <VideoGrid posts={posts} onOpen={setPlayAt} showPinned limit={paging.limit} />
         {p && !posts.length && <Text style={s.muted}>{p.is_private && !followedShared && !p.isMe ? 'This account is private' : 'No posts'}</Text>}
       </View>
-      {playAt !== null && <FullscreenPlayer posts={posts} index={playAt} onClose={() => setPlayAt(null)} onUser={onUser} onRemoved={(id) => setPosts((a) => a.filter((x) => x.id !== id))} />}
     </ScrollView>
+      {playAt !== null && <FullscreenPlayer posts={posts} index={playAt} onClose={() => setPlayAt(null)} onUser={onUser} onRemoved={(id) => setPosts((a) => a.filter((x) => x.id !== id))} />}
+    </View>
   );
 }
 
@@ -124,6 +136,9 @@ const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   back: { color: colors.primary, fontWeight: '800' },
   card: { backgroundColor: colors.card, borderRadius: radius.md, padding: 16, gap: 10, borderWidth: 1, borderColor: colors.border },
+  cardTop: { borderBottomWidth: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: 0 },
+  cardBottom: { borderTopWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
+  pinned: { backgroundColor: colors.background, marginHorizontal: -16, paddingHorizontal: 16, paddingBottom: 12 },
   avatar: { width: 84, height: 84, borderRadius: 42, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
   avT: { color: '#000', fontSize: 32, fontWeight: '900' },
   name: { color: colors.foreground, fontSize: 20, fontWeight: '900', textAlign: 'center' },

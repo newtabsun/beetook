@@ -1,6 +1,7 @@
 import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
+import { Platform } from 'react-native';
 
 export const SUPABASE_URL = 'https://klxynisbmxqmyszkdrxj.supabase.co';
 export const SUPABASE_ANON_KEY =
@@ -8,6 +9,8 @@ export const SUPABASE_ANON_KEY =
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+  // The Android app says so with every request: the server then refuses every coin payment that is not Google Play.
+  global: Platform.OS === 'web' ? {} : { headers: { 'x-client-platform': Platform.OS } },
 });
 
 const P = 'app_9e1318caf6_';

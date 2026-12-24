@@ -3,6 +3,7 @@
 // app made itself, or Realtime reported a change. A trimmed copy can be persisted to AsyncStorage
 // (localStorage on web) so a cold start paints immediately. Cleared when the signed-in account changes.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { storedUserId } from './storedSession';
 import { supabase } from './supabase';
 
 /** How long cached screen data counts as fresh before a quiet background revalidate. */
@@ -56,17 +57,14 @@ export function dedupe<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return p;
 }
 
-async function storageKey(key: string): Promise<string | null> {
-  const { data } = await supabase.auth.getSession();
-  const id = data.session?.user.id;
-  return id ? `${PREFIX}${id}:${key}` : null;
-}
+// Read from storage, not from the login library: offline that waits for a token renewal and then answers "nobody".
+async function storageKey(key: string): Promise<string> { return `${PREFIX}${(await storedUserId()) ?? 'guest'}:${key}`; }
 
 /** Saves `data` for the next cold start (per account). Failures are ignored: the cache is optional. */
 export async function persist<T>(key: string, data: T) {
   try {
     const k = await storageKey(key);
-    if (k) await AsyncStorage.setItem(k, JSON.stringify({ data, at: Date.now() }));
+    await AsyncStorage.setItem(k, JSON.stringify({ data, at: Date.now() }));
   } catch { /* storage full or unavailable */ }
 }
 
@@ -75,7 +73,7 @@ export async function hydrate<T>(key: string): Promise<T | undefined> {
   if (store.has(key)) return peek<T>(key);
   try {
     const k = await storageKey(key);
-    const raw = k ? await AsyncStorage.getItem(k) : null;
+    const raw = await AsyncStorage.getItem(k);
     if (!raw) return undefined;
     const saved = JSON.parse(raw) as { data: T; at: number };
     if (!store.has(key)) store.set(key, { data: saved.data, at: saved.at, stale: false });
@@ -91,9 +89,11 @@ async function clearPersisted() {
 }
 
 let owner: string | null | undefined;
-supabase.auth.onAuthStateChange((_event, session) => {
+supabase.auth.onAuthStateChange((event, session) => {
+  // No session without a sign-out = the token could not be renewed (offline). The cache is what the person needs then.
+  if (!session && event !== 'SIGNED_OUT') return;
   const id = session?.user.id ?? null;
   if (owner !== undefined && id !== owner) { store.clear(); inflight.clear(); }
-  if (id === null) void clearPersisted();
+  if (event === 'SIGNED_OUT') void clearPersisted();
   owner = id;
 });

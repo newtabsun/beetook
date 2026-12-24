@@ -2,10 +2,11 @@
 // coins are credited by edge functions after they verify the payment with Google / Chapa / BSC.
 import { Linking, Platform } from 'react-native';
 import { supabase } from '../supabase';
-import { buyWithGooglePlay, googlePlaySupported, restoreGooglePlayPurchases } from './googlePlay';
+import { buyWithGooglePlay, checkGooglePlay, googlePlaySupported, restoreGooglePlayPurchases } from './googlePlay';
 import type { GooglePlayVerify, PaymentProviderId, PaymentStatusMap, PurchaseOrder, PurchaseOutcome, UsdtInstructions } from './types';
 
-export type { PaymentProviderId, PaymentStatusMap, PurchaseOrder, PurchaseOutcome, UsdtInstructions } from './types';
+export type { PaymentProviderId, PaymentStatusMap, PurchaseOrder, PurchaseOutcome, StoreCheck, UsdtInstructions } from './types';
+export { checkGooglePlay };
 
 const P = 'app_9e1318caf6_';
 
@@ -23,12 +24,13 @@ export const PROVIDERS: Record<PaymentProviderId, PaymentProvider> = {
   usdt_bep20: { id: 'usdt_bep20', label: 'USDT (BEP20)', detail: 'Crypto payment · BNB Smart Chain', supported: true },
 };
 
-/** Android app: Google Play Billing only. Web: Google Play (Android app) + Chapa + USDT BEP20. */
+/** Apps from a store: the store's own payment only. Chapa and USDT exist on the website and nowhere else. */
 export function providersForPlatform(): PaymentProvider[] {
-  return Platform.OS === 'android'
-    ? [PROVIDERS.google_play]
-    : [PROVIDERS.google_play, PROVIDERS.chapa, PROVIDERS.usdt_bep20];
+  return Platform.OS === 'web'
+    ? [PROVIDERS.google_play, PROVIDERS.chapa, PROVIDERS.usdt_bep20]
+    : [PROVIDERS.google_play];
 }
+const webOnly = () => { if (Platform.OS !== 'web') throw new Error('Please pay with Google Play in the app'); };
 
 type FnResult = { status: string; message?: string; missing?: string[]; coins?: number; checkout_url?: string } & Record<string, unknown>;
 
@@ -105,6 +107,7 @@ export function restoreGooglePlay(): Promise<number> {
 
 /** Opens Chapa checkout. Coins arrive via the Chapa webhook or the "Check payment" verification. */
 export async function startChapa(orderId: string): Promise<PurchaseOutcome> {
+  webOnly();
   const returnUrl = Platform.OS === 'web' && typeof window !== 'undefined' ? `${window.location.origin}/?wallet=chapa&order=${orderId}` : undefined;
   const r = await callFn('verify-purchase', { action: 'chapa_init', orderId, returnUrl });
   // An expired link cannot be re-initialised (Chapa allows one checkout per tx_ref), so close the dead order right away.
@@ -149,6 +152,7 @@ export async function checkOrder(order: PurchaseOrder): Promise<PurchaseOutcome>
 }
 
 export async function usdtInstructions(orderId: string): Promise<UsdtInstructions | PurchaseOutcome> {
+  webOnly();
   const r = await callFn('verify-purchase', { action: 'usdt_prepare', orderId });
   if (r.status === 'ready') return { address: String(r.address), network: String(r.network), amount: String(r.amount), currency: String(r.currency) };
   return toOutcome(r);

@@ -5,9 +5,12 @@ import { createElement, useEffect, useRef, useState, type ComponentProps } from 
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
-import { lowQuality, markDataSaverNoticeSeen, useDataSaverNoticeSeen, useEffectiveDataSaver, whenGood } from '../../lib/network';
+import { getNetwork, lowQuality, markDataSaverNoticeSeen, useDataSaverNoticeSeen, useEffectiveDataSaver, whenGood } from '../../lib/network';
 import { Image as ExpoImage } from 'expo-image';
-import { isCacheable, markPlayed, playerSource } from '../../lib/offline';
+import { forgetSaved, isCacheable, markSaved, playerSource, savedAddress } from '../../lib/offline';
+import { isHealthy, setPlayHealth } from '../../lib/playHealth';
+import { isStream, lineSample, lineSpeed, lineStalled, playAddress, stepOf, withStep } from '../../lib/videoQuality';
+import { isLowMemoryDevice } from '../../lib/device';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
 import { colors } from '../../theme';
 import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
@@ -20,7 +23,11 @@ type Editable = ComponentProps<typeof EditedFrame>['editable'];
 type VideoProps = { poster?: string | null; uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void; onDuetMove?: (d: DuetEdit) => void;
   /** External seek request (source seconds); a new value triggers a seek. */ seekTo?: number | null;
   /** Plays muted without taking audio ownership (thumbnail-size previews). */ silent?: boolean;
-  /** Feed playback: network failures show no text and recover automatically. */ feed?: boolean };
+  /** Feed playback: network failures show no text and recover automatically. */ feed?: boolean;
+  /** Continue here after the player was reopened (source seconds). */ resumeAt?: number;
+  /** Everything up to `end` has arrived from the start without a gap (native). */ onBuffered?: (end: number, dur: number) => void;
+  /** The person jumped forward: part of the video may never have been loaded. */ onSkip?: () => void;
+  onBroken?: () => void };
 
 /** Edits that must follow the video clock closely (timed FX/overlays, cuts, speed, synced sound, duet). */
 const isTimed = (e?: MediaEdit | null) => !!(e?.fx?.length || e?.overlays?.some((o) => o.start != null || o.end != null)
@@ -73,7 +80,7 @@ function Controls({ width, now, dur, paused, onToggle, onSeek, tap }: { width: n
 }
 
 /** Web: native <video> element; a rAF loop enforces trim, speed ramps and feeds time to timed FX/overlays. */
-function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster, feed }: VideoProps) {
+function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster, feed, resumeAt }: VideoProps) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   // Feed: a failed load silently reloads once the connection is good again (the parent shows the spinner).
@@ -87,6 +94,9 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
   cfg.current = { edit, onProgress };
   const activeRef = useRef(active);
   activeRef.current = active;
+  const feedRef = useRef(feed);
+  feedRef.current = feed;
+  useEffect(() => { const v = ref.current; if (v && resumeAt) v.currentTime = resumeAt; }, [retry]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
@@ -114,6 +124,7 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
         last = v.currentTime;
         setNow(last);
         cb?.(last, d);
+        if (feedRef.current) { const b = v.buffered; setPlayHealth(isHealthy(last, b.length ? b.end(b.length - 1) : 0, d)); }
       }
       raf = requestAnimationFrame(loop);
     };
@@ -229,21 +240,28 @@ function VideoImpl(p: VideoProps) {
   return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
 }
 
+/** One line per event in the phone's log (adb logcat): what was opened in which quality, stalls, what is complete offline. */
+const note = (what: string, uri: string, more = '') => { if (Platform.OS !== 'web') console.info(`[video] ${what} ${uri.replace(/^https?:\/\/[^/]+\//, '').slice(0, 12)} q${stepOf(uri)} ${more}`); };
 /** No progress for this long → show the loading spinner. */
 const SPIN_MS = 1200;
-/** No progress for this long → network stall: switch to low quality, then reload automatically when connected. */
-const STALL_MS = 3000;
+/** No progress for this long → the line cannot carry this quality. The first picture gets longer: on a slow line opening the
+ * video takes several round trips, and starting over in another quality would only make that longer. */
+const FIRST_MS = 7000;
+const STALL_MS = 4000;
 
 /** Every video goes through the MediaCoordinator: it plays only while it is the single audible owner.
- * Feed videos also get weak-network handling with no on-screen text: a small spinner while the video is
- * stuck, automatic low quality on stall, and automatic reload once the connection is good again. */
+ * Feed videos also get weak-network handling with no on-screen text: a small spinner while the video is stuck, one quality
+ * lower after a stall (continuing at the same second), and automatic reload once the connection is good again. */
 export function EditedVideo(props: VideoProps) {
   const want = (props.active ?? true) && !props.silent;
   const audible = useAudible(want);
   const feed = props.width > 120 && !props.editable && !props.silent;
   const saver = useEffectiveDataSaver();
-  const low = lowQuality(props.uri) ?? props.edit?.lowUrl ?? null;
+  const native = Platform.OS === 'android' && isStream(props.uri);
+  const low = native ? null : lowQuality(props.uri) ?? props.edit?.lowUrl ?? null;
   const [forceLow, setForceLow] = useState(false);
+  // Android Stream videos: one address (= one quality) per opened video. What is complete on the phone is played from there.
+  const [pick, setPick] = useState(() => (native ? savedAddress(props.uri) ?? playAddress(props.uri, saver) : props.uri));
   const [tapped, setTapped] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [stalled, setStalled] = useState(false);
@@ -253,10 +271,18 @@ export function EditedVideo(props: VideoProps) {
   const stalledRef = useRef(false);
   stalledRef.current = stalled;
   const last = useRef({ t: -1, at: Date.now() });
-  const uri = low && (saver || forceLow) ? low : props.uri;
+  const resume = useRef(0);
+  const gap = useRef(false);
+  const uri = native ? pick : low && (saver || forceLow) ? low : props.uri;
   const noticeSeen = useDataSaverNoticeSeen();
   const gated = feed && saver && !noticeSeen && !tapped;
   const watching = feed && audible && !gated;
+  // Chosen while it was still a neighbour; the line got slower since → open it in the quality that fits now.
+  useEffect(() => {
+    if (!native || !watching || last.current.t >= 0 || savedAddress(props.uri)) return;
+    const now = playAddress(props.uri, saver);
+    if (stepOf(now) < stepOf(pick)) setPick(now);
+  }, [watching]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!watching) { setStalled(false); setBuffering(false); return undefined; }
@@ -265,28 +291,47 @@ export function EditedVideo(props: VideoProps) {
       if (userPaused.current) { setBuffering(false); return; }
       const idle = Date.now() - last.current.at;
       setBuffering(idle > SPIN_MS);
-      if (idle > STALL_MS) setStalled(true);
+      if (idle > (last.current.t < 0 ? FIRST_MS : STALL_MS)) setStalled(true);
     }, 250);
     return () => clearInterval(iv);
   }, [watching, uri, nonce]);
-  // First stall with a low variant available → drop to low quality silently.
-  useEffect(() => { if (stalled && low && !forceLow) { setForceLow(true); setStalled(false); } }, [stalled, low, forceLow]);
+  // Stalled with internet and a lower quality left → go down one step and continue at the same second.
+  // Without internet nothing is changed: what is in the buffer or on the phone stays usable, and we wait.
+  useEffect(() => {
+    if (!stalled) return;
+    note('stall', uri, `at ${resume.current.toFixed(1)}s online=${getNetwork().online}`);
+    if (!getNetwork().online) { setWaiting(true); return; }
+    if (native) {
+      const i = stepOf(pick);
+      lineStalled(pick);
+      // The part before this second is missing in the new quality: complete only after one more full round.
+      if (i > 0) { if (resume.current > 0) gap.current = true; setPick(withStep(props.uri, i - 1)); setStalled(false); } else setWaiting(true);
+    } else if (low && !forceLow) { setForceLow(true); setStalled(false); } else if (feed) setWaiting(true);
+  }, [stalled]); // eslint-disable-line react-hooks/exhaustive-deps
   // Still stalled → wait for a good connection, then reload the video automatically.
-  useEffect(() => { if (feed && stalled) setWaiting(true); }, [feed, stalled]);
   useEffect(() => {
     if (!waiting) return undefined;
     return whenGood(() => { setWaiting(false); if (stalledRef.current) { setStalled(false); setNonce((n) => n + 1); } });
   }, [waiting]);
 
+  // "Complete on this phone": it was loaded or played from the first second to the end with nothing skipped.
+  const plain = !props.edit?.segments?.length && !props.edit?.trimStart && !props.edit?.trimEnd;
+  const complete = () => { if (feed && isCacheable(uri) && !savedAddress(props.uri)) { note('complete', uri); markSaved(props.uri, uri); } };
   const onProgress = (now: number, dur: number) => {
-    if (now !== last.current.t) {
+    const before = last.current.t;
+    if (now !== before) {
+      if (before >= 0 && dur > 0 && now < before - 0.5 && before > dur - 1.5 && now < 1.5) { if (!gap.current) complete(); gap.current = false; } // one full round
       last.current = { t: now, at: Date.now() };
+      if (before < 0 && watching) note('play', uri, `line=${lineSpeed().toFixed(1)}Mbps saved=${!!savedAddress(props.uri)} online=${getNetwork().online}`);
+      if (now > 0) resume.current = now;
       if (buffering) setBuffering(false);
       if (stalled) { setStalled(false); setWaiting(false); }
-      if (now > 1) markPlayed(uri);
     }
     props.onProgress?.(now, dur);
   };
+  const onBuffered = (end: number, dur: number) => { if (plain && !gap.current && resume.current < end && end >= dur - 0.3) complete(); };
+  // Listed as saved but it cannot be opened without internet: the phone has cleared it.
+  const onBroken = () => { if (!getNetwork().online && last.current.t < 0) forgetSaved(props.uri); };
   const onPaused = (pz: boolean) => { userPaused.current = pz; last.current.at = Date.now(); if (pz) setBuffering(false); props.onPaused?.(pz); };
   const base: VideoProps = props.silent ? { ...props, edit: { ...props.edit, muted: true } } : { ...props, active: audible, feed };
   const { width, height, poster } = props;
@@ -304,7 +349,7 @@ export function EditedVideo(props: VideoProps) {
   }
   return (
     <View style={{ width, height }}>
-      <VideoImpl key={`${uri}#${nonce}`} {...base} uri={uri} onProgress={onProgress} onPaused={onPaused} />
+      <VideoImpl key={`${uri}#${nonce}`} {...base} uri={uri} resumeAt={resume.current} onProgress={onProgress} onPaused={onPaused} onBuffered={onBuffered} onSkip={() => { gap.current = true; }} onBroken={onBroken} />
       {feed && (buffering || stalled) && !userPaused.current && (
         <View testID="video-spinner" pointerEvents="none" style={s.spin}>
           <ActivityIndicator size="small" color={colors.primary} />
@@ -314,7 +359,12 @@ export function EditedVideo(props: VideoProps) {
   );
 }
 
-function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster }: VideoProps) {
+/** Seconds kept ready ahead: a lot for the video on screen, little for its neighbours, so they do not compete with it. */
+const AHEAD = isLowMemoryDevice ? 12 : 20;
+const AHEAD_IDLE = 5;
+const buffer = (ahead: number, start: number) => ({ preferredForwardBufferDuration: ahead, minBufferForPlayback: start, waitsToMinimizeStalling: true });
+
+function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster, feed, resumeAt, onBuffered, onSkip, onBroken }: VideoProps) {
   const [shown, setShown] = useState(false);
   const [soundOn, setSoundOn] = useSound(sound ?? true);
   const [now, setNow] = useState(0);
@@ -324,14 +374,23 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
   pausedRef.current = paused;
   const activeRef = useRef(active);
   activeRef.current = active;
-  // Progressive MP4s are cached on disk so a video seen once is not downloaded again (HLS is streamed).
+  // Videos are cached on disk, so one that was seen is not downloaded again and plays without internet.
   const player = useVideoPlayer(playerSource(uri), (p) => {
     p.loop = true; p.muted = !active; p.volume = 1;
-    try { p.bufferOptions = { preferredForwardBufferDuration: 8, minBufferForPlayback: 1, waitsToMinimizeStalling: true }; } catch { /* unsupported */ }
+    try { p.bufferOptions = buffer(active ? AHEAD : AHEAD_IDLE, 1); } catch { /* unsupported */ }
+    if (resumeAt) { try { p.currentTime = resumeAt; } catch { /* starts at 0 */ } }
     if (active) p.play();
   });
-  const cfg = useRef({ edit, onProgress });
-  cfg.current = { edit, onProgress };
+  const started = useRef(false);
+  // The first picture comes after 1 s of video. Once it runs, a pause for loading ends only with 2.5 s in hand: one short wait
+  // instead of play-stop-play-stop.
+  useEffect(() => {
+    try { player.bufferOptions = buffer(active ? AHEAD : AHEAD_IDLE, started.current ? 2.5 : 1); } catch { /* unsupported */ }
+    if (active && feed) setPlayHealth(false);
+  }, [player, active, feed]);
+  const cfg = useRef({ edit, onProgress, onBuffered, onBroken });
+  cfg.current = { edit, onProgress, onBuffered, onBroken };
+  const speed = useRef({ b: -1, at: 0 });
   useEffect(() => { player.muted = !active || !!edit?.muted || !soundOn; player.volume = Math.max(0, Math.min(1, edit?.volume ?? 1)); if (!active) player.pause(); }, [player, edit?.muted, edit?.volume, soundOn, active]);
   // Off-screen players do no work; plain videos tick at 4/s, videos with timed edits keep 10/s for sync.
   const timed = isTimed(edit);
@@ -339,9 +398,20 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
     if (!active) return undefined;
     const t = setInterval(() => {
       try {
-        const { edit: e, onProgress: cb } = cfg.current;
+        const { edit: e, onProgress: cb, onBuffered: got, onBroken: broken } = cfg.current;
         const d = player.duration || 0;
         const cur = player.currentTime || 0;
+        if (player.status === 'error') broken?.();
+        if (feed && d > 0) {
+          const b = Math.max(0, player.bufferedPosition || 0);
+          if (!started.current && cur > 0.2) { started.current = true; try { player.bufferOptions = buffer(AHEAD, 2.5); } catch { /* unsupported */ } }
+          setPlayHealth(isHealthy(cur, b, d));
+          got?.(b, d);
+          // Speed of the line: how fast the buffer grows while the player is still filling it.
+          const ms = Date.now();
+          if (b >= d - 0.4 || b - cur > AHEAD - 5 || b < speed.current.b || speed.current.b < 0) speed.current = { b, at: ms };
+          else if (ms - speed.current.at > 2000) { const n = (b - speed.current.b) / ((ms - speed.current.at) / 1000); if (n > 0) lineSample(uri, n); speed.current = { b, at: ms }; }
+        }
         if (d > 0) {
           const j = segJump(e, cur, d);
           if (j !== null) player.currentTime = j;
@@ -357,7 +427,7 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
     return () => clearInterval(t);
   }, [player, active, timed]);
   const toggle = () => { if (pausedRef.current) { player.play(); setPaused(false); onPaused?.(false); } else { player.pause(); setPaused(true); onPaused?.(true); } };
-  const seek = (t: number) => { try { player.currentTime = t; } catch { /* released */ } setNow(t); };
+  const seek = (t: number) => { if (t > now + 1) onSkip?.(); try { player.currentTime = t; } catch { /* released */ } setNow(t); };
   useEffect(() => { if (seekTo != null) seek(seekTo); }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable} ui={<>
@@ -377,8 +447,10 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
 /** Warms up the first seconds of an upcoming video without playing it (no sound, not shown).
  * Native: a paused player buffers the start (MP4s go to the disk cache). Web: fetches the first ~1 MB. */
 export function VideoPreloader({ uri }: { uri: string }) {
+  const saver = useEffectiveDataSaver();
   if (Platform.OS === 'web') return <WebPreload uri={uri} />;
-  return <NativePreload uri={uri} />;
+  if (savedAddress(uri)) return null; // already on the phone
+  return <NativePreload uri={playAddress(uri, saver)} />;
 }
 function WebPreload({ uri }: { uri: string }) {
   useEffect(() => {
@@ -391,16 +463,16 @@ function WebPreload({ uri }: { uri: string }) {
 function NativePreload({ uri }: { uri: string }) {
   const player = useVideoPlayer(playerSource(uri), (p) => {
     p.muted = true;
-    try { p.bufferOptions = { preferredForwardBufferDuration: 8, minBufferForPlayback: 1, waitsToMinimizeStalling: true }; } catch { /* unsupported */ }
+    try { p.bufferOptions = buffer(AHEAD_IDLE, 1); } catch { /* unsupported */ }
   });
   useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
   return null;
 }
 
-export function PostMedia({ kind, sources, edit, width, height, active = true, poster }: {
-  kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean; poster?: string | null;
+export function PostMedia({ kind, sources, edit, width, height, active = true, poster, onProgress }: {
+  kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean; poster?: string | null; onProgress?: (now: number, dur: number) => void;
 }) {
-  if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} active={active} poster={poster} />;
+  if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} active={active} poster={poster} onProgress={onProgress} />;
   return <PhotoSlideshow sources={sources} edit={edit} width={width} height={height} active={active} />;
 }
 

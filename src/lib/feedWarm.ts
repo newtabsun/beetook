@@ -4,8 +4,9 @@
 import { Image as ExpoImage } from 'expo-image';
 import { createVideoPlayer } from 'expo-video';
 import { Platform } from 'react-native';
-import { fetchForYou, type Post } from './api';
-import { playerSource } from './offline';
+import { fetchNext, type Post } from './api';
+import { playerSource, savedAddress } from './offline';
+import { playAddress } from './videoQuality';
 import { hydrate, persist, PERSIST_LIMIT, put } from './swr';
 
 export const FEED_KEY = 'feed:list';
@@ -24,9 +25,9 @@ function prefetchCovers(items: Post[]) {
 function warmFirstVideo(items: Post[]) {
   if (Platform.OS === 'web') return;
   const first = items.find((x) => x.kind === 'video' && x.media_urls[0]);
-  if (!first) return;
+  if (!first || savedAddress(first.media_urls[0])) return;
   try {
-    const p = createVideoPlayer(playerSource(first.media_urls[0]));
+    const p = createVideoPlayer(playerSource(playAddress(first.media_urls[0], false)));
     p.muted = true;
     try { p.bufferOptions = { preferredForwardBufferDuration: 8, minBufferForPlayback: 1, waitsToMinimizeStalling: true }; } catch { /* unsupported */ }
     setTimeout(() => { try { p.release(); } catch { /* already released */ } }, 9000);
@@ -38,7 +39,7 @@ export function warmFeed(): Promise<void> {
     try {
       const cached = await hydrate<FeedCache>(FEED_KEY);
       if (cached?.items.length) { prefetchCovers(cached.items); warmFirstVideo(cached.items); return; }
-      const items = await fetchForYou(0);
+      const items = await fetchNext([]);
       if (!items.length) return;
       put<FeedCache>(FEED_KEY, { items, more: true, activeId: null });
       void persist<FeedCache>(FEED_KEY, { items: items.slice(0, PERSIST_LIMIT.feed), more: true, activeId: null });

@@ -4,18 +4,35 @@
 import {
   fetchProducts, finishTransaction, getAvailablePurchases, initConnection, purchaseErrorListener, purchaseUpdatedListener, requestPurchase,
 } from 'expo-iap';
-import type { GooglePlayVerify, PurchaseOutcome } from './types';
+import { installInfo } from '../../../modules/live-audio';
+import { reportStore, type StoreFacts } from './storeReport';
+import type { GooglePlayVerify, PurchaseOutcome, StoreCheck } from './types';
 
 export const googlePlaySupported = true;
 
 type IapPurchase = Parameters<Parameters<typeof purchaseUpdatedListener>[0]>[0];
 const COIN_SKU = /^coins_\d+_01$/;
 
+const why = (e: unknown) => {
+  const x = e as { code?: string; message?: string; responseCode?: number; debugMessage?: string } | null;
+  return [x?.code, x?.responseCode != null ? `response ${x.responseCode}` : '', x?.message, x?.debugMessage].filter(Boolean).join(' · ') || String(e);
+};
 let connection: Promise<boolean> | null = null;
+let connectError = '';
 const connect = () => {
-  connection ??= Promise.resolve(initConnection()).then(Boolean).catch(() => { connection = null; return false; });
+  connection ??= Promise.resolve(initConnection()).then((ok) => { connectError = ok ? '' : 'Google Play answered "no"'; if (!ok) connection = null; return !!ok; })
+    .catch((e: unknown) => { connection = null; connectError = why(e); return false; });
   return connection;
 };
+
+/** Asks Google Play about this phone and these products. Nothing is bought and no order is created. */
+export async function checkGooglePlay(skus: string[]): Promise<StoreCheck> {
+  const f: StoreFacts = { install: installInfo(), connected: await connect(), connectError, wanted: skus, found: [], queryError: '' };
+  if (f.connected) {
+    try { f.found = ((await fetchProducts({ skus, type: 'in-app' })) ?? []).map((x) => (x as { id: string }).id); } catch (e) { f.queryError = why(e); }
+  }
+  return reportStore(f);
+}
 
 /** The order id travels with the purchase as Google's obfuscated profile id. */
 const orderOf = (p: IapPurchase, fallback = '') => ('obfuscatedProfileIdAndroid' in p && p.obfuscatedProfileIdAndroid) || fallback;
@@ -41,7 +58,7 @@ export async function restoreGooglePlayPurchases(verify: GooglePlayVerify): Prom
 }
 
 export async function buyWithGooglePlay(productId: string, orderId: string, verify: GooglePlayVerify): Promise<PurchaseOutcome> {
-  if (!(await connect())) return { status: 'failed', message: 'Google Play is not available on this device' };
+  if (!(await connect())) return { status: 'failed', message: 'Google Play is not available on this phone', detail: connectError };
   return new Promise<PurchaseOutcome>((resolve) => {
     let done = false;
     const finish = (o: PurchaseOutcome) => {
@@ -56,7 +73,7 @@ export async function buyWithGooglePlay(productId: string, orderId: string, veri
       }
       void verifyAndFinish(p, orderOf(p, orderId), verify)
         .then(finish)
-        .catch((e: unknown) => finish({ status: 'failed', message: `Could not confirm the purchase: ${e instanceof Error ? e.message : String(e)}` }));
+        .catch((e: unknown) => finish({ status: 'failed', message: 'Payment is not confirmed yet. Open the Wallet again in a minute.', detail: why(e) }));
     });
     const failed = purchaseErrorListener((e) => {
       const code = String(e.code);
@@ -68,16 +85,16 @@ export async function buyWithGooglePlay(productId: string, orderId: string, veri
           : { status: 'failed', message: 'Google Play still has an unfinished purchase of this pack. Reopen the Wallet in a minute to restore it.' }));
         return;
       }
-      finish({ status: 'failed', message: `Google Play error (${code}): ${e.message}` });
+      finish({ status: 'failed', message: code === 'network-error' || code === 'service-timeout' ? 'No connection to Google Play. Try again.' : 'Google Play could not complete the payment.', detail: why(e) });
     });
     void Promise.resolve(fetchProducts({ skus: [productId], type: 'in-app' }))
       .then((list) => {
         if (!list || list.length === 0) {
-          finish({ status: 'not_configured', message: `Product "${productId}" is not set up in Google Play Console yet` });
+          finish({ status: 'failed', message: 'This pack is not available in Google Play right now.', detail: `Google Play returned nothing for "${productId}"` });
           return undefined;
         }
         return requestPurchase({ request: { google: { skus: [productId], obfuscatedProfileId: orderId } }, type: 'in-app' });
       })
-      .catch((e: unknown) => finish({ status: 'failed', message: `Could not start Google Play checkout: ${e instanceof Error ? e.message : String(e)}` }));
+      .catch((e: unknown) => finish({ status: 'failed', message: 'Google Play could not open the payment.', detail: why(e) }));
   });
 }

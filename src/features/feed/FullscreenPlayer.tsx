@@ -10,7 +10,7 @@ import { attachPostAuthors, fetchPostsByIds, isPartialPost, onPostDeleted, type 
 const withDefaults = (p: Post): Post => ({
   ...p, caption: p.caption ?? '', edit: p.edit ?? null, like_count: p.like_count ?? 0, comment_count: p.comment_count ?? 0, save_count: p.save_count ?? 0,
 });
-import { supabase } from '../../lib/supabase';
+import { storedUserId } from '../../lib/storedSession';
 import { Card } from './FeedScreen';
 
 export function FullscreenPlayer({ posts, index, onClose, onRemoved, onUser, onSound, onDuet }: {
@@ -22,7 +22,7 @@ export function FullscreenPlayer({ posts, index, onClose, onRemoved, onUser, onS
   useEffect(() => onPostDeleted((id) => { setList((l) => l.filter((x) => x.id !== id)); onRemoved?.(id); }), [onRemoved]);
   const [activeId, setActiveId] = useState<string | null>(posts[index]?.id ?? null);
   const onViewable = useRef(({ viewableItems }: { viewableItems: { item: Post }[] }) => { if (viewableItems[0]) setActiveId(viewableItems[0].item.id); }).current;
-  useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
+  useEffect(() => { void storedUserId().then((id) => setMe(id ?? undefined)); }, []);
   const partial = posts.some(isPartialPost);
   const [ready, setReady] = useState(!partial);
   useEffect(() => {

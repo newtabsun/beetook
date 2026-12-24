@@ -191,10 +191,46 @@ export async function uploadToStream(uri: string, onFrac?: (f: number) => void):
 }
 
 /** Records how long a post was watched (feeds post_scores). Silently ignored before migration 019. */
-export async function recordWatch(postId: string, watchMs: number) {
+export async function recordWatch(postId: string, watchMs: number, durationMs = 0, completed = false) {
+  if (watchMs < 500) return;
   const { data: { session } } = await supabase.auth.getSession();
-  if (!session || watchMs < 500) return;
-  await supabase.from(`${T.posts.replace('posts', 'view_events')}`).insert({ post_id: postId, user_id: session.user.id, watch_ms: Math.round(watchMs) });
+  if (!session) return;
+  await supabase.from(`${T.posts.replace('posts', 'view_events')}`).insert({
+    post_id: postId, user_id: session.user.id, watch_ms: Math.round(watchMs), duration_ms: durationMs > 0 ? Math.round(durationMs) : null, completed,
+  });
+}
+
+/** Adds author and my like/save marks to feed rows. */
+async function dress(rows: Post[]): Promise<Post[]> {
+  if (!rows.length) return [];
+  const ids = rows.map((x) => x.id);
+  const { data: { session } } = await supabase.auth.getSession();
+  const [full, likes, saves] = await Promise.all([
+    attachAuthors(rows),
+    session ? supabase.from(T.likes).select('post_id').eq('user_id', session.user.id).in('post_id', ids) : null,
+    session ? supabase.from(T.saves).select('post_id').eq('user_id', session.user.id).in('post_id', ids) : null,
+  ]);
+  const L = new Set((likes?.data ?? []).map((x) => x.post_id)); const S = new Set((saves?.data ?? []).map((x) => x.post_id));
+  return full.map((p) => ({ ...p, liked: L.has(p.id), saved: S.has(p.id) }));
+}
+const missingFn = (e: { code?: string } | null) => e?.code === 'PGRST202' || e?.code === '42883';
+
+/** Next For You page: everything in `have` is left out, so pages never overlap. A boost that is due comes first.
+ *  Server without migration 065: the older feed function. */
+export async function fetchNext(have: string[], before?: string): Promise<Post[]> {
+  const r = await supabase.rpc('app_9e1318caf6_feed_next', { p_exclude: have.slice(-200), p_limit: PAGE });
+  if (missingFn(r.error)) return fetchForYou(have.length, before);
+  if (r.error) throw new Error(r.error.message);
+  return dress((r.data ?? []) as Post[]);
+}
+
+/** Boosted videos that still have to reach me and are not in `have`. Never throws: the feed goes on without them. */
+export async function fetchBoostDue(have: string[], limit = 1): Promise<Post[]> {
+  const r = await supabase.rpc('app_9e1318caf6_boost_due', { p_exclude: have.slice(-200), p_limit: limit });
+  const ids = ((r.data ?? []) as { post_id: string }[]).map((x) => x.post_id);
+  if (r.error || !ids.length) return [];
+  const rows = await supabase.from(T.posts).select('*').in('id', ids);
+  return dress(((rows.data ?? []) as Post[]).sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))).catch(() => []);
 }
 
 /** For You page via feed_for_you RPC (70/20/10 mix, unseen first); falls back to the chronological feed. */

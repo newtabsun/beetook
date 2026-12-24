@@ -131,6 +131,17 @@ class LiveAudioModule : Module() {
       )
     }
 
+    /** Facts about this installation, for the admin's Google Play check: Google sells only to the real app id. */
+    Function("install") {
+      val c = appContext.reactContext
+      if (c == null) null else {
+        val pm = c.packageManager
+        val from = try { if (Build.VERSION.SDK_INT >= 30) pm.getInstallSourceInfo(c.packageName).installingPackageName else pm.getInstallerPackageName(c.packageName) } catch (_: Throwable) { null }
+        val store = try { pm.getPackageInfo("com.android.vending", 0).versionName } catch (_: Throwable) { null }
+        mapOf("id" to c.packageName, "from" to (from ?: ""), "store" to (store ?: ""))
+      }
+    }
+
     OnDestroy { main.post { try { if (on) { on = false; am?.unregisterAudioDeviceCallback(devices); dropFocus() } } catch (_: Throwable) { } } }
   }
 }

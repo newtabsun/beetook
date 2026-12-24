@@ -12,7 +12,8 @@ import { SvgXml } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
 import { notify } from '../../lib/notify';
 import { setAutoSaverOnCellular, setDataSaver, useAutoSaverOnCellular, useDataSaver, useEffectiveDataSaver } from '../../lib/network';
-import { CACHE_LIMIT_BYTES, clearMediaCache, mediaCacheBytes } from '../../lib/offline';
+import { CACHE_LIMIT_BYTES, clearMediaCache, mediaCacheBytes, useSavedPosts } from '../../lib/offline';
+import { FullscreenPlayer } from '../feed/FullscreenPlayer';
 import { fetchMyPosts, fetchMyProfile, formatNum, liveAnalytics, updateProfile, type LiveAnalytics, type Post, type Profile } from '../../lib/api';
 import { handleOf, normalizeUsername, profileUrl } from '../../lib/username';
 import { supabase } from '../../lib/supabase';
@@ -32,7 +33,10 @@ const BUILD = '214';
 const SUPPORT = SUPPORT_EMAIL;
 const VIP_PRICE = 12500;
 const FAQS = [
-  ['How do I buy coins?', 'Open Wallet → Buy coins. In the Android app you pay with Google Play; on the web you can also use Chapa (telebirr, CBE Birr, M-Pesa, cards) or USDT on BEP20. Coins go to your Purchased balance.'],
+  ['How do I buy coins?', Platform.OS === 'web'
+    ? 'Open Wallet → Buy coins and pay with Chapa (telebirr, CBE Birr, M-Pesa, cards) or USDT on BEP20. Coins go to your Purchased balance.'
+    // Store rule: the app never points to another way of paying.
+    : 'Open Wallet → Buy coins and pay with Google Play. Coins go to your Purchased balance.'],
   ['What is the difference between Purchased and Earnings?', 'Purchased coins are bought and used for gifts, VIP, joining fees and game support. Earnings come from gifts, joining fees and game support you receive. Spending uses Purchased first, then Earnings. Only Earnings can be redeemed, and you can convert Earnings to Purchased for free.'],
   ['How does Redeem work?', 'Wallet → Redeem, from your Earnings balance only: minimum 25,000 coins, 10% fee, up to 50,000 coins per day, paid to telebirr, CBE, BOA or USDT (BEP20). If a request is rejected or fails, the coins return to your Earnings.'],
   ['How do I make my account private?', 'Settings → Privacy → turn on Private account. Only approved followers will see your videos.'],
@@ -186,7 +190,7 @@ function DataSaverRow() {
   return (
     <Pressable testID="data-saver" accessibilityRole="switch" accessibilityState={{ checked: on }} onPress={() => { setDataSaver(!on); notify(on ? 'Data Saver off' : 'Data Saver on — lower quality, no autoplay'); }}
       style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
-      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver</Text><Text style={u.hint}>Always on, on every connection (Wi-Fi too): lower video quality and videos play only after you tap.</Text></View>
+      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver</Text><Text style={u.hint}>Lower quality; videos play after a tap.</Text></View>
       <View style={{ width: 46, height: 26, borderRadius: 13, padding: 3, backgroundColor: on ? O : 'rgba(255,255,255,0.2)', alignItems: on ? 'flex-end' : 'flex-start' }}><View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' }} /></View>
     </Pressable>
   );
@@ -203,7 +207,7 @@ function AutoSaverRow() {
   return (
     <Pressable testID="auto-saver" accessibilityRole="switch" accessibilityState={{ checked: on }} onPress={() => { setAutoSaverOnCellular(!on); notify(on ? 'Auto Data Saver off' : 'Data Saver will turn on with mobile data'); }}
       style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
-      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver on mobile data</Text><Text style={u.hint}>{manual ? 'Not needed while Data Saver is on everywhere.' : 'Only while you use mobile data: Data Saver turns on by itself. Wi-Fi keeps full quality.'}</Text></View>
+      <View style={{ flex: 1 }}><Text style={u.rowT}>Data Saver on mobile data</Text><Text style={u.hint}>{manual ? 'Data Saver is already on everywhere.' : 'Turns on by itself on mobile data only.'}</Text></View>
       <Switch on={on} />
     </Pressable>
   );
@@ -230,11 +234,33 @@ function CacheRow() {
       <View style={{ flex: 1 }}>
         <Text style={u.rowT}>Storage</Text>
         <Text testID="cache-usage" style={[u.rowT, { color: O, marginVertical: 2 }]}>{used === null ? '…' : `${size(Math.min(used, CACHE_LIMIT_BYTES))} / ${size(CACHE_LIMIT_BYTES)}`}</Text>
-        <Text style={u.hint}>Watched videos and photos are kept up to 1 GB; the oldest are removed first. Clearing frees space; watched videos then need internet again.</Text>
+        <Text style={u.hint}>Oldest videos are removed first.</Text>
       </View>
       <Pressable testID="clear-cache" accessibilityLabel="Clear cache" disabled={busy} onPress={() => void clear()} style={{ backgroundColor: O, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 8, opacity: busy ? 0.5 : 1 }}>
         {busy ? <ActivityIndicator color="#000" /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: 12 }}>Clear cache</Text>}
       </Pressable>
+    </View>
+  );
+}
+
+/** Videos that are complete on this phone: they play without internet, also after the app was closed. Not on the web. */
+function OfflineRow() {
+  const list = useSavedPosts();
+  const [open, setOpen] = useState<Post[] | null>(null); // the list as it was when opened: watching changes its order
+  if (Platform.OS === 'web') return null;
+  return (
+    <View testID="offline-videos" style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={u.rowT}>Offline videos</Text>
+        <Text style={[u.rowT, { color: O, marginVertical: 2 }]}>{list.length}</Text>
+        <Text style={u.hint}>{list.length ? 'Ready to watch without internet.' : 'Videos you watch to the end appear here.'}</Text>
+      </View>
+      {list.length > 0 && (
+        <Pressable testID="watch-offline" accessibilityLabel="Watch offline videos" onPress={() => setOpen(list)} style={{ backgroundColor: O, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 8 }}>
+          <Text style={{ color: '#000', fontWeight: '800', fontSize: 12 }}>Watch</Text>
+        </Pressable>
+      )}
+      {open && <FullscreenPlayer posts={open} index={0} onClose={() => setOpen(null)} />}
     </View>
   );
 }
@@ -441,7 +467,7 @@ function SettingsPage({ onBack, onHelp, onNavigate }: { onBack: () => void; onHe
         <View style={{ marginTop: 16 }}>
           <DataSaverRow />
           <AutoSaverRow />
-          <CacheRow />
+          <CacheRow /><OfflineRow />
         </View>
         <Group icon="trash" title="Danger zone">
           <Row icon="logout" label="Log out" onPress={() => void supabase.auth.signOut()} />

@@ -5,9 +5,9 @@ import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ShareSheet, OwnerSheet } from './VideoSheets';
-import { ActivityIndicator, Dimensions, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Dimensions, FlatList, Image, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useStableHeight } from './useStableHeight';
-import { isPostDeleted, onPostDeleted, fetchPostById, userIdByHandle, addComment, deleteComment, fetchCommentCount, fetchComments, fetchFeed, fetchForYou, formatNum, recordView, recordWatch, setFollow, subscribeTables, soundOf, toggleReaction, nameHtmlOf, type Comment, type Post } from '../../lib/api';
+import { isPostDeleted, onPostDeleted, fetchPostById, userIdByHandle, addComment, deleteComment, fetchCommentCount, fetchComments, fetchBoostDue, fetchFeed, fetchNext, formatNum, recordView, recordWatch, setFollow, subscribeTables, soundOf, toggleReaction, nameHtmlOf, type Comment, type Post } from '../../lib/api';
 import { supabase, T } from '../../lib/supabase';
 import { BoostSheet, GiftSheet } from '../social/Sheets';
 import { ReportSheet } from '../../components/ReportSheet';
@@ -16,17 +16,19 @@ import { FeedCaption } from '../../components/FeedCaption';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
 import { PostMedia, VideoPreloader } from '../editor/PostMedia';
-import { useEffectiveDataSaver, useNetwork } from '../../lib/network';
+import { getNetwork, useEffectiveDataSaver, useNetwork } from '../../lib/network';
 import { isLowMemoryDevice } from '../../lib/device';
 import { Image as ExpoImage } from 'expo-image';
-import { isPlayed, setDownloadedOnly, useDownloadedOnly } from '../../lib/offline';
+import { isPlayed, rememberPost, savedPosts } from '../../lib/offline';
+import { setPlayHealth, usePlayHealth } from '../../lib/playHealth';
+import { storedUserId } from '../../lib/storedSession';
 import { Icon } from '../../components/Icons';
 import { PartnerJoinScreen } from '../partner/PartnerJoin';
 import { MarketScreen } from '../social/MarketScreen';
 import { SearchScreen } from '../search/SearchScreen';
 import { FullscreenPlayer } from './FullscreenPlayer';
 import { dedupe, hydrate, isInvalidated, needsRefresh, peek, persist, PERSIST_LIMIT, put, STALE_MS, touch } from '../../lib/swr';
-import { isAppActive, onAppActiveChange } from '../../lib/appActive';
+import { isAppActive, onAppActiveChange, useActiveInterval } from '../../lib/appActive';
 import { requireSignIn } from '../../lib/guest';
 import { FEED_KEY, type FeedCache } from '../../lib/feedWarm';
 
@@ -154,7 +156,8 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   useEffect(() => onPostDeleted((id) => { if (id === initial.id) setGone(true); }), [initial.id]);
     const [giftOpen, setGiftOpen] = useState(false);
   const [partnerOpen, setPartnerOpen] = useState(false);
-  useEffect(() => { recordView(p.id).catch(() => undefined); }, [p.id]);
+  useEffect(() => { if (active) rememberPost(p); }, [active, p]);
+  const { onProgress } = useWatch(p, active);
   const mine = p.user_id === me;
   const [liked, setLiked] = useState(!!p.liked);
   const [saved, setSaved] = useState(!!p.saved);
@@ -186,8 +189,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   if (gone) return <View style={{ height, alignItems: 'center', justifyContent: 'center' }}><Text style={s.endT}>Video deleted</Text></View>;
   return (
     <View style={{ height, overflow: 'hidden', backgroundColor: '#000' }} onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w && Math.abs(w - width) > 1) setWidth(w); }}>
-      <WatchTracker id={p.id} active={active} />
-      {<PostMedia kind={p.kind} sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} poster={p.thumbnail_url} active={active && !open && !shareOpen && !giftOpen && !partnerOpen && !orig} />}
+      {<PostMedia kind={p.kind} sources={p.media_urls} edit={p.edit ?? undefined} width={width} height={height} poster={p.thumbnail_url} onProgress={onProgress} active={active && !open && !shareOpen && !giftOpen && !partnerOpen && !orig} />}
       <View style={s.shade} pointerEvents="none" />
       <View style={s.rail}>
         <View style={{ marginBottom: 8 }}>
@@ -230,16 +232,46 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
   );
 });
 
-/** Logs watch time to view_events when a post stops being the active one. */
-function WatchTracker({ id, active }: { id: string; active: boolean }) {
+/** A view counts after this much was really watched. Cards are mounted before they are on screen, and a boost pays for views. */
+const VIEW_MS = 1500;
+/** Follows what is really played (not the time spent loading): counts the view, and when the person moves on it logs how much
+ * was watched, how long the video is and whether it was watched to the end. The feed ranking is built on these three. */
+function useWatch(p: Post, active: boolean) {
+  const w = useRef({ ms: 0, last: -1, dur: 0, end: false, viewed: false });
+  const { id, kind } = p;
+  const e = p.edit;
+  const span = (dur: number) => (e?.segments?.length ? e.segments.reduce((n, g) => n + g.e - g.s, 0) : (e?.trimEnd || dur) - (e?.trimStart ?? 0));
+  const view = () => { if (w.current.viewed) return; w.current.viewed = true; recordView(id).catch(() => undefined); };
+  const viewRef = useRef(view); viewRef.current = view;
   useEffect(() => {
-    if (!active) return;
+    if (!active) return undefined;
+    const viewed = w.current.viewed;
+    w.current = { ms: 0, last: -1, dur: 0, end: false, viewed };
     const t0 = Date.now();
-    return () => { void recordWatch(id, Date.now() - t0).catch(() => undefined); };
-  }, [id, active]);
-  return null;
+    const slides = kind === 'photos' ? Math.max(0.3, e?.seconds ?? 2) * Math.max(1, p.media_urls.length) : 0;
+    const t = slides ? setTimeout(() => viewRef.current(), VIEW_MS) : null;
+    return () => {
+      if (t) clearTimeout(t);
+      const x = w.current;
+      if (slides) { const ms = Date.now() - t0; void recordWatch(id, ms, slides * 1000, ms >= slides * 900).catch(() => undefined); return; }
+      const dur = span(x.dur) * 1000;
+      void recordWatch(id, x.ms, dur, x.end || (dur > 0 && x.ms >= dur * 0.9)).catch(() => undefined);
+    };
+  }, [id, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onProgress = useCallback((now: number, dur: number) => {
+    const x = w.current;
+    if (dur > 0) x.dur = dur;
+    const d = now - x.last;
+    if (x.last >= 0 && d > 0 && d < 1.5) x.ms += d * 1000;
+    else if (x.last >= 0 && d < -0.5 && x.last > x.dur * 0.85) x.end = true; // started over from the end
+    x.last = now;
+    if (x.ms >= VIEW_MS || x.end) viewRef.current();
+  }, []);
+  return { onProgress };
 }
 
+/** Older than this = the ranking has moved on: the upcoming videos are asked for again. */
+const FRESH_MS = 10 * 60_000;
 const VIEWABILITY = { itemVisiblePercentThreshold: 80, minimumViewTime: 120 };
 
 
@@ -250,7 +282,7 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const [activeId, setActiveId] = useState<string | null>(cached?.activeId ?? null);
   const onViewable = useRef(({ viewableItems }: { viewableItems: { item: Post }[] }) => { if (viewableItems[0]) setActiveId(viewableItems[0].item.id); }).current;
   const [me, setMe] = useState<string>();
-  useEffect(() => { void supabase.auth.getSession().then(({ data }) => setMe(data.session?.user.id)); }, []);
+  useEffect(() => { void storedUserId().then((id) => setMe(id ?? undefined)); }, []);
   const { h, onLayout: onFeedLayout } = useStableHeight();
   const [items, setItems] = useState<Post[]>(cached?.items ?? []);
   const [loading, setLoading] = useState(!cached?.items.length);
@@ -267,15 +299,13 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   const following = useFollowingIds();
   const net = useNetwork();
   const saver = useEffectiveDataSaver();
-  const downloadedOnly = useDownloadedOnly();
+  const healthy = usePlayHealth();
   const base0 = tab === 'Following' ? items.filter((x) => following.has(x.user_id)) : items;
   const [, bumpDel] = useState(0);
   useEffect(() => onPostDeleted(() => { setItems((l) => l.filter((x) => !isPostDeleted(x.id))); setIncoming((l) => l.filter((x) => !isPostDeleted(x.id))); bumpDel((n) => n + 1); }), []);
-  const base = base0.filter((x) => !isPostDeleted(x.id));
-  const shown = downloadedOnly ? base.filter((x) => x.kind === 'video' && isPlayed(x.media_urls[0])) : base;
-  // Back online → leave "downloaded only" mode automatically.
-  useEffect(() => { if (downloadedOnly && net.online && !net.slow) setDownloadedOnly(false); }, [downloadedOnly, net.online, net.slow]);
+  const shown = base0.filter((x) => !isPostDeleted(x.id));
   const cur = Math.max(0, shown.findIndex((x) => x.id === activeId));
+  const activeRef = useRef(activeId); activeRef.current = activeId;
   // Prefetch covers of the next 2 posts so a poster is shown instantly (no black screen).
   useEffect(() => {
     shown.slice(cur, cur + 6).forEach((x) => {
@@ -285,18 +315,20 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
   }, [cur, shown]);
   // Fetch the next page while the user still has several videos left, so fast scrolling never hits the end.
   useEffect(() => { if (more && !refreshing && !loading && shown.length > 0 && cur >= shown.length - 4) void load(false); }, [cur, shown.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Warm up the first seconds of the next 2 videos (skipped offline, on slow networks and with Data Saver).
-  // Low-RAM phones and mobile data warm up only the next video (fewer decoders, less data).
+  // The next videos are loaded ahead only while the one on screen is safe (enough buffered), so they never take its line.
+  // The card right after it is already mounted and loads by itself. Low-RAM phones and mobile data: one video less.
   const ahead = isLowMemoryDevice ? 1 : net.cellular ? 2 : 3;
-  const preload = net.online && !net.slow && !saver && visible && tab !== 'Market'
-    ? shown.slice(cur + 1, cur + 1 + ahead).filter((x) => x.kind === 'video' && x.media_urls[0]).map((x) => (x.edit?.lowUrl && net.slow ? x.edit.lowUrl : x.media_urls[0]))
+  const curKind = shown[cur]?.kind;
+  useEffect(() => { if (curKind === 'photos') setPlayHealth(true); }, [curKind, cur]);
+  const preload = net.online && !net.slow && !saver && visible && healthy && tab !== 'Market'
+    ? shown.slice(cur + (Platform.OS === 'web' ? 1 : 2), cur + 1 + ahead).filter((x) => x.kind === 'video' && x.media_urls[0]).map((x) => x.media_urls[0])
     : [];
 
   const load = useCallback((reset: boolean) => dedupe(`feed:load:${reset ? 'reset' : 'more'}`, async () => {
     try {
       const prev = itemsRef.current;
       const before = reset ? undefined : prev[prev.length - 1]?.publish_at;
-      const page = tab === 'For You' ? await fetchForYou(reset ? 0 : prev.length, before) : await fetchFeed(before);
+      const page = tab === 'For You' ? await fetchNext(reset ? [] : prev.map((x) => x.id), before) : await fetchFeed(before);
       const next = reset ? page : [...prev, ...page.filter((x) => !prev.some((y) => y.id === x.id))];
       setItems(next); setMore(page.length > 0); setErr('');
       if (reset) {
@@ -320,10 +352,69 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
     } catch { /* keep showing cached posts */ }
   }), []);
 
-  const revalidate = useCallback(async () => {
+  /** Puts `add` right behind the video on screen (`gap` cards later); videos already watched in this list stay where they are. */
+  const putAhead = useCallback((add: Post[], gap: number, dropRest = false) => setItems((l) => {
+    const at = Math.max(0, l.findIndex((x) => x.id === activeRef.current)) + 1 + gap;
+    const head = l.slice(0, at);
+    const keep = new Set(head.map((x) => x.id));
+    const fresh = add.filter((x) => !keep.has(x.id) && !isPostDeleted(x.id));
+    if (!fresh.length) return l;
+    const ids = new Set(fresh.map((x) => x.id));
+    return [...head, ...fresh, ...(dropRest ? [] : l.slice(at).filter((x) => !ids.has(x.id)))];
+  }), []);
+
+  /** A boost that still has to reach this person goes in as the next videos, wherever they are in the feed. */
+  const boosts = useCallback((gap: number) => dedupe('feed:boost', async () => {
+    const l = itemsRef.current;
+    const at = Math.max(0, l.findIndex((x) => x.id === activeRef.current));
+    const due = await fetchBoostDue(l.slice(Math.max(0, at - 60), at + 1 + gap).map((x) => x.id), 1).catch(() => []);
+    if (due.length) putAhead(due, gap);
+  }), [putAhead]);
+
+  /** The list from last time is on screen at once; what comes after the first video is replaced by today's ranking. */
+  const freshen = useCallback(() => dedupe('feed:fresh', async () => {
+    const l = itemsRef.current;
+    const at = Math.max(0, l.findIndex((x) => x.id === activeRef.current));
+    try {
+      const page = await fetchNext(l.slice(Math.max(0, at - 60), at + 1).map((x) => x.id));
+      if (page.length) { putAhead(page, 0, true); setMore(true); }
+      touch(FEED_KEY);
+    } catch { /* keep showing cached posts */ }
+  }), [putAhead]);
+
+  const revalidate = useCallback(async (cold = false) => {
     if (isInvalidated(FEED_KEY)) await load(true);
-    else if (needsRefresh(FEED_KEY, STALE_MS.feed)) await checkNew();
-  }, [load, checkNew]);
+    else if (cold || needsRefresh(FEED_KEY, FRESH_MS)) await freshen();
+    else if (needsRefresh(FEED_KEY, STALE_MS.feed)) { await checkNew(); await boosts(1); }
+  }, [load, checkNew, freshen, boosts]);
+
+  // While somebody scrolls: look for a due boost after every 3rd video and once a minute.
+  const steps = useRef(0);
+  useEffect(() => { if (activeId && net.online && ++steps.current % 3 === 0) void boosts(1); }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useActiveInterval(() => { if (net.online) void boosts(1); }, 60_000, visible && tab === 'For You' && items.length > 0);
+
+  // No internet: what comes next are the videos that are complete on this phone, last watched first.
+  const offline = !net.online;
+  const toSaved = useCallback(() => {
+    const l = itemsRef.current;
+    const at = Math.max(0, l.findIndex((x) => x.id === activeRef.current));
+    const here = l[at];
+    // The video on screen stays when it plays; one that was never loaded would only show a spinner.
+    const keepHere = here && (here.kind === 'photos' || isPlayed(here.media_urls[0]) || playedNow.current.has(here.id));
+    const head = l.slice(0, keepHere ? at + 1 : at);
+    const have = new Set(head.map((x) => x.id));
+    const next = savedPosts().filter((x) => !have.has(x.id) && !isPostDeleted(x.id));
+    if (!next.length) return;
+    setItems([...head, ...next]);
+    if (!keepHere) setActiveId(next[0].id);
+  }, []);
+  const playedNow = useRef(new Set<string>());
+  useEffect(() => { const id = activeId ?? shown[0]?.id; if (healthy && id) playedNow.current.add(id); }, [activeId, healthy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wasOffline = useRef(false);
+  useEffect(() => {
+    if (loading) return;
+    if (offline) { wasOffline.current = true; toSaved(); } else if (wasOffline.current) { wasOffline.current = false; void freshen(); }
+  }, [offline, loading, toSaved, freshen]);
 
   // Mount: memory cache → persisted cache → network. Cached data is shown first; the network is only asked
   // when the cache is missing, invalidated by the app itself, or older than STALE_MS.feed.
@@ -332,9 +423,13 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
     void (async () => {
       const c = cached ?? await hydrate<FeedCache>(FEED_KEY);
       if (!alive) return;
-      if (!c?.items.length) { await load(true); if (alive) setLoading(false); return; }
+      if (!c?.items.length) {
+        if (!getNetwork().online && savedPosts().length) setItems(savedPosts()); else await load(true);
+        if (alive) setLoading(false);
+        return;
+      }
       if (!cached) { setItems(c.items); setMore(c.more); setLoading(false); }
-      if (isAppActive()) await revalidate();
+      if (isAppActive()) await revalidate(!cached);
     })();
     return () => { alive = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -344,6 +439,15 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
 
   // Keep list + position in memory (without resetting its age) so returning to Home restores them.
   useEffect(() => { if (items.length) put<FeedCache>(FEED_KEY, { items, more, activeId }, false); }, [items, more, activeId]);
+  // For the next start of the app: from the video on screen onwards, not from the top again.
+  useEffect(() => {
+    if (!items.length || offline) return undefined;
+    const t = setTimeout(() => {
+      const at = Math.max(0, items.findIndex((x) => x.id === activeId));
+      void persist<FeedCache>(FEED_KEY, { items: items.slice(at, at + PERSIST_LIMIT.feed), more: true, activeId: null });
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [items, activeId, offline]);
 
   const showIncoming = () => {
     const add = incomingRef.current;
@@ -382,15 +486,10 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
         </View>
       )}
       {preload.map((u) => <VideoPreloader key={u} uri={u} />)}
-      {incoming.length > 0 && tab !== 'Market' && !downloadedOnly && (
+      {incoming.length > 0 && tab !== 'Market' && (
         <Pressable testID="new-posts" accessibilityLabel="Show new posts" onPress={showIncoming} style={s.newPill}>
           <Icon name="video" size={14} color="#000" />
           <Text style={s.newT}>{incoming.length} new {incoming.length === 1 ? 'post' : 'posts'}</Text>
-        </Pressable>
-      )}
-      {downloadedOnly && (
-        <Pressable testID="downloaded-only" onPress={() => setDownloadedOnly(false)} style={s.dlBar}>
-          <Text style={s.dlT}>Showing videos saved on this phone ({shown.length}) · Tap to show all</Text>
         </Pressable>
       )}
       {tab === 'Market' && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', paddingTop: 56 }]}><MarketScreen embedded onBack={() => setTab('For You')} /></View>}
@@ -417,8 +516,6 @@ export function FeedScreen({ onUser, onSound, onDuet, visible = true }: { onUser
 const s = StyleSheet.create({
   newPill: { position: 'absolute', top: 64, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFA500', borderRadius: 99, paddingHorizontal: 14, paddingVertical: 7, zIndex: 41 },
   newT: { color: '#000', fontWeight: '900', fontSize: 12 },
-  dlBar: { position: 'absolute', top: 104, left: 12, right: 12, backgroundColor: 'rgba(63,169,255,0.92)', borderRadius: 12, padding: 8, zIndex: 40 },
-  dlT: { color: '#fff', fontWeight: '800', fontSize: 12, textAlign: 'center' },
   duetT: { color: '#E9D5FF', fontWeight: '800', fontSize: 13, marginBottom: 2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 20 },
   err: { color: '#E53935', textAlign: 'center' },

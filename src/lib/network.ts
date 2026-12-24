@@ -13,8 +13,8 @@ let state: NetState = { online: true, slow: false, cellular: false };
 const subs = new Set<(n: NetState) => void>();
 
 type NetModule = {
-  getNetworkStateAsync(): Promise<{ type?: string }>;
-  addNetworkStateListener(l: (e: { type?: string }) => void): { remove(): void };
+  getNetworkStateAsync(): Promise<{ type?: string; isConnected?: boolean }>;
+  addNetworkStateListener(l: (e: { type?: string; isConnected?: boolean }) => void): { remove(): void };
 };
 let netModule: NetModule | null = null;
 try {
@@ -65,9 +65,14 @@ function start() {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) update({ online: false });
   }
   if (netModule && Platform.OS !== 'web') {
-    const apply = (type?: string) => update({ cellular: type === 'CELLULAR' });
-    void netModule.getNetworkStateAsync().then((s) => apply(s.type)).catch(() => undefined);
-    try { netModule.addNetworkStateListener((e) => apply(e.type)); } catch { /* listener unsupported */ }
+    // The phone itself says "no connection" (airplane mode, data off): known at once, no probe needed. Back = probe right away.
+    const apply = (e: { type?: string; isConnected?: boolean }) => {
+      if (e.isConnected === false || e.type === 'NONE') { fails = 2; update({ online: false, cellular: false }); return; }
+      update({ cellular: e.type === 'CELLULAR' });
+      if (!state.online) void probe();
+    };
+    void netModule.getNetworkStateAsync().then(apply).catch(() => undefined);
+    try { netModule.addNetworkStateListener(apply); } catch { /* listener unsupported */ }
   }
   // Web: Chrome on Android reports mobile data through the Network Information API; other browsers stay "not cellular".
   if (Platform.OS === 'web' && typeof navigator !== 'undefined') {

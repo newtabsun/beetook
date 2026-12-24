@@ -6,6 +6,7 @@ import type { Session } from '@supabase/supabase-js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { storedSession } from '../../lib/storedSession';
 import { supabase } from '../../lib/supabase';
 import { consumeSignUpIntent } from '../../lib/guest';
 import { LegalModal } from '../legal/LegalView';
@@ -17,12 +18,16 @@ export function useSession() {
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     setStage('getSession…');
+    let alive = true;
+    // The saved session opens the app at once, with or without internet. The login library then renews it in the background:
+    // offline that fails, and its answer "no session" must not send a signed-in person to the login page.
+    const settle = async (sess: Session | null) => { const s = sess ?? await storedSession(); if (alive) { setSession(s); setLoading(false); } };
+    void storedSession().then((s) => { if (s && alive) { setSession((x) => x ?? s); setLoading(false); setStage('ready'); } });
     withTimeout(supabase.auth.getSession(), 'supabase.auth.getSession')
-      .then(({ data }) => { setSession(data.session); setStage('ready'); })
-      .catch((e) => reportFatal(e))
-      .finally(() => setLoading(false));
-    const { data } = supabase.auth.onAuthStateChange((_e, sess) => setSession(sess));
-    return () => data.subscription.unsubscribe();
+      .then(({ data }) => { setStage('ready'); return settle(data.session); })
+      .catch((e) => { reportFatal(e); void settle(null); });
+    const { data } = supabase.auth.onAuthStateChange((e, sess) => { if (sess || e === 'SIGNED_OUT') { setSession(sess); setLoading(false); } else void settle(null); });
+    return () => { alive = false; data.subscription.unsubscribe(); };
   }, []);
   return { session, loading, signOut: () => supabase.auth.signOut() };
 }

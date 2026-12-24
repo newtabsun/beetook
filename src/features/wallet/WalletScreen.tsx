@@ -20,9 +20,10 @@ import {
   type CoinPack, type RedeemFields, type RedeemMethod, type RedeemRequest, type Txn, type WalletConfig,
 } from '../../lib/wallet';
 import {
-  buyGooglePlay, cancelChapa, checkOrder, createOrder, syncChapa, myOrders, paymentStatus, providersForPlatform, restoreGooglePlay, startChapa, usdtInstructions,
+  buyGooglePlay, cancelChapa, checkGooglePlay, checkOrder, createOrder, syncChapa, myOrders, paymentStatus, providersForPlatform, restoreGooglePlay, startChapa, usdtInstructions,
   type PaymentProviderId, type PaymentStatusMap, type PurchaseOrder, type PurchaseOutcome, type UsdtInstructions,
 } from '../../lib/payments';
+import { isAdmin } from '../../lib/admin';
 import { BottomSheet, Btn, Chip, Field, O, Page, u } from '../profile/menuUi';
 import { fetchMyPaidBoosts, type PaidBoost } from '../../lib/boost';
 
@@ -62,6 +63,10 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const [filter, setFilter] = useState<string>('all');
   const [busy, setBusy] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  // Administrators see the exact cause of a failed payment and can test Google Play without buying. Asked from the server.
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => { void isAdmin().then(setAdmin); }, []);
+  const [store, setStore] = useState<string[] | null>(null);
 
   const providers = providersForPlatform();
   const [provider, setProvider] = useState<PaymentProviderId>(providers[0].id);
@@ -110,7 +115,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     }
     // Web: after Chapa redirects back (or a webhook was missed) verify pending Chapa orders and refresh the balance.
     let offFocus = () => {};
-    if (Platform.OS !== 'android') {
+    if (Platform.OS === 'web') {
       const back = Platform.OS === 'web' && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wallet') === 'chapa';
       if (back) window.history.replaceState({}, '', window.location.pathname);
       const check = (announce: boolean) => void syncChapa().then((coins) => {
@@ -139,9 +144,9 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const report = async (o: PurchaseOutcome) => {
     if (o.status === 'paid') { notify(`${formatCoins(o.coins)} coins added to your Purchased balance`); await sync(); close(); }
     else if (o.status === 'pending') { notify('Payment pending', o.message); await loadAll(); }
-    else if (o.status === 'not_configured') notify('Not configured yet', `${o.message}${o.missing?.length ? `\nMissing: ${o.missing.join(', ')}` : ''}`);
+    else if (o.status === 'not_configured') notify('Not available yet', admin && o.missing?.length ? `${o.message}\nMissing: ${o.missing.join(', ')}` : 'This payment method is not open yet. Please try again later.');
     else if (o.status === 'unavailable') notify('Not available here', o.message);
-    else if (o.status === 'failed') notify('Payment failed', o.message);
+    else if (o.status === 'failed') notify('Payment failed', admin && o.detail ? `${o.message}\n\nAdmin only: ${o.detail}` : o.message);
   };
   // Per-button loading for the pending-payment actions: one action at a time, spinner on the pressed button.
   const act = async (key: string, fn: () => Promise<void>) => {
@@ -167,6 +172,11 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
     if (!p && customProblem) return notify(customProblem);
     if (!p && provider === 'google_play') return notify('Choose a coin pack');
     if (providerReady && !providerReady.ready) return report({ status: 'not_configured', message: `${provider} payments are not configured yet`, missing: providerReady.missing });
+    if (provider === 'google_play') {
+      // Ask Google first: when it cannot sell this pack, no order is left behind and the reason is known.
+      const c = await checkGooglePlay([p!.productId]);
+      if (!c.ok) { if (admin) setStore(c.lines); return notify('Google Play', admin ? `${c.message}\n\nAdmin only: see the Google Play report in the Wallet.` : c.message); }
+    }
     const order = p ? await createOrder(provider, p.productId, newIdempotencyKey()) : await createOrder(provider, 'custom', newIdempotencyKey(), customN);
     if (provider === 'google_play') return report(await buyGooglePlay(p!.productId, order.id));
     if (provider === 'chapa') {
@@ -187,7 +197,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
   const buy = () => run(() => payFlow().catch((e: unknown) => {
     const why = e instanceof Error ? e.message : String(e);
     console.warn('[payment]', why);
-    notify('Payment failed', why);
+    notify('Payment failed', admin ? why : 'The payment could not be started. Please try again.');
   }));
   const verifyUsdt = () => run(async () => {
     if (!usdt) return;
@@ -418,7 +428,7 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
               <Row l="Amount" r={`${formatCoins(quote.coins)} coins`} />
               <Row l={`Fee (${cfg.redeem.fee_pct}%)`} r={`− ${formatCoins(quote.fee)} coins`} />
               <Row l="You receive" r={`${formatCoins(quote.netCoins)} coins ≈ ${quote.netAmount.toLocaleString('en-US')} ${quote.currency}`} strong />
-              {method === 'usdt_bep20' && <Text style={u.hint}>Rate: 1 USDT = {formatCoins(cfg.rates.coins_per_usdt)} coins (same as buying)</Text>}
+              {method === 'usdt_bep20' && <Text style={u.hint}>Rate: 1 USDT = {formatCoins(cfg.rates.coins_per_usdt)} coins</Text>}
             </View>
           )}
           {!!redeemProblem && rN > 0 && <Text style={s.err}>{redeemProblem}</Text>}
@@ -484,7 +494,19 @@ export function WalletScreen({ onBack }: { onBack: () => void }) {
           </Pressable>
         ))}
       </View>
-      {Platform.OS !== 'android' && pendingOrders.length > 0 && (
+      {admin && Platform.OS === 'android' && (
+        <View testID="store-check" style={[s.box, { marginTop: 16 }]}>
+          <Text style={u.rowT}>Google Play check (admin only)</Text>
+          <Text style={u.hint}>Tests the connection and all coin packs. Nothing is bought.</Text>
+          {store?.map((x) => <Text key={x} selectable style={[u.hint, { marginTop: 6 }, x.startsWith('To do') && { color: O }]}>{x}</Text>)}
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+            <PendBtn label="Run check" primary loading={busyKey === 'store'} disabled={!!busyKey}
+              onPress={() => void act('store', async () => { setStore(null); setStore((await checkGooglePlay((cfg?.coin_packs.google_play ?? []).map((x) => x.productId))).lines); })} />
+            {!!store && <PendBtn label="Copy" loading={false} disabled={false} onPress={() => void Clipboard.setStringAsync(store.join('\n')).then(() => notify('Copied'))} />}
+          </View>
+        </View>
+      )}
+      {Platform.OS === 'web' && pendingOrders.length > 0 && (
         <>
           <View style={s.sec}><Text style={u.ght}>Pending payments</Text><View style={s.line} /></View>
           {pendingOrders.map((o) => (
