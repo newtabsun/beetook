@@ -303,7 +303,10 @@ function LiveEndedView({ hostP, hostName, others, onPick, onClose, onSwipe }: { 
 
 function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveRoom; onClose: () => void; others: LiveRoom[]; onPick: (r: LiveRoom) => void; onSwipe: (dir: 1 | -1) => void }) {
   const [me, setMe] = useState('');
-  const isHost = !!me && me === room.host_id;
+  // A pre-recorded live is run by the server: its owner is a viewer here, like everybody else (he stops it in Upload Schedule).
+  const recorded = !!room.recorded;
+  const isHost = !!me && me === room.host_id && !recorded;
+  const owner = !!me && me === room.host_id;
   const mode = room.mode ?? 'video';
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -476,7 +479,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   useEffect(() => { if (isHost && state && state.is_live === false && state.removed_reason && !summary) { setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) }); lk.send('live_ended', {}); } }, [isHost, state, summary]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!isHost && state && !state.is_live && !summary) setSummary({ secs: Math.round((Date.now() - startedAt.current) / 1000) }); }, [isHost, state, summary]);
 
-  const mySeat = seats.findIndex((x) => x.user_id === me && !!me);
+  const mySeat = recorded ? -1 : seats.findIndex((x) => x.user_id === me && !!me); // nobody takes a seat (or opens a camera) in a pre-recorded live
   const onSeat = mySeat >= 0;
   const hasMic = isHost || onSeat;
   const micOn = onSeat ? !seats[mySeat].muted : true;
@@ -906,7 +909,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         {!!me && <Item icon="trending" label="Buzz · bring viewers from other lives" onPress={() => { close(); setBuzzOpen(true); }} />}
         <Item icon="pin" label="Pin live to top" onPress={() => setSheet({ kind: 'pin' })} />
         <Item icon="share" label="Share live" onPress={() => { close(); openShare(); }} />
-        {!isHost && !!me && <Item icon="flag" danger label="Report live" onPress={() => { close(); setReporting(true); }} />}
+        {!owner && !!me && <Item icon="flag" danger label="Report live" onPress={() => { close(); setReporting(true); }} />}
         {isHost && <Item icon="settings" label="Live settings" onPress={() => { close(); setPanel('settings'); }} />}
         {isHost
           ? <Item icon="logout" danger label="End live" onPress={() => confirm('End this live?', 'Everyone in the room will be disconnected.', 'End live', () => void endLive())} />
@@ -1071,7 +1074,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
               <Text style={s.rowS}>{formatNum(likes)} · {formatNum(followers)}</Text>
             </View>
           </View>
-          {!isHost && me && (!following || justFollowed.includes(room.host_id)) ? (
+          {!owner && me && (!following || justFollowed.includes(room.host_id)) ? (
             <Pressable onPress={() => toggleFollow()} style={[s.follow, following && { backgroundColor: 'transparent', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' }]}>
               <Text style={[s.followT, following && { color: '#fff' }]}>{following ? 'Following' : 'Follow'}</Text>
             </Pressable>
@@ -1085,6 +1088,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         </View>
       </View>
 
+      {recorded && <Text style={s.recorded}>Pre-recorded</Text>}
       {/* stage */}
       {inGame ? null : seated ? (
         <View style={{ marginTop: 12, paddingHorizontal: 4 }}>
@@ -1274,8 +1278,8 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
           <Action icon="comment" label="Comments" active={composer} onPress={() => { setComposer((c) => !c); setPanel(null); }} />
           {hasMic && <Action icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mute microphone' : 'Unmute microphone'} danger={!micOn} onPress={() => (onSeat ? setMyMic(!micOn) : notify('Microphone'))} />}
           {hasMic && mode === 'video' && camOn && <Action icon="sparkles" label="Beauty" active={beautyOn} onPress={() => { if (!beautyOn && panel !== 'beauty') setLiveBeautyOn(true); setComposer(false); setPanel(panel === 'beauty' ? null : 'beauty'); }} />}
-          {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
-          <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />
+          {giftsOn && !owner && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
+          {!recorded && <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />}
           {isHost && <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />}
           {!isHost && <Action icon="share" label="Share live" active={panel === 'share'} onPress={() => (panel === 'share' ? setPanel(null) : openShare())} />}
           {!isHost && <Action glyph="P" label="Partner" active={partnerOpen} onPress={() => setPartnerOpen(true)} />}
@@ -1327,6 +1331,7 @@ function Qty({ v, set }: { v: number; set: (n: number) => void }) {
 const s = StyleSheet.create({
   root: { flex: 1, width: '100%', overflow: 'hidden', backgroundColor: '#000' },
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingTop: 16, zIndex: 10 },
+  recorded: { alignSelf: 'flex-start', marginLeft: 16, marginTop: 6, color: '#fff', fontSize: 10, fontWeight: '800', backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2, overflow: 'hidden', zIndex: 10 },
   hostPill: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, borderRadius: 99, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.45)', paddingVertical: 4, paddingLeft: 4, paddingRight: 8 },
   hostN: { color: '#fff', fontWeight: '800', fontSize: 13 },
   follow: { marginLeft: 4, backgroundColor: OR, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 4 },

@@ -444,7 +444,8 @@ export function useLiveKit(o: Opts) {
 
   const videoOf = useCallback((uid: string): VideoTrack | undefined => {
     if (!room) return uid === me && preview ? preview : undefined;
-    const p = uid === me ? room.localParticipant : room.getParticipantByIdentity(uid);
+    // By the name used in the room: the owner of a pre-recorded live watches under another one, his picture comes from the server.
+    const p = uid === room.localParticipant.identity ? room.localParticipant : room.getParticipantByIdentity(uid);
     const pubn = p?.getTrackPublication(Track.Source.Camera);
     const live = pubn && !pubn.isMuted ? (pubn.videoTrack as VideoTrack | undefined) : undefined;
     return live ?? (uid === me ? preview ?? undefined : undefined);

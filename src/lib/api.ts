@@ -28,7 +28,7 @@ export interface Post {
   liked?: boolean; saved?: boolean; pinned?: boolean; partner_enabled?: boolean;
 }
 export interface Comment { id: string; body: string; body_html?: string | null; parent_id?: string | null; reply_to_user?: string | null; created_at: string; user_id: string; author?: { username: string | null; display_name?: string | null; avatar_url?: string | null; links?: Record<string, string> | null } | null }
-export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; pin_coins?: number; mode?: 'video' | 'audio'; layout?: LayoutKey; bg?: string | null; join_fee?: number; host?: { display_name: string | null; username: string | null } | null }
+export interface LiveRoom { id: string; host_id: string; title: string; category: string; cover_url: string | null; created_at: string; pin_coins?: number; mode?: 'video' | 'audio'; layout?: LayoutKey; bg?: string | null; join_fee?: number; recorded?: boolean; host?: { display_name: string | null; username: string | null } | null }
 
 /** Mention lookup: `@abebe` → that user's id (by handle, then by exact display name). */
 export async function userIdByHandle(name: string): Promise<string | null> {
@@ -522,8 +522,8 @@ export async function endLiveRoom(id: string) { must(await supabase.from(T.live)
 /** Lives of mine still marked live (app killed / end request lost): closed before a new live starts. Returns their ids. */
 export async function endMyStaleLives(): Promise<string[]> {
   const me = await uid();
-  const { data } = await supabase.from(T.live).select('id').eq('host_id', me).eq('is_live', true);
-  const ids = ((data ?? []) as { id: string }[]).map((r) => r.id);
+  const { data } = await supabase.from(T.live).select('*').eq('host_id', me).eq('is_live', true);
+  const ids = ((data ?? []) as { id: string; recorded?: boolean }[]).filter((r) => !r.recorded).map((r) => r.id); // a scheduled broadcast goes on
   if (ids.length) await supabase.from(T.live).update({ is_live: false }).in('id', ids);
   return ids;
 }

@@ -24,10 +24,11 @@ function limited(uid: string): boolean {
 }
 
 async function roleOf(db: ReturnType<typeof admin>, uid: string, roomId: string) {
-  const { data: room } = await db.from(`${P}live_rooms`).select('id,host_id,is_live,join_fee,mode').eq('id', roomId).maybeSingle();
+  const { data: room } = await db.from(`${P}live_rooms`).select('*').eq('id', roomId).maybeSingle();
   if (!room) return { error: 'Live not found', status: 404 } as const;
   if (!room.is_live) return { error: 'This live has ended', status: 410 } as const;
-  if (room.host_id === uid) return { role: 'host' as Role, room } as const;
+  // Pre-recorded live: the broadcast server is the host participant; its owner only watches.
+  if (room.host_id === uid) return { role: (room.recorded ? 'viewer' : 'host') as Role, room } as const;
   const [seat, kicked, paid] = await Promise.all([
     db.from(`${P}live_seats`).select('idx').eq('room_id', roomId).eq('user_id', uid).limit(1).maybeSingle(),
     db.from(`${P}live_viewers`).select('kicked').eq('room_id', roomId).eq('user_id', uid).maybeSingle(),
@@ -64,17 +65,19 @@ Deno.serve(async (req) => {
     };
 
     if (body.action === 'end') {
-      const { data: r } = await db.from(`${P}live_rooms`).select('host_id').eq('id', roomId).maybeSingle();
+      const { data: r } = await db.from(`${P}live_rooms`).select('*').eq('id', roomId).maybeSingle();
       if (!r || r.host_id !== uid) return reply({ error: 'Only the host can end the live' }, 403);
+      if (r.recorded) return reply({ error: 'Stop it in Upload Schedule' }, 403);
       await closeEverything();
       return reply({ ok: true });
     }
 
     // Host crashed / lost the network: a viewer asks after a grace period; the server re-checks before closing anything.
     if (body.action === 'reap') {
-      const { data: r } = await db.from(`${P}live_rooms`).select('host_id,is_live,created_at,host_seen_at').eq('id', roomId).maybeSingle();
+      const { data: r } = await db.from(`${P}live_rooms`).select('*').eq('id', roomId).maybeSingle();
       if (!r) return reply({ error: 'Live not found' }, 404);
       if (!r.is_live) return reply({ ok: true, ended: true });
+      if (r.recorded) return reply({ ok: true, ended: false }); // the database closes it when the broadcast server is gone for good
       // Host heartbeat (live_rooms.host_seen_at): updated by the host app every ~10 s while it is running.
       const seenAt = r.host_seen_at ? new Date(r.host_seen_at).getTime() : new Date(r.created_at).getTime();
       const hostStale = Date.now() - seenAt > 45_000;
@@ -87,6 +90,8 @@ Deno.serve(async (req) => {
       return reply({ ok: true, ended: true });
     }
 
+    // Two participants may not share one name: the owner of a pre-recorded live watches under a second one.
+    const me = (room: { host_id: string; recorded?: boolean }) => (room.recorded && room.host_id === uid ? `${uid}:owner` : uid);
     const r = await roleOf(db, uid, roomId);
     if ('error' in r) return reply({ error: r.error }, r.status);
 
@@ -106,14 +111,14 @@ Deno.serve(async (req) => {
 
     if (body.action === 'sync') {
       const can = r.role !== 'viewer';
-      await svc.updateParticipant(roomId, uid, undefined, {
+      await svc.updateParticipant(roomId, me(r.room), undefined, {
         canSubscribe: true, canPublish: can, canPublishData: true, canPublishSources: can ? PUBLISH : [],
       }).catch(() => undefined);
       return reply({ ok: true, role: r.role });
     }
 
     const can = r.role !== 'viewer';
-    const at = new AccessToken(key, secret, { identity: uid, ttl: '10m', metadata: JSON.stringify({ role: r.role }) });
+    const at = new AccessToken(key, secret, { identity: me(r.room), ttl: '10m', metadata: JSON.stringify({ role: r.role }) });
     at.addGrant({
       roomJoin: true, room: roomId, canSubscribe: true, canPublish: can, canPublishData: true,
       canPublishSources: can ? PUBLISH : [], roomAdmin: false,

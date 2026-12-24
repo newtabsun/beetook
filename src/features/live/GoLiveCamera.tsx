@@ -19,6 +19,8 @@ import { LayoutPicker, layoutHasBg, type LayoutKey } from './layouts';
 import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 import { loadStickerKit } from './liveStickers';
 import { setLiveStartFacing } from './useLiveKit';
+import { schedAccess } from '../../lib/scheduledLive';
+import { UploadLive } from './UploadLive';
 
 type Panel = 'none' | 'filters' | 'type' | 'layout' | 'fee' | 'category' | 'bg';
 const CATS = ['Music', 'Food', 'Dance', 'Fashion', 'Talk', 'Gaming'];
@@ -49,6 +51,9 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const bgAllowed = mode === 'audio' || layoutHasBg(layout);
   useEffect(() => { if (!bgAllowed) setPanel((p) => (p === 'bg' ? 'none' : p)); }, [bgAllowed]);
+  const [sched, setSched] = useState(false); // this user may broadcast uploaded videos (asked from the server)
+  const [upload, setUpload] = useState(false);
+  useEffect(() => { void schedAccess().then((a) => setSched(a.visible)); }, []);
   const toggle = (p: Panel) => setPanel((x) => (x === p ? 'none' : p));
   useEffect(() => {
     void lastLiveSetup().then((r) => {
@@ -101,6 +106,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
     </ScrollView>
   );
 
+  if (upload) return <UploadLive onClose={() => setUpload(false)} />;
   return (
     <View style={s.root}>
       {mode === 'video' && perm?.granted && !releasing ? (
@@ -145,7 +151,7 @@ export function GoLiveCamera({ onCreated, onClose }: { onCreated: (r: LiveRoom) 
 
       <View style={s.bottom}>
         {panel === 'filters' && beautyOn && <BeautyPanel onLive={(l) => gpu.current?.setLevels(l)} />}
-        {panel === 'type' && <Chips items={[{ k: 'video' as const, label: 'Video live' }, { k: 'audio' as const, label: 'Audio live' }]} value={mode} onPick={setMode} />}
+        {panel === 'type' && <Chips items={[{ k: 'video' as const, label: 'Video live' }, { k: 'audio' as const, label: 'Audio live' }, ...(sched ? [{ k: 'upload' as const, label: 'Upload Schedule' }] : [])]} value={mode as 'video' | 'audio' | 'upload'} onPick={(k) => (k === 'upload' ? setUpload(true) : setMode(k))} />}
         {panel === 'layout' && <LayoutPicker value={layout} onPick={setLayout} />}
         {panel === 'fee' && (
           <View style={{ backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 16, padding: 12, gap: 10 }}>

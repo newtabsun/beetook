@@ -12,6 +12,8 @@ import { LiveAccessCard } from './LiveAccessCard';
 import { LiveRoomView } from './LiveRoom';
 import { BgPicker, setLiveBg, useLiveBg } from './BgPicker';
 import { GoLiveCamera } from './GoLiveCamera';
+import { UploadLive } from './UploadLive';
+import { schedAccess } from '../../lib/scheduledLive';
 
 import { supabase } from '../../lib/supabase';
 import { notify } from '../../lib/notify';
@@ -163,6 +165,7 @@ export function LiveScreen({ autoCreate, onFull, onOpenAiHost }: { autoCreate?: 
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
+  const [upload, setUpload] = useState(false);
   const [denied, setDenied] = useState<number | null>(null);
   const [me, setMe] = useState<string>();
   // Going live needs VIP or 1,000+ followers (also enforced by the server).
@@ -170,7 +173,7 @@ export function LiveScreen({ autoCreate, onFull, onOpenAiHost }: { autoCreate?: 
     if (!requireSignIn()) return;
     try {
       const a = await liveAccess();
-      if (a.allowed) setCreating(true); else setDenied(a.followers);
+      if (a.allowed) setCreating(true); else if ((await schedAccess()).visible) setUpload(true); else setDenied(a.followers);
     } catch (e) { notify('Could not start live', friendlyError(e)); }
   }, []);
   useEffect(() => { if (autoCreate) void startCreate(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -201,8 +204,9 @@ export function LiveScreen({ autoCreate, onFull, onOpenAiHost }: { autoCreate?: 
     return () => { alive = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => onAppActiveChange((a) => { if (a && !open) void load(); }), [load, open]);
-  useEffect(() => { onFull?.(!!open || creating); return () => onFull?.(false); }, [open, creating, onFull]);
+  useEffect(() => { onFull?.(!!open || creating || upload); return () => onFull?.(false); }, [open, creating, upload, onFull]);
   if (open) return <LiveRoomView room={open} onClose={() => { setOpen(null); void load(true); }} />;
+  if (upload) return <UploadLive onClose={() => { setUpload(false); void load(true); }} />;
   if (creating) return <GoLiveCamera onClose={() => setCreating(false)} onCreated={(r) => { void initSeats(r.id).finally(() => { setCreating(false); setOpen(r); }); }} />;
   const list = (rooms ?? []).filter((r) => `${r.title} ${hostName(r)} ${r.host?.username ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
   const [featured, ...rest] = list;
@@ -230,7 +234,7 @@ export function LiveScreen({ autoCreate, onFull, onOpenAiHost }: { autoCreate?: 
           {listW > 0 && <>
           <Pressable testID="live-featured" onPress={() => { if (requireSignIn()) setOpen(featured); }} style={[s.tile, { width: featuredSize, height: featuredSize, borderRadius: 24, marginBottom: 16 }]}>
             <Cover r={featured} /><View style={s.shade} />
-            <Text style={s.live}>LIVE</Text>
+            <Text style={s.live}>LIVE</Text>{featured.recorded && <Text style={s.rec}>Pre-recorded</Text>}
             {!!featured.join_fee && <Text style={s.fee}>🪙 {featured.join_fee}</Text>}
             <View style={s.meta}><Text style={[s.host, { fontSize: 15 }]}>{hostName(featured)}</Text><Text style={s.catLbl}>{featured.category}</Text></View>
           </Pressable>
@@ -238,7 +242,7 @@ export function LiveScreen({ autoCreate, onFull, onOpenAiHost }: { autoCreate?: 
             {rest.map((r) => (
               <Pressable key={r.id} onPress={() => { if (requireSignIn()) setOpen(r); }} style={[s.tile, { width: tileSize, height: tileSize, borderRadius: 16 }]}>
                 <Cover r={r} /><View style={s.shade} />
-                <Text style={s.live}>LIVE</Text>
+                <Text style={s.live}>LIVE</Text>{r.recorded && <Text style={s.rec}>Pre-recorded</Text>}
                 {!!r.join_fee && <Text style={s.fee}>🪙 {r.join_fee}</Text>}
                 <View style={[s.meta, { left: 8, bottom: 8 }]}><Text style={[s.host, { fontSize: 12 }]} numberOfLines={2}>{hostName(r)}</Text><Text style={[s.catLbl, { fontSize: 10 }]}>{r.category}</Text></View>
               </Pressable>
@@ -299,6 +303,7 @@ const s = StyleSheet.create({
   goLive: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   card: { flex: 1 / 2, margin: 4, borderRadius: 14, overflow: 'hidden', height: 240 },
   poster: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
+  rec: { marginLeft: 8, marginTop: -2, alignSelf: 'flex-start', backgroundColor: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 10, fontWeight: '700', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, overflow: 'hidden' },
   live: { margin: 8, alignSelf: 'flex-start', backgroundColor: '#E53935', color: '#fff', fontSize: 11, fontWeight: '800', paddingHorizontal: 6, borderRadius: 4 },
   cardMeta: { marginTop: 'auto', padding: 8, backgroundColor: 'rgba(0,0,0,0.45)' },
   host: { color: '#fff', fontWeight: '800' },
