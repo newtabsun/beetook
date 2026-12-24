@@ -239,8 +239,16 @@ function CacheRow() {
   );
 }
 
+/** Web: the panel opens while the finger is still down; letting go must not press whatever lies under it there. */
+function skipRelease() {
+  if (Platform.OS !== 'web') return;
+  const eat = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+  const up = () => { document.removeEventListener('pointerup', up, true); document.removeEventListener('pointercancel', up, true); setTimeout(() => document.removeEventListener('click', eat, true), 400); };
+  document.addEventListener('click', eat, true);
+  document.addEventListener('pointerup', up, true); document.addEventListener('pointercancel', up, true);
+}
+
 function SettingsPage({ onBack, onHelp, onNavigate }: { onBack: () => void; onHelp: () => void; onNavigate: (k: MenuSheet) => void }) {
-  const holdT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const me = useMe();
   const saverNow = useEffectiveDataSaver();
   const [st, setSt] = useState<Settings | null>(null);
@@ -388,9 +396,10 @@ function SettingsPage({ onBack, onHelp, onNavigate }: { onBack: () => void; onHe
 
   return (
     <Page title="Settings & privacy" onBack={onBack} overlay={sheet}>
-      <Pressable onPressIn={() => { if (holdT.current) clearTimeout(holdT.current); holdT.current = setTimeout(() => { holdT.current = null; void isAdmin().then((a) => { if (a) onNavigate('admin' as MenuSheet); }); }, 3000); }}
-        onPressOut={() => { if (holdT.current) { clearTimeout(holdT.current); holdT.current = null; } }}
-        style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12 }, Platform.OS === 'web' ? ({ userSelect: 'none' } as object) : null]}>
+      {/* Hold for 2 s: opens the admin panel (administrators only, asked from the server). It has to be onLongPress: phone browsers
+          start their own long-press menu after half a second, which ends a press that only listens to press in / press out. */}
+      <Pressable delayLongPress={2000} onLongPress={() => void isAdmin().then((a) => { if (a) { skipRelease(); onNavigate('admin' as MenuSheet); } })}
+        style={[u.card, { flexDirection: 'row', alignItems: 'center', gap: 12 }, Platform.OS === 'web' ? ({ userSelect: 'none', WebkitTouchCallout: 'none' } as object) : null]}>
         <View style={s.av}><Icon name="user" size={20} color={O} /></View>
         <View style={{ flex: 1 }}><Text numberOfLines={1} style={u.rowT}>{handleOf(me?.username) || '…'}</Text><Text style={u.hint}>joined {me ? new Date((me as { created_at?: string }).created_at ?? Date.now()).toLocaleDateString() : ''}</Text></View>
       </Pressable>
