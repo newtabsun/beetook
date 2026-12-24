@@ -200,7 +200,7 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
         <Rail label={formatNum(gifts)} a11y="Gift" testID="gift-rail" onPress={() => { if (!requireSignIn()) return; if (mine) notify("You can't send a gift to yourself"); else setGiftOpen(true); }}><Icon name="giftRound" size={28} color="#FF2D55" fill="rgba(255,45,85,0.18)" /></Rail>
         <Rail label={formatNum(comments)} a11y="Comments" onPress={() => { if (requireSignIn()) setOpen(true); }}><Icon name="comment" size={28} fill="rgba(255,255,255,0.1)" /></Rail>
         <Rail label={formatNum(saves)} a11y="Save" onPress={() => void react('save')}><Icon name="bookmark" size={28} color={saved ? colors.primary : '#fff'} fill={saved ? colors.primary : 'none'} /></Rail>
-        <Rail label={formatNum(shares)} a11y="Share" onPress={() => { if (requireSignIn()) setShareOpen(true); }}><Icon name="share" size={28} strokeWidth={2.5} flip /></Rail>
+        <Rail label={formatNum(shares)} a11y="Share" onPress={() => { if (requireSignIn()) setShareOpen(true); }}><Icon name="share" size={30} strokeWidth={1.6} fill="#fff" /></Rail>
         {mine && <Pressable accessibilityLabel="Video options" testID="owner-options" onPress={() => setOwner(true)} style={s.moreBtn}><Icon name="more" size={20} /></Pressable>}
         <Pressable accessibilityLabel="Open sound" onPress={() => onSound(p)} style={s.disc}><Icon name="music" size={16} color={colors.primary} /></Pressable>
       </View>

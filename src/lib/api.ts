@@ -989,7 +989,7 @@ export async function postLiveEvent(roomId: string, kind: LiveEventKind, payload
   const me = await uid();
   must(await supabase.from(T.liveEvents).insert({ room_id: roomId, user_id: me, kind, payload: payload.slice(0, 2000) }));
 }
-export interface LiveSeat { room_id: string; idx: number; user_id: string | null; muted: boolean; cam_off: boolean; locked: boolean }
+export interface LiveSeat { room_id: string; idx: number; user_id: string | null; muted: boolean; cam_off: boolean; locked: boolean; mirror?: boolean }
 export interface LiveViewer { room_id: string; user_id: string; joined_at: string; last_seen: string; kicked: boolean }
 export interface LiveRoomState {
   allow_comments: boolean; allow_gifts: boolean; auto_accept: boolean; fs_split: boolean; paused: boolean;
@@ -1030,7 +1030,7 @@ export async function updateRoom(roomId: string, patch: Partial<LiveRoomState>) 
 export async function fetchSeats(roomId: string): Promise<LiveSeat[]> {
   return must(await supabase.from(T.liveSeats).select('*').eq('room_id', roomId).order('idx')) as LiveSeat[];
 }
-export async function patchSeat(roomId: string, idx: number, patch: Partial<Pick<LiveSeat, 'user_id' | 'muted' | 'cam_off' | 'locked'>>) {
+export async function patchSeat(roomId: string, idx: number, patch: Partial<Pick<LiveSeat, 'user_id' | 'muted' | 'cam_off' | 'locked' | 'mirror'>>) {
   must(await supabase.from(T.liveSeats).update(patch).eq('room_id', roomId).eq('idx', idx));
 }
 /** Host takes seat 0 and creates the 9 guest seats. */

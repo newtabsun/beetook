@@ -19,7 +19,7 @@ import { PostFlowScreen } from './src/features/post/PostFlowScreen';
 import { usePosts } from './src/features/post/usePosts';
 import { ProfileScreen } from './src/features/profile/ProfileScreen';
 import { colors } from './src/theme';
-import { InboxScreen } from './src/features/inbox/InboxScreen';
+import { InboxScreen, SharedView, sharedOf, type Shared } from './src/features/inbox/InboxScreen';
 import { WalletScreen } from './src/features/wallet/WalletScreen';
 import { PartnerScreen } from './src/features/partner/PartnerScreen';
 import AdminScreen from './src/features/admin/AdminScreen';
@@ -88,6 +88,7 @@ function Main({ userId }: { userId: string }) {
   const posts = usePosts();
   const session = useSession();
   const [liveRoom, setLiveRoom] = useState<LiveRoom | null>(null);
+  const [shared, setShared] = useState<Shared | null>(null);
   // Chapa sends the buyer back to /?wallet=chapa: open the Wallet so the payment is verified and the balance refreshed.
   useEffect(() => {
     if (Platform.OS === 'web' && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wallet') === 'chapa') setSub('wallet');
@@ -100,6 +101,8 @@ function Main({ userId }: { userId: string }) {
   // https://beetook.com/abebe (or /@abebe) opens that profile.
   useEffect(() => {
     const open = (url: string | null) => {
+      const link = sharedOf(url ?? ''); // a shared video, live or group
+      if (link) { setSub(null); setSound(null); setViewUser(null); setShared(link); return; }
       const name = usernameFromUrl(url);
       if (name) findUser(name).then((p) => { if (p) { setSub(null); setSound(null); setViewUser(p.id); } }).catch(() => undefined);
     };
@@ -119,7 +122,8 @@ function Main({ userId }: { userId: string }) {
 
   let body;
   const back = () => setSub(null);
-  if (liveRoom) body = <LiveRoomView room={liveRoom} onClose={() => setLiveRoom(null)} />;
+  if (shared) body = <SharedView item={shared} onClose={() => setShared(null)} onUser={(id) => { setShared(null); setViewUser(id); }} />;
+  else if (liveRoom) body = <LiveRoomView room={liveRoom} onClose={() => setLiveRoom(null)} />;
   else if (sound) body = <SoundScreen post={sound} onBack={() => setSound(null)} onUser={(id) => { setSound(null); setViewUser(id); }} onUse={(x) => { setUseSound(x); setSound(null); setCreateOpen(true); }} onDuet={startDuet} />;
   else if (viewUser) body = <UserProfileScreen userId={viewUser} onBack={() => setViewUser(null)} onUser={setViewUser} onMessage={(peer) => { setViewUser(null); setSound(null); setSub(null); setChatPeer(peer); setTab('inbox'); }} />;
   else if (sub === 'wallet') body = <WalletScreen onBack={back} />;
@@ -150,7 +154,7 @@ function Main({ userId }: { userId: string }) {
         <IncomingGameInvites userId={userId || null} />
         <GiftFxHost />
       </View>
-      {!kbOpen && !liveRoom && !notesOpen && !sub && !viewUser && !sound && !groupFull && !(tab === 'live' && liveFull) && (
+      {!kbOpen && !shared && !liveRoom && !notesOpen && !sub && !viewUser && !sound && !groupFull && !(tab === 'live' && liveFull) && (
         <BottomNav tab={tab} onTab={(t) => { if (t === 'post') { setDuetSrc(null); setCaptured(null); return setCreateOpen(true); } if (t === 'live') setLiveCreate(0); setCaptured(null); setChatReturn(null); setTab(t); }} />
       )}
       {createOpen && (

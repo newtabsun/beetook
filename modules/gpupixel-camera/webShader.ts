@@ -11,7 +11,7 @@ const HEAD = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\n
 const FS_COPY = `${HEAD}uniform sampler2D t;void main(){gl_FragColor=vec4(texture2D(t,uv).rgb,1.);}`;
 export const FS_BLUR = `${HEAD}uniform sampler2D t;uniform vec2 d;
 void main(){vec3 c=texture2D(t,uv).rgb;vec3 sum=c;float ws=1.0;
-float r=55.0*mix(3.2,1.0,smoothstep(0.1,0.55,dot(c,vec3(0.333))));
+float r=34.0*mix(3.0,1.0,smoothstep(0.1,0.55,dot(c,vec3(0.333))));
 for(int i=1;i<=5;i++){float x=float(i);float g=exp(-x*x/14.0);
 vec3 a=texture2D(t,uv+d*x).rgb;vec3 e=a-c;float w=g*exp(-dot(e,e)*r);sum+=a*w;ws+=w;
 a=texture2D(t,uv-d*x).rgb;e=a-c;w=g*exp(-dot(e,e)*r);sum+=a*w;ws+=w;}
@@ -20,7 +20,7 @@ export const BEAUTY_BODY = `
 float skinOf(vec3 b){float s=b.r+b.g+b.b+0.001;float r=b.r/s;float g=b.g/s;
 return smoothstep(0.345,0.385,r)*(1.0-smoothstep(0.54,0.62,r))*smoothstep(0.21,0.26,g)*(1.0-smoothstep(0.36,0.39,g))*smoothstep(0.12,0.3,s);}
 vec3 beauty(vec3 c,vec3 b,float sm,float wh){float k=skinOf(b);vec3 hp=c-b;
-vec3 skin=b+hp*(1.0-0.76*sm);vec3 rest=c+hp*0.35*max(sm,wh);
+vec3 skin=b+hp*(1.0-0.9*sm);vec3 rest=c+hp*0.35*max(sm,wh);
 vec3 o=clamp(mix(rest,skin,k),0.0,1.0);
 float y=dot(o,vec3(0.299,0.587,0.114));float q=1.0+2.6*wh;
 float ny=wh>0.001?log(1.0+y*(q-1.0))/log(q):y;
@@ -37,7 +37,7 @@ export class BeautyPipeline {
   private sw = 0; private sh = 0;
 
   /** Throws when the browser cannot compile or run the filter (the caller then shows the normal camera). */
-  constructor(private gl: WebGLRenderingContext) {
+  constructor(private gl: WebGLRenderingContext | WebGL2RenderingContext) {
     this.copy = this.prog(FS_COPY, ['t', 'f']); this.blur = this.prog(FS_BLUR, ['t', 'd', 'f']); this.out = this.prog(FS_OUT, ['t', 'u', 'sm', 'wh', 'f']);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -69,7 +69,7 @@ export class BeautyPipeline {
   }
 
   /** `short`: working size of the blur (short side in px); smaller = cheaper on weak devices. */
-  draw(source: TexImageSource, w: number, h: number, lv: BeautyLevels, mirror: boolean, short = 360) {
+  draw(source: TexImageSource, w: number, h: number, lv: BeautyLevels, mirror: boolean, short = 360, rounds = 2) {
     const { gl } = this;
     const k = Math.min(1, short / Math.min(w, h));
     const sw = Math.max(2, Math.round(w * k)); const sh = Math.max(2, Math.round(h * k));
@@ -84,10 +84,14 @@ export class BeautyPipeline {
     gl.bindTexture(gl.TEXTURE_2D, this.src); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source);
     if (lv.smoothing <= 0 && lv.whitening <= 0) { gl.useProgram(this.copy.p); this.quad(this.copy, null, w, h, mirror ? 1 : 0, 1); return; }
     gl.useProgram(this.copy.p); this.quad(this.copy, this.a.f, sw, sh);
-    const step = (Math.min(sw, sh) / 360) * 1.7;
+    const step = (Math.min(sw, sh) / 360) * 1.9;
     gl.useProgram(this.blur.p);
-    gl.bindTexture(gl.TEXTURE_2D, this.a.t); gl.uniform2f(this.blur.u.d, step / sw, 0); this.quad(this.blur, this.b.f, sw, sh);
-    gl.bindTexture(gl.TEXTURE_2D, this.b.t); gl.uniform2f(this.blur.u.d, 0, step / sh); this.quad(this.blur, this.a.f, sw, sh);
+    // The second round (finer steps) evens out what the first one left: soft skin without a plastic edge.
+    for (let i = 0; i < (lv.smoothing > 0 ? rounds : 0); i++) {
+      const d = i ? step * 0.6 : step;
+      gl.bindTexture(gl.TEXTURE_2D, this.a.t); gl.uniform2f(this.blur.u.d, d / sw, 0); this.quad(this.blur, this.b.f, sw, sh);
+      gl.bindTexture(gl.TEXTURE_2D, this.b.t); gl.uniform2f(this.blur.u.d, 0, d / sh); this.quad(this.blur, this.a.f, sw, sh);
+    }
     gl.useProgram(this.out.p);
     gl.uniform1i(this.out.u.t, 0); gl.uniform1i(this.out.u.u, 1);
     gl.uniform1f(this.out.u.sm, lv.smoothing); gl.uniform1f(this.out.u.wh, lv.whitening);

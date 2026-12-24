@@ -27,11 +27,14 @@ import { loadFollowing, useFollowingIds } from '../../lib/follows';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
 import { colors } from '../../theme';
+import * as Clipboard from 'expo-clipboard';
 import { ConnectionQuality } from 'livekit-client';
 import { setRaceSpeech } from '../games/raceAudioConfig';
 import { BuzzLayer, BuzzSheet } from './Buzz';
 import { LayoutPicker, cellStyle, layoutDef, type LayoutKey } from './layouts';
 import { PkStage } from '../games/PkBattle';
+import { setMirror, useMirror, useRoomMirror } from '../../lib/mirror';
+import { LiveChat } from './LiveChat';
 import { ReportSheet } from '../../components/ReportSheet';
 import { BeautyPanel } from '../../components/BeautyPanel';
 import { useKeyboardPad } from '../../components/KeyboardInset';
@@ -482,11 +485,27 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const peer = usePeerVideo(room.id, !!me && (isHost || !!gate?.paid) && !summary && (roomGame?.status === 'active' || (roomGame?.status === 'finished' && roomGame.game === 'pk')));
   const lkVideoOf = lk.videoOf; const peerVideoOf = peer.videoOf;
   const videoOf = useCallback((uid: string) => lkVideoOf(uid) ?? peerVideoOf(uid), [lkVideoOf, peerVideoOf]);
+  // Own view = viewers' view: my phone decides (front camera + my setting) and writes it on my seat, everybody else reads it.
+  const mirrorPref = useMirror();
+  const myMirror = lk.facing === 'user' && mirrorPref;
+  const otherRoom = inGame && roomGame ? (roomGame.host_room === room.id ? roomGame.opp_room : roomGame.host_room) : null;
+  const otherMirror = useRoomMirror(otherRoom);
+  const mirrorOf = useCallback((uid: string) => (uid === me ? myMirror : seats.find((q) => q.user_id === uid)?.mirror ?? (otherRoom ? otherMirror : false)), [me, myMirror, seats, otherRoom, otherMirror]);
+  const seatMirror = onSeat ? !!seats[mySeat].mirror : null;
+  const mirrorTry = useRef('');
+  useEffect(() => {
+    if (!onSeat || mode !== 'video' || seatMirror === myMirror) return;
+    const key = `${seats[mySeat].idx}:${myMirror}`;
+    if (mirrorTry.current === key) return; // one try per change
+    mirrorTry.current = key;
+    void patchSeat(room.id, seats[mySeat].idx, { mirror: myMirror }).catch(() => undefined);
+  }, [onSeat, mode, seatMirror, myMirror, mySeat]); // eslint-disable-line react-hooks/exhaustive-deps
   // The two game cards behave exactly like seats: same seat rows (mic / camera state), same LiveKit tracks, same seat sheet.
   const tileCtl = useMemo<TileCtl>(() => ({
     info: (uid) => { const x = seats.find((q) => q.user_id === uid); return x ? { muted: x.muted, camOff: x.cam_off, speaking: speakingIds.has(uid) } : undefined; },
     press: (uid) => { const x = seats.find((q) => q.user_id === uid); if (x) setSheet({ kind: 'seat', index: x.idx }); },
-  }), [seats, speakingIds]);
+    mirror: mirrorOf,
+  }), [seats, speakingIds, mirrorOf]);
   const poor = lk.quality === ConnectionQuality.Poor || lk.quality === ConnectionQuality.Lost;
   const [weak, setWeak] = useState(false); // only a weakness that lasts is worth a word
   useEffect(() => { const t = setTimeout(() => setWeak(poor), poor ? 5000 : 1500); return () => clearTimeout(t); }, [poor]);
@@ -646,6 +665,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     if (Date.now() - a.t > 350 || Math.hypot(pageX - a.x, pageY - a.y) > 10) return;
     rootRef.current?.measureInWindow((rx, ry) => like(pageX - rx, pageY - ry));
   };
+  const renderChat = useCallback((m: LiveEvent) => <ChatRow m={m} p={people[m.user_id]} mine={m.user_id === me} />, [people, me]);
   const doGift = (target: string, gid: string, idx: number) => {
     if (target === me) return notify("You can't send a gift to yourself");
     sendGift(target, gid, giftQty, room.id).then((r) => {
@@ -766,7 +786,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         style={[s.seat, { overflow: 'hidden' }, o.tall ? { flex: 1 } : { aspectRatio: 1 }, x.user_id ? s.seatOn : s.seatEmpty, moveFrom === idx && { borderColor: '#34D399', borderWidth: 2 }]}>
         {x.user_id ? (
           <>
-            {mode === 'video' && !x.cam_off ? <LiveVideo track={videoOf(x.user_id)} mirror={isMe && lk.facing === 'user'} /> : null}
+            {mode === 'video' && !x.cam_off ? <LiveVideo track={videoOf(x.user_id)} mirror={mirrorOf(x.user_id)} /> : null}
             <View style={[s.pill, { position: 'absolute', left: 4, top: 4, flexDirection: 'row', gap: 2 }]}><Icon name="users" size={9} color={OR} /><Text style={s.pillT}>{followed.includes(x.user_id) ? 1 : 0}</Text></View>
             <View testID={`seat-gifts-${idx}`} style={[s.pill, o.tiny && { display: 'none' }, { position: 'absolute', right: 4, top: idx === 0 ? 20 : 4, zIndex: 5 }]}><Text style={[s.pillT, { color: '#FFD700' }]}>🎁 {formatNum(received[x.user_id] ?? 0)}</Text></View>
             {idx === 0 && <View style={s.hostTag}><Text style={s.hostTagT}>HOST</Text></View>}
@@ -856,7 +876,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       <BottomSheet onClose={close}>
         {!!me && <Item icon="trending" label="Buzz · bring viewers from other lives" onPress={() => { close(); setBuzzOpen(true); }} />}
         <Item icon="pin" label="Pin live to top" onPress={() => setSheet({ kind: 'pin' })} />
-        <Item icon="send" label="Share live" onPress={() => { close(); openShare(); }} />
+        <Item icon="share" label="Share live" onPress={() => { close(); openShare(); }} />
         {!isHost && !!me && <Item icon="flag" danger label="Report live" onPress={() => { close(); setReporting(true); }} />}
         {isHost && <Item icon="settings" label="Live settings" onPress={() => { close(); setPanel('settings'); }} />}
         {isHost
@@ -882,6 +902,8 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         {header}
         <Item icon={micOn ? 'micOff' : 'mic'} label={micOn ? 'Mute my mic' : 'Unmute my mic'} onPress={() => { setMyMic(!micOn); close(); }} />
         {mode === 'video' && <Item icon={camOn ? 'videoOff' : 'video'} label={camOn ? 'Turn camera off' : 'Turn camera on'} onPress={() => { setMyCam(!camOn); close(); }} />}
+        {mode === 'video' && camOn && <Item icon="rotateR" label="Flip camera" onPress={() => { void lk.flipCamera(); close(); }} />}
+        {mode === 'video' && camOn && lk.facing === 'user' && <Item icon="columns" label={mirrorPref ? 'Turn mirror view off' : 'Turn mirror view on'} onPress={() => { setMirror(!mirrorPref); close(); }} />}
         {!isHost && <Item icon="arrowDown" label="Leave seat" onPress={leaveSeat} />}
         {isHost
           ? <Item icon="logout" danger label="End live" onPress={() => confirm('End this live?', 'Everyone in the room will be disconnected.', 'End live', () => void endLive())} />
@@ -918,6 +940,13 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     );
   };
 
+  const liveLink = `https://www.beetook.com/live/${room.id}`;
+  const sharePicked = () => {
+    const n = picked.length;
+    const body = `${hostName} is live${room.title ? `: ${room.title}` : ''}\n${liveLink}${room.cover_url ? `\n${room.cover_url}` : ''}`;
+    void run(Promise.all([...picked.map((u) => sendDirectMessage(u, body)), postLiveEvent(room.id, 'share', '')]), `Shared with ${n} friend${n === 1 ? '' : 's'}`);
+    setPicked([]); setPanel(null);
+  };
   const openShare = () => { setPanel('share'); void fetchFriends().then(setFriends).catch(() => setFriends([])); };
 
   if (summary && !isHost) return <LiveEndedView hostP={host} hostName={hostName} others={others} onPick={onPick} onClose={onClose} onSwipe={onSwipe} />;
@@ -978,7 +1007,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
           <Image source={bgSource(bgKey)} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />
         </View>
       )}
-      {mode === 'video' && !seated && !inGame && videoOf(room.host_id) ? <LiveVideo track={videoOf(room.host_id)} mirror={isHost && lk.facing === 'user'} />
+      {mode === 'video' && !seated && !inGame && videoOf(room.host_id) ? <LiveVideo track={videoOf(room.host_id)} mirror={mirrorOf(room.host_id)} />
         : room.cover_url && mode === 'video' && !seated && !isHost ? <Image source={{ uri: room.cover_url }} style={StyleSheet.absoluteFill} /> : null}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]} />
       <Pressable testID="like-layer" style={StyleSheet.absoluteFill} onPress={tapLike} />
@@ -1060,7 +1089,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       {inGame && roomGame && (
         <VideoOfContext.Provider value={videoOf}>
           <TileCtlContext.Provider value={tileCtl}>
-            {roomGame.game === 'pk' ? <PkStage key={roomGame.id} game={roomGame} me={me} onDone={dismissGame} onForfeitRef={forfeitRef} onGift={giftsOn ? () => setPanel('gift') : undefined} />
+            {roomGame.game === 'pk' ? <PkStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} onGift={giftsOn ? () => setPanel('gift') : undefined} />
               : <LiveGameStage key={roomGame.id} game={roomGame} me={me} bg={bgKey} onDone={dismissGame} onForfeitRef={forfeitRef} />}
           </TileCtlContext.Provider>
         </VideoOfContext.Provider>
@@ -1081,9 +1110,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       <View style={{ flex: 1 }} pointerEvents="box-none" />
       {/* chat feed */}
       {comments ? (
-        <FlatList testID="live-chat" style={s.chat} onTouchStart={chatDown} onTouchEnd={chatUp} data={messages} inverted keyExtractor={(m) => String(m.id)} showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingTop: 8 }} initialNumToRender={12} windowSize={5}
-          renderItem={({ item }) => <ChatRow m={item} p={people[item.user_id]} mine={item.user_id === me} />} />
+        <LiveChat messages={messages} render={renderChat} onDown={chatDown} onUp={chatUp} />
       ) : <View style={s.chat}><Text style={s.rowS}>Comments are turned off.</Text></View>}
 
       {giftBanner && <View testID="gift-banner" style={{ position: 'absolute', top: 90, alignSelf: 'center', backgroundColor: 'rgba(255,165,0,0.9)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6, zIndex: 50 }}><Text style={{ color: '#000', fontWeight: '800', fontSize: 12 }}>{giftBanner}</Text></View>}
@@ -1153,6 +1180,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
                     <Text style={s.togT}>Flip camera · {lk.facing === 'user' ? 'front' : 'back'}</Text><Icon name="rotateR" size={16} color="rgba(255,255,255,0.6)" />
                   </Pressable>
                 )}
+                {mode === 'video' && lk.facing === 'user' && <Toggle label="Mirror my camera" on={mirrorPref} onPress={() => setMirror(!mirrorPref)} />}
                 <Pressable onPress={() => void run(Promise.all(seats.filter((q) => q.idx > 0 && q.user_id).map((q) => patchSeat(room.id, q.idx, { muted: true }))), 'All guests muted')} style={s.tog}>
                   <Text style={s.togT}>Mute all guests</Text><Icon name="micOff" size={16} color="rgba(255,255,255,0.6)" />
                 </Pressable>
@@ -1185,19 +1213,20 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
                     );
                   })}
                 </ScrollView>
-                <Pressable disabled={!picked.length} onPress={() => {
-                  const n = picked.length;
-                  const link = `https://beetook.app/live/${room.id}`;
-                  const head = `${hostName} is live${room.title ? `: ${room.title}` : ''}`;
-                  const body = `${head}\n${link}${room.cover_url ? `\n${room.cover_url}` : ''}`;
-                  void run(Promise.all([...picked.map((u) => sendDirectMessage(u, body)), ...picked.map((u) => postLiveEvent(room.id, 'share', u))]), `Live shared with ${n} friend(s)`);
-                  setPicked([]); setPanel(null);
-                }} style={[s.btn, { flex: 0, height: 40, backgroundColor: OR, opacity: picked.length ? 1 : 0.4 }]}>
-                  <Text style={[s.btnW, { color: '#000' }]}>Send {picked.length ? `(${picked.length})` : ''}</Text>
-                </Pressable>
               </View>
             )}
           </ScrollView>
+          {/* Outside the scroll area, so the buttons are always on the screen. */}
+          {panel === 'share' && (
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }} testID="share-actions">
+              <Pressable accessibilityLabel="Copy live link" onPress={() => { void Clipboard.setStringAsync(liveLink).then(() => notify('Link copied')); void run(postLiveEvent(room.id, 'share', '')); }} style={[s.shareBtn, { backgroundColor: 'rgba(255,255,255,0.12)' }]}>
+                <Icon name="link" size={16} /><Text style={s.btnW}>Copy link</Text>
+              </Pressable>
+              <Pressable accessibilityLabel="Share with selected friends" disabled={!picked.length} onPress={sharePicked} style={[s.shareBtn, { backgroundColor: OR, opacity: picked.length ? 1 : 0.45 }]}>
+                <Icon name="share" size={17} color="#000" fill="#000" /><Text style={[s.btnW, { color: '#000' }]}>{picked.length ? `Share (${picked.length})` : 'Share'}</Text>
+              </Pressable>
+            </View>
+          )}
         </View>
       )}
 
@@ -1217,7 +1246,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
           {giftsOn && !isHost && <Action icon="gift" label="Gift box" active={panel === 'gift'} onPress={() => setPanel(panel === 'gift' ? null : 'gift')} />}
           <Action icon="userPlus" label={isHost ? 'Seat requests' : 'Join a seat'} badge={isHost ? requests.length : undefined} active={panel === 'guest'} onPress={() => setPanel(panel === 'guest' ? null : 'guest')} />
           {isHost && <Action icon="gamepad" label="Live games" active={panel === 'game'} onPress={() => setPanel(panel === 'game' ? null : 'game')} />}
-          {!isHost && <Action icon="send" label="Share live" active={panel === 'share'} onPress={() => (panel === 'share' ? setPanel(null) : openShare())} />}
+          {!isHost && <Action icon="share" label="Share live" active={panel === 'share'} onPress={() => (panel === 'share' ? setPanel(null) : openShare())} />}
           {!isHost && <Action glyph="P" label="Partner" active={partnerOpen} onPress={() => setPartnerOpen(true)} />}
           {isHost ? <Action icon="more" label="More" onPress={() => setSheet({ kind: 'more' })} /> : <Action icon="more" label="More" onPress={() => setSheet({ kind: 'more' })} />}
         </View>)}
@@ -1300,9 +1329,9 @@ const s = StyleSheet.create({
   stickerT: { color: '#000', fontWeight: '900' },
   pause: { ...StyleSheet.absoluteFill, zIndex: 16, backgroundColor: 'rgba(0,0,0,0.9)', alignItems: 'center', justifyContent: 'center' },
   chat: { maxHeight: 250, paddingHorizontal: 12, flexGrow: 0, flexShrink: 1 },
-  chatName: { borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.15)', paddingHorizontal: 8, paddingVertical: 2 },
+  chatName: { borderRadius: 99, backgroundColor: 'rgba(0,0,0,0.38)', paddingHorizontal: 8, paddingVertical: 2 },
   chatNameT: { color: '#fff', fontSize: 10, fontWeight: '800' },
-  chatT: { color: 'rgba(255,255,255,0.9)', fontSize: 12 },
+  chatT: { color: '#fff', fontSize: 12, textShadowColor: 'rgba(0,0,0,0.75)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
   panel: { flexShrink: 1, minHeight: 120, marginHorizontal: 12, marginBottom: 8, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)', backgroundColor: 'rgba(0,0,0,0.8)', padding: 12, zIndex: 20 },
   panelH: { color: 'rgba(255,255,255,0.6)', fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
   bottom: { paddingHorizontal: 12, paddingTop: 4, zIndex: 20 },
@@ -1319,6 +1348,7 @@ const s = StyleSheet.create({
   itemT: { color: '#fff', fontSize: 14, fontWeight: '800' },
   h: { color: '#fff', fontSize: 16, fontWeight: '900' },
   muted: { color: 'rgba(255,255,255,0.6)', fontSize: 13, marginTop: 4 },
+  shareBtn: { flex: 1, height: 44, borderRadius: 22, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
   btn: { flex: 1, height: 44, borderRadius: 99, alignItems: 'center', justifyContent: 'center' },
   btnW: { color: '#fff', fontWeight: '900', fontSize: 13 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, paddingVertical: 8, borderRadius: 16 },

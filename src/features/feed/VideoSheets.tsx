@@ -11,7 +11,7 @@ import { Icon, type IconName } from '../../components/Icons';
 import { Sheet } from '../social/Sheets';
 
 const O = '#FFA500';
-export const shareUrlOf = (p: Pick<Post, 'id'>) => `https://beetook.app/v/${p.id}`;
+export const shareUrlOf = (p: Pick<Post, 'id'>) => `https://www.beetook.com/v/${p.id}`;
 
 const SOCIAL: { name: string; bg: string; icon: IconName; href: (u: string) => string }[] = [
   { name: 'Telegram', bg: '#229ED9', icon: 'send', href: (u) => `https://t.me/share/url?url=${encodeURIComponent(u)}` },

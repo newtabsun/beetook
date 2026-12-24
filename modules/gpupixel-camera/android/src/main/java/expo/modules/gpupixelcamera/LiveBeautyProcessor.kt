@@ -65,7 +65,7 @@ class LiveBeautyProcessor : VideoFrameProcessor {
     g.load(input)
     val blurred = quality < SHORT.size && sm > 0.01f
     val short = SHORT[min(quality, SHORT.size - 1)]
-    g.draw(slot, w, h, if (blurred) sm else 0f, wh, short)
+    g.draw(slot, w, h, if (blurred) sm else 0f, wh, short, if (quality == 0) 2 else 1)
     val err = GLES20.glGetError()
     if (err != GLES20.GL_NO_ERROR) throw IllegalStateException("gl $err")
     // The encoder and the screen read this texture from other threads: the drawing must be complete before it is handed over.
@@ -190,7 +190,7 @@ class LiveBeautyProcessor : VideoFrameProcessor {
       GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
-    fun draw(slot: Slot, w: Int, h: Int, sm: Float, wh: Float, short: Int) {
+    fun draw(slot: Slot, w: Int, h: Int, sm: Float, wh: Float, short: Int, rounds: Int) {
       while (GLES20.glGetError() != GLES20.GL_NO_ERROR) { /* somebody else's old error is not ours */ }
       if (slot.w != w || slot.h != h) { size(slot.tex, w, h); slot.w = w; slot.h = h }
       val k = min(1f, short.toFloat() / min(w, h))
@@ -206,12 +206,16 @@ class LiveBeautyProcessor : VideoFrameProcessor {
       GLES20.glUseProgram(s.id); source(s); quad(a, sw, sh)
       GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
       if (sm > 0f) {
-        val step = min(sw, sh) / 360f * 1.7f
+        val step = min(sw, sh) / 360f * 1.9f
         GLES20.glUseProgram(blur.id)
         GLES20.glUniformMatrix4fv(blur.u("m"), 1, false, IDENTITY, 0)
         GLES20.glUniform1i(blur.u("t"), 0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, a); GLES20.glUniform2f(blur.u("d"), step / sw, 0f); quad(b, sw, sh)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, b); GLES20.glUniform2f(blur.u("d"), 0f, step / sh); quad(a, sw, sh)
+        // The second round (finer steps) evens out what the first one left: soft skin without a plastic edge.
+        for (i in 0 until rounds) {
+          val d = if (i == 0) step else step * 0.6f
+          GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, a); GLES20.glUniform2f(blur.u("d"), d / sw, 0f); quad(b, sw, sh)
+          GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, b); GLES20.glUniform2f(blur.u("d"), 0f, d / sh); quad(a, sw, sh)
+        }
       }
       val o = out.getOrPut(kind) {
         Prog(VS, head(kind) + "uniform sampler2D u;uniform float sm;uniform float wh;" + BODY + "void main(){gl_FragColor=vec4(beauty(src(),texture2D(u,q).rgb,sm,wh),1.);}")
@@ -281,7 +285,7 @@ class LiveBeautyProcessor : VideoFrameProcessor {
 
     private const val FS_BLUR = PREC + """uniform sampler2D t;uniform vec2 d;
 void main(){vec3 c=texture2D(t,uv).rgb;vec3 sum=c;float ws=1.0;
-float r=55.0*mix(3.2,1.0,smoothstep(0.1,0.55,dot(c,vec3(0.333))));
+float r=34.0*mix(3.0,1.0,smoothstep(0.1,0.55,dot(c,vec3(0.333))));
 for(int i=1;i<=5;i++){float x=float(i);float g=exp(-x*x/14.0);
 vec3 a=texture2D(t,uv+d*x).rgb;vec3 e=a-c;float w=g*exp(-dot(e,e)*r);sum+=a*w;ws+=w;
 a=texture2D(t,uv-d*x).rgb;e=a-c;w=g*exp(-dot(e,e)*r);sum+=a*w;ws+=w;}
@@ -290,7 +294,7 @@ gl_FragColor=vec4(sum/ws,1.);}"""
     private const val BODY = """float skinOf(vec3 b){float s=b.r+b.g+b.b+0.001;float r=b.r/s;float g=b.g/s;
 return smoothstep(0.345,0.385,r)*(1.0-smoothstep(0.54,0.62,r))*smoothstep(0.21,0.26,g)*(1.0-smoothstep(0.36,0.39,g))*smoothstep(0.12,0.3,s);}
 vec3 beauty(vec3 c,vec3 b,float sm,float wh){float k=skinOf(b);vec3 hp=c-b;
-vec3 skin=b+hp*(1.0-0.76*sm);vec3 rest=c+hp*0.35*max(sm,wh);
+vec3 skin=b+hp*(1.0-0.9*sm);vec3 rest=c+hp*0.35*max(sm,wh);
 vec3 o=clamp(mix(rest,skin,k),0.0,1.0);
 float y=dot(o,vec3(0.299,0.587,0.114));float q=1.0+2.6*wh;
 float ny=wh>0.001?log(1.0+y*(q-1.0))/log(q):y;

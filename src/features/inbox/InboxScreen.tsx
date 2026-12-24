@@ -37,14 +37,14 @@ import { LiveRoomView } from '../live/LiveRoom';
 
 type Peer = Conversation['peer'];
 type Tab = 'messages' | 'groups' | 'activity' | 'market';
-type Shared = { kind: 'video' | 'live' | 'group'; id: string };
+export type Shared = { kind: 'video' | 'live' | 'group'; id: string };
 const TABS: [Tab, string][] = [['messages', 'Messages'], ['groups', 'Groups'], ['activity', 'Alerts'], ['market', 'Market']];
 const ago = (iso: string) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 };
-const LINK = /https?:\/\/(?:www\.)?beetook\.app\/(v|live|group)\/([\w-]+)/i;
-function sharedOf(body: string): Shared | null {
+const LINK = /https?:\/\/(?:www\.)?beetook\.(?:app|com)\/(v|live|group)\/([\w-]+)/i;
+export function sharedOf(body: string): Shared | null {
   const m = LINK.exec(body ?? '');
   if (!m) return null;
   return { kind: m[1].toLowerCase() === 'v' ? 'video' : (m[1].toLowerCase() as 'live' | 'group'), id: m[2] };

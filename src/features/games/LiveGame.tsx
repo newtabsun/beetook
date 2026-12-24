@@ -141,7 +141,7 @@ export function GameInviteSheet({ game, roomId, me, onClose }: { game: string; r
             <Text style={st.label}>Duration</Text>
             <View style={st.chips}>{(pk ? PK_DURATIONS : DURATIONS).map((d) => <Pressable key={d} onPress={() => { setDur(d); setCustomDur(''); }} style={[st.chip, !customDur && dur === d && st.chipOn]}><Text style={[st.chipT, !customDur && dur === d && { color: '#000' }]}>{d} min</Text></Pressable>)}
               <TextInput value={customDur} onChangeText={(t) => setCustomDur(t.replace(/\D/g, '').slice(0, 2))} placeholder="1–60 min" keyboardType="number-pad" placeholderTextColor="rgba(255,255,255,0.4)" style={[st.chip, st.chipIn, !!customDur && st.chipOn]} /></View>
-            {pk && <Text style={[st.sub, { marginTop: 10 }]}>Gifts to you = points, your viewers can also cheer for free, and the last 30 seconds count double. No stake: nobody wins or loses coins. Seat guests go back to the audience while you battle.</Text>}
+            {pk && <Text style={[st.sub, { marginTop: 10 }]}>Gifts and free cheers = points · last 30 s count ×2</Text>}
             {badDur && <Text style={st.warn}>Duration must be 1 to 60 minutes</Text>}
             <Pressable disabled={!pick || badDur || busy} onPress={send} style={[st.btn, { backgroundColor: OR, marginTop: 12, opacity: !pick || badDur || busy ? 0.4 : 1 }]}>
               {busy ? <ActivityIndicator color="#000" /> : <Text style={[st.btnT, { color: '#000' }]}>{pick ? `Challenge ${nameOf(pick)}` : 'Pick a player'}</Text>}
@@ -426,7 +426,7 @@ const Tile = memo(function Tile({ p, uid, me, color, lead }: { p?: MiniProfile; 
   const showVideo = !!track && !info?.camOff;
   return (
     <Pressable accessibilityLabel={`${nameOf(p)} seat`} onPress={() => ctl.press(uid)} style={[st.tile, { borderColor: info?.speaking && !info.muted ? '#34D399' : color }]}>
-      {showVideo ? <LiveVideo track={track} mirror={uid === me} />
+      {showVideo ? <LiveVideo track={track} mirror={ctl.mirror(uid)} />
         : p?.avatar_url ? <Image source={{ uri: p.avatar_url }} style={StyleSheet.absoluteFill} resizeMode="cover" />
         : <View style={[StyleSheet.absoluteFill, st.tileEmpty]}><Text style={st.tileInit}>{nameOf(p).slice(0, 1).toUpperCase()}</Text></View>}
       {info?.muted && <View style={st.tileMute}><Icon name="micOff" size={10} /></View>}

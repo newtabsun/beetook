@@ -35,6 +35,7 @@ interface Opts {
 }
 
 const IS_WEB = Platform.OS === 'web';
+const PHONE_WEB = IS_WEB && typeof navigator !== 'undefined' && /Android|Mobi/i.test(navigator.userAgent);
 /** A viewer asks the server to close the live when the host has been gone this long (the server double-checks). */
 const HOST_GRACE_MS = 45_000;
 /** Lost connection: how long to wait before each automatic new join. After the last one the user gets "Try again". */
@@ -58,7 +59,7 @@ const beautyIsOn = (l: BeautyLevels) => l.smoothing > 0 || l.whitening > 0;
 const ROOM_OPTS = {
   adaptiveStream: true, dynacast: true, stopLocalTrackOnUnpublish: true,
   audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-  videoCaptureDefaults: { resolution: (IS_WEB ? VideoPresets.h720 : VideoPresets.h540).resolution, facingMode: 'user' as const },
+  videoCaptureDefaults: { resolution: (IS_WEB && !PHONE_WEB ? VideoPresets.h720 : VideoPresets.h540).resolution, facingMode: 'user' as const },
   publishDefaults: {
     dtx: true, red: true, simulcast: true, audioPreset: { maxBitrate: 32_000, priority: 'high' as const },
     videoEncoding: { maxBitrate: 1_100_000, maxFramerate: 24, priority: 'low' as const },

@@ -12,8 +12,11 @@ import { friendlyError } from '../../lib/errors';
 import { notify } from '../../lib/notify';
 import { serverNow } from '../../lib/serverClock';
 import { formatCoins } from '../../lib/wallet';
+import { bgSource } from '../live/liveBackgrounds';
 import { LiveVideo, useTileCtl, useVideoOf } from '../live/LiveVideo';
 
+/** Used when the room has no background picture of its own: a battle is never shown on black. */
+const PK_BG = 'bg4';
 const PINK = '#FF2D6F';
 const BLUE = '#2D8CFF';
 const SIDE = [PINK, BLUE] as const;
@@ -51,7 +54,7 @@ function Side({ side, uid, me, p, badge, streak, top, people, onCheer }: {
           const { locationX: x, locationY: y } = e.nativeEvent;
           setPops((l) => [...l.slice(-8), { id: Date.now() + Math.random(), x, y }]); onCheer();
         }}>
-        {video ? <LiveVideo track={track} mirror={uid === me} />
+        {video ? <LiveVideo track={track} mirror={ctl.mirror(uid)} />
           : p?.avatar_url ? <><Image source={{ uri: p.avatar_url }} style={StyleSheet.absoluteFill} blurRadius={18} /><View pointerEvents="none" style={s.avatar}><VipAvatar userId={uid} uri={p.avatar_url} name={nameOf(p)} size={84} /></View></>
           : <View pointerEvents="none" style={s.avatar}><VipAvatar userId={uid} uri={null} name={nameOf(p)} size={84} /></View>}
         <View style={[s.who, side === 0 ? { left: 6 } : { right: 6 }]}>
@@ -80,8 +83,8 @@ function Side({ side, uid, me, p, badge, streak, top, people, onCheer }: {
   );
 }
 
-export const PkStage = memo(function PkStage({ game, me, onDone, onForfeitRef, onGift }: {
-  game: GameSession; me: string; onDone: () => void; onForfeitRef?: { current: (() => void) | null }; onGift?: () => void;
+export const PkStage = memo(function PkStage({ game, me, bg, onDone, onForfeitRef, onGift }: {
+  game: GameSession; me: string; bg?: string | null; onDone: () => void; onForfeitRef?: { current: (() => void) | null }; onGift?: () => void;
 }) {
   const { game: live } = useGameSession(game.id);
   const g = live ?? game;
@@ -177,7 +180,10 @@ export const PkStage = memo(function PkStage({ game, me, onDone, onForfeitRef, o
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" testID="pk-stage">
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#0B0714' }]} />
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <Image source={bgSource(bg) ?? bgSource(PK_BG)!} style={{ width: '100%', height: '100%' }} resizeMode="cover" fadeDuration={0} />
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.25)' }]} />
+      </View>
       <View style={s.stage} pointerEvents="box-none">
         <View style={s.bar} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
           <Animated.View style={[s.pink, { width: w, transform: [{ translateX: seam.interpolate({ inputRange: [0, 1], outputRange: [-w, 0] }) }] }]} />
@@ -207,7 +213,7 @@ export const PkStage = memo(function PkStage({ game, me, onDone, onForfeitRef, o
                 </View>
               )}
             </>
-          ) : player ? <Text style={s.info}>Gifts to you count as points. Just for fun: no coins are won or lost.</Text>
+          ) : player ? <Text style={s.info}>Gifts to you = points · no coins at stake</Text>
             : (
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
                 <Text style={[s.info, { flexShrink: 1 }]}>Tap a side to cheer for free</Text>
@@ -234,7 +240,7 @@ const s = StyleSheet.create({
   badge: { position: 'absolute', alignSelf: 'center', top: '38%', borderRadius: 14, paddingHorizontal: 18, paddingVertical: 8 },
   badgeT: { color: '#fff', fontSize: 22, fontWeight: '900' },
   top: { flexDirection: 'row', gap: 6, paddingHorizontal: 8, paddingVertical: 6 },
-  topAv: { width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.06)' },
+  topAv: { width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.4)' },
   topN: { color: 'rgba(255,255,255,0.45)', fontSize: 11, fontWeight: '800' },
   clockBox: { position: 'absolute', top: 8, left: 0, right: 0, alignItems: 'center', gap: 5 },
   clock: { backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 99, paddingHorizontal: 14, paddingVertical: 5 },
@@ -244,7 +250,7 @@ const s = StyleSheet.create({
   big: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 40, alignItems: 'center', justifyContent: 'center' },
   bigT: { color: '#fff', fontSize: 84, fontWeight: '900', textShadowColor: PINK, textShadowRadius: 18 },
   foot: { paddingHorizontal: 12, paddingTop: 2 },
-  info: { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  info: { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '800', textAlign: 'center', textShadowColor: 'rgba(0,0,0,0.8)', textShadowRadius: 4 },
   btn: { height: 38, borderRadius: 19, paddingHorizontal: 18, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
   btnT: { color: '#fff', fontWeight: '900', fontSize: 13 },
 });

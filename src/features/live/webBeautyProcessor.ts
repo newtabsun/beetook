@@ -1,14 +1,15 @@
 // Web beauty for the LiveKit camera track: WebGL smoothing + whitening, published as the processed track.
-// Low latency: exactly one render per camera frame (requestVideoFrameCallback), capped at 640 px on the short side,
+// Best way: a worker on the camera frames themselves (initWorker). Otherwise: exactly one render per camera frame (requestVideoFrameCallback), capped at 540 px on the short side,
 // with the blur on an even smaller copy, stepping down further on slow devices.
 // Never black: the processed track is only used once a first frame was really drawn; if none arrives within 1.5 s
 // (autoplay blocked, WebGL context lost, ...) the raw camera is used and `unsupported` is set so the UI can tell the user.
 import type { Track, TrackProcessor, VideoProcessorOptions } from 'livekit-client';
 import { BeautyPipeline } from '../../../modules/gpupixel-camera/webShader';
+import { BEAUTY_WORKER } from './beautyWorker.generated';
 import type { BeautyLevels } from '../../../modules/gpupixel-camera';
 
 // Short side of the published picture and of the blur's working image, best first (a slow device steps down, never up).
-const QUALITY = [{ out: 640, blur: 360 }, { out: 540, blur: 270 }, { out: 432, blur: 216 }, { out: 360, blur: 180 }];
+const QUALITY = [{ out: 540, blur: 320, rounds: 2 }, { out: 540, blur: 240, rounds: 1 }, { out: 432, blur: 200, rounds: 1 }, { out: 360, blur: 160, rounds: 1 }];
 const FIRST_FRAME_MS = 1500;
 type VideoEl = HTMLVideoElement & {
   requestVideoFrameCallback?: (cb: (now: number) => void) => number;
@@ -31,7 +32,40 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
   private winSource = 0;
   private gotFrame?: () => void;
 
-  setLevels(l: BeautyLevels) { this.levels = l; }
+  private worker?: Worker;
+
+  setLevels(l: BeautyLevels) { this.levels = l; this.worker?.postMessage({ levels: l }); }
+
+  /** Chrome, Edge and Android browsers: the filter runs in a worker on the raw camera frames (least delay). False = not possible here. */
+  private async initWorker(track: MediaStreamTrack): Promise<boolean> {
+    const W = window as unknown as { MediaStreamTrackProcessor?: new (o: { track: MediaStreamTrack; maxBufferSize?: number }) => { readable: ReadableStream }; MediaStreamTrackGenerator?: new (o: { kind: 'video' }) => MediaStreamTrack & { writable: WritableStream } };
+    if (!W.MediaStreamTrackProcessor || !W.MediaStreamTrackGenerator || typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined') return false;
+    let worker: Worker | undefined; let copy: MediaStreamTrack | undefined;
+    try {
+      const url = URL.createObjectURL(new Blob([BEAUTY_WORKER], { type: 'text/javascript' }));
+      const w = new Worker(url); worker = w; URL.revokeObjectURL(url);
+      copy = track.clone(); // the camera track itself stays untouched for the fallback
+      const input = new W.MediaStreamTrackProcessor({ track: copy, maxBufferSize: 1 });
+      const out = new W.MediaStreamTrackGenerator({ kind: 'video' });
+      const ok = new Promise<boolean>((res) => {
+        const t = setTimeout(() => res(false), FIRST_FRAME_MS);
+        w.onmessage = (e: MessageEvent<{ first?: boolean; w?: number; h?: number }>) => {
+          clearTimeout(t);
+          // A browser that hands over sideways frames would publish a lying picture: use the other way there.
+          const c = track.getSettings(); const same = !c.width || !c.height || !e.data.w || !e.data.h || (c.width >= c.height) === (e.data.w >= e.data.h);
+          res(!!e.data.first && same);
+        };
+        w.onerror = () => { clearTimeout(t); res(false); };
+      });
+      w.postMessage({ levels: this.levels });
+      w.postMessage({ readable: input.readable, writable: out.writable, mobile: /Android|Mobi/i.test(navigator.userAgent) }, [input.readable, out.writable] as unknown as Transferable[]);
+      if (await ok) { this.worker = w; this.copy = copy; this.processedTrack = out; return true; }
+      out.stop();
+    } catch { /* the canvas way below */ }
+    worker?.terminate(); copy?.stop();
+    return false;
+  }
+  private copy?: MediaStreamTrack;
 
   private passThrough(track: MediaStreamTrack) {
     this.stopLoop();
@@ -41,6 +75,7 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
 
   async init(opts: VideoProcessorOptions) {
     this.stopped = false; this.step = 0; this.winStart = 0; this.unsupported = false;
+    if (await this.initWorker(opts.track)) return;
     const video = document.createElement('video') as VideoEl;
     video.muted = true; video.playsInline = true; video.autoplay = true;
     video.setAttribute('playsinline', ''); video.setAttribute('muted', '');
@@ -64,7 +99,7 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
       const k = Math.min(1, q.out / Math.min(vw, vh));
       const w = Math.round(vw * k) & ~1; const h = Math.round(vh * k) & ~1;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      pipe.draw(video, w, h, this.levels, false, q.blur); // un-mirrored: viewers see the real orientation
+      pipe.draw(video, w, h, this.levels, false, q.blur, q.rounds); // un-mirrored: viewers see the real orientation
       if (this.gotFrame) { this.gotFrame(); this.gotFrame = undefined; }
       this.watch(now);
     };
@@ -84,7 +119,7 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
     if (!this.winStart) { this.winStart = now; this.winFrames = 0; this.winSource = q?.totalVideoFrames ?? 0; return; }
     this.winFrames += 1;
     const dt = now - this.winStart;
-    if (dt < 2000) return;
+    if (dt < 1200) return;
     const src = (q?.totalVideoFrames ?? 0) - this.winSource;
     const slow = src > 0 ? this.winFrames < src * 0.85 : (this.winFrames * 1000) / dt < 20;
     if (slow && this.step < QUALITY.length - 1) this.step += 1;
@@ -101,6 +136,11 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
   async restart(opts: VideoProcessorOptions) { await this.destroy(); await this.init(opts); }
 
   async destroy() {
+    if (this.worker) {
+      const w = this.worker; this.worker = undefined;
+      w.postMessage({ stop: true }); setTimeout(() => w.terminate(), 300);
+      this.copy?.stop(); this.copy = undefined;
+    }
     const own = !this.unsupported;
     this.stopLoop();
     if (own) this.processedTrack?.stop(); // pass-through: the camera track belongs to LiveKit, never stop it here

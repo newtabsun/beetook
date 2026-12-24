@@ -9,8 +9,8 @@ export const useVideoOf = () => useContext(VideoOfContext);
 
 /** Seat state of a participant (from the room's seat rows) + a way to open the seat sheet: lets the game cards act as seats. */
 export interface TileInfo { muted: boolean; camOff: boolean; speaking: boolean }
-export interface TileCtl { info: (uid: string) => TileInfo | undefined; press: (uid: string) => void }
-export const TileCtlContext = createContext<TileCtl>({ info: () => undefined, press: () => undefined });
+export interface TileCtl { info: (uid: string) => TileInfo | undefined; press: (uid: string) => void; mirror: (uid: string) => boolean }
+export const TileCtlContext = createContext<TileCtl>({ info: () => undefined, press: () => undefined, mirror: () => false });
 export const useTileCtl = () => useContext(TileCtlContext);
 
 function WebVideo({ track, mirror }: { track: VideoTrack; mirror: boolean }) {

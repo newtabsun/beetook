@@ -32,7 +32,7 @@ export function ReportSheet({ kind, target, name, onClose }: { kind: ReportKind;
       <View style={s.sheet} testID="report-sheet">
         <View style={s.grab} />
         <Text style={s.h}>{TITLE[kind]}</Text>
-        <Text style={s.sub} numberOfLines={2}>{name ? `${name} · ` : ''}They will not know who reported.</Text>
+        <Text style={s.sub} numberOfLines={1}>{name ? `${name} · ` : ''}Your report is anonymous</Text>
         <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {REASONS.map((r) => (
             <Pressable key={r} accessibilityRole="radio" accessibilityState={{ checked: reason === r }} onPress={() => { setReason(r); setErr(''); }} style={s.row}>
@@ -41,7 +41,7 @@ export function ReportSheet({ kind, target, name, onClose }: { kind: ReportKind;
             </Pressable>
           ))}
           <TextInput value={details} onChangeText={setDetails} multiline maxLength={1000} placeholder={reason === 'Other' ? 'What is wrong?' : 'More details (optional)'} placeholderTextColor="rgba(255,255,255,0.4)" style={s.input} />
-          {kind === 'chat' && <Text style={s.note}>The last 20 messages of this chat are sent with the report so our team can review them.</Text>}
+          {kind === 'chat' && <Text style={s.note}>The last 20 messages are sent to our team</Text>}
         </ScrollView>
         {!!err && <Text style={s.err}>{err}</Text>}
         <Pressable accessibilityLabel="Send report" disabled={!reason || busy} onPress={() => void send()} style={[s.btn, (!reason || busy) && { opacity: 0.45 }]}>
