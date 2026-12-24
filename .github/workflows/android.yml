@@ -1,7 +1,7 @@
 # Builds the Android app on GitHub's own machines (no Expo build credits are used).
 # Start it by hand: GitHub -> Actions -> "Android app" -> Run workflow.
 # Signing: add the repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and
-# ANDROID_KEY_PASSWORD. Without them only a test APK (debug key) is made. It installs as its own app, "Bee Took Test",
+# ANDROID_KEY_PASSWORD. Without them only a test APK (throw-away key) is made. It installs as its own app, "Bee Took Test",
 # next to the real one: Android refuses ("App not installed") to put a differently signed copy over an installed app.
 name: Android app
 on:
@@ -54,19 +54,29 @@ jobs:
             sed -i "s/applicationId 'com.beetook.app'/applicationId 'com.beetook.app.test'/" app/build.gradle
             sed -i 's#\(<string name="app_name"[^>]*>\)[^<]*#\1Bee Took Test#' app/src/main/res/values/strings.xml
             grep -q "applicationId 'com.beetook.app.test'" app/build.gradle && grep -q "Bee Took Test" app/src/main/res/values/strings.xml
-            sign=("-PreactNativeArchitectures=armeabi-v7a,arm64-v8a") # phones only: a much smaller download
+            # A fresh throw-away key per build: some phones cancel the install of anything signed with Android's public debug key.
+            # (An older Bee Took Test has to be removed before a newer one is installed.)
+            pass=$(openssl rand -hex 16); echo "::add-mask::$pass"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/test.keystore" -storepass "$pass" -keypass "$pass" -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Bee Took Test, O=Bee Took"
+            sign=("-PreactNativeArchitectures=armeabi-v7a,arm64-v8a" # phones only: a much smaller download
+                  "-Pandroid.injected.signing.store.file=$RUNNER_TEMP/test.keystore"
+                  "-Pandroid.injected.signing.store.password=$pass"
+                  "-Pandroid.injected.signing.key.alias=test"
+                  "-Pandroid.injected.signing.key.password=$pass"
+                  "-Pandroid.injected.signing.v1-enabled=true"
+                  "-Pandroid.injected.signing.v2-enabled=true")
           fi
           task=assembleRelease; [ "$OUTPUT" = aab ] && task=bundleRelease
           ./gradlew ":app:$task" --no-daemon "${sign[@]}"
-          rm -f "$RUNNER_TEMP/release.keystore"
+          rm -f "$RUNNER_TEMP/release.keystore" "$RUNNER_TEMP/test.keystore"
       - name: Check that the APK can be installed
         if: inputs.output == 'apk'
         run: |
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           apk=$(ls android/app/build/outputs/apk/release/*.apk)
-          "$tools/apksigner" verify --verbose --print-certs "$apk" | grep -iE "verif|SHA-256" | grep -v "public key"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | grep -iE "verif|SHA-256|certificate DN" | grep -v "public key"
           "$tools/zipalign" -c -P 16 4 "$apk" && echo "alignment ok"
-          "$tools/aapt2" dump badging "$apk" | grep -E "^package|sdkVersion|targetSdk|application-label:|native-code|testOnly" || true
+          "$tools/aapt2" dump badging "$apk" | grep -E "^package|[sS]dkVersion|application-label:|native-code|testOnly|ALERT_WINDOW" || true
           "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "authorities|testOnly" || true
       - uses: actions/upload-artifact@v4
         with:
