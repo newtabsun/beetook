@@ -34,6 +34,7 @@ import { BuzzLayer, BuzzSheet } from './Buzz';
 import { LayoutPicker, cellStyle, layoutDef, type LayoutKey } from './layouts';
 import { PkStage } from '../games/PkBattle';
 import { setMirror, useMirror, useRoomMirror } from '../../lib/mirror';
+import { isAdmin } from '../../lib/admin';
 import { audioEvent } from '../../lib/liveAudio';
 import { setDiagShown, useDiag } from '../../lib/liveDiag';
 import { DiagPanel } from './DiagPanel';
@@ -536,7 +537,11 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const lkOn = lk.on; const lkSend = lk.send;
   useEffect(() => lkOn('game', () => void reloadGame()), [lkOn, reloadGame]);
   // The moments after which voices were reported missing: marked in the diagnostics log and checked at once.
-  const { shown: diagOn } = useDiag();
+  const { shown: diagShown } = useDiag();
+  // Diagnostics are for administrators only (asked from the server; everybody else never sees the switch or the panel).
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => { let off = false; setAdmin(false); if (me) void isAdmin().then((a) => { if (!off) setAdmin(a); }); return () => { off = true; }; }, [me]);
+  const diagOn = admin && diagShown;
   useEffect(() => { audioEvent(`layout ${layout.k}`); }, [layout.k]);
   useEffect(() => { audioEvent(roomGame ? `${roomGame.game} ${roomGame.status}` : 'no game'); }, [roomGame?.id, roomGame?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { audioEvent(hasMic ? 'on a seat' : 'watching'); }, [hasMic]);
@@ -1205,7 +1210,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
                     <Text style={s.togT}>Flip camera · {lk.facing === 'user' ? 'front' : 'back'}</Text><Icon name="rotateR" size={16} color="rgba(255,255,255,0.6)" />
                   </Pressable>
                 )}
-                <Toggle label="Diagnostics" on={diagOn} onPress={() => { setDiagShown(!diagOn); setPanel(null); }} />
+                {admin && <Toggle label="Diagnostics" on={diagOn} onPress={() => { setDiagShown(!diagOn); setPanel(null); }} />}
                 {mode === 'video' && lk.facing === 'user' && <Toggle label="Mirror my camera" on={mirrorPref} onPress={() => setMirror(!mirrorPref)} />}
                 <Pressable onPress={() => void run(Promise.all(seats.filter((q) => q.idx > 0 && q.user_id).map((q) => patchSeat(room.id, q.idx, { muted: true }))), 'All guests muted')} style={s.tog}>
                   <Text style={s.togT}>Mute all guests</Text><Icon name="micOff" size={16} color="rgba(255,255,255,0.6)" />

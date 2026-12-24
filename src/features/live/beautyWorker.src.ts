@@ -6,7 +6,7 @@
 // it the orders pile up on a slow phone and the picture falls further and further behind. Each frame is therefore finished
 // before the next one is read; meanwhile the browser keeps only the newest camera frame (maxBufferSize 1).
 import { BeautyPipeline } from '../../../modules/gpupixel-camera/webShader';
-import { BEAUTY_BUDGET_MS, BEAUTY_QUALITY as QUALITY } from './beautyQuality';
+import { BEAUTY_EASY, BEAUTY_MAX_BUSY, BEAUTY_QUALITY as QUALITY } from './beautyQuality';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** A frame that waited this much longer than usual is thrown away instead of being shown late. */
@@ -14,6 +14,7 @@ const STALE_MS = 120;
 let levels = { smoothing: 0, whitening: 0 };
 let stop = false;
 let step = 0;
+let best = 0; // where this phone starts: never better than that
 
 async function run(readable: ReadableStream<any>, writable: WritableStream<any>) {
   const canvas = new OffscreenCanvas(2, 2);
@@ -22,7 +23,8 @@ async function run(readable: ReadableStream<any>, writable: WritableStream<any>)
   const pipe = new BeautyPipeline(gl);
   const reader = readable.getReader(); const writer = writable.getWriter();
   const px = new Uint8Array(4);
-  let n = 0; let ema = 0; let first = true;
+  let first = true;
+  let windows = 0; let slow = 0; let easy = 0; let ups = 0;
   let base = Infinity; // smallest (clock - capture time) seen: the normal waiting time, whatever clock the camera uses
   let t = { at: performance.now(), out: 0, drop: 0, wait: 0, gpu: 0, max: 0, w: 0, h: 0 };
   while (!stop) {
@@ -45,9 +47,7 @@ async function run(readable: ReadableStream<any>, writable: WritableStream<any>)
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // waits until the chip is really done with this frame
         const out = new (globalThis as any).VideoFrame(canvas, { timestamp: frame.timestamp, alpha: 'discard' });
         await writer.write(out);
-        ms = performance.now() - t0; n += 1;
-        if (n > 8) ema = ema ? ema * 0.85 + ms * 0.15 : ms; // the first frames compile the shaders
-        if (n > 24 && ema > BEAUTY_BUDGET_MS) { step += 1; ema = 0; n = 0; postMessage({ step }); }
+        ms = performance.now() - t0;
       }
       if (first) { first = false; postMessage({ first: true, w, h }); }
       t.out += 1; t.wait += wait; t.gpu += ms; t.max = Math.max(t.max, ms); t.w = w; t.h = h;
@@ -55,6 +55,12 @@ async function run(readable: ReadableStream<any>, writable: WritableStream<any>)
     const dt = performance.now() - t.at;
     if (dt >= 2000 && t.out) {
       postMessage({ stats: { fps: (t.out * 1000) / dt, waitMs: t.wait / t.out, beautyMs: t.gpu / t.out, maxMs: t.max, dropped: t.drop, step, w: t.w, h: t.h } });
+      // Judged every 2 s. The first window (shaders, camera and connection start) does not count; one slow moment neither.
+      const busy = t.gpu / dt; windows += 1;
+      slow = windows > 1 && busy > BEAUTY_MAX_BUSY ? slow + 1 : 0;
+      easy = busy < BEAUTY_EASY ? easy + 1 : 0;
+      if (slow >= 2 && step < QUALITY.length) { step += 1; slow = 0; windows = 0; easy = 0; postMessage({ step, why: `busy ${Math.round(busy * 100)}%` }); }
+      else if (easy >= 15 && step > best && ups < 3) { step -= 1; ups += 1; easy = 0; windows = 0; postMessage({ step, why: 'room to spare' }); }
       t = { at: performance.now(), out: 0, drop: 0, wait: 0, gpu: 0, max: 0, w: 0, h: 0 };
     }
   }
@@ -64,6 +70,7 @@ async function run(readable: ReadableStream<any>, writable: WritableStream<any>)
 onmessage = (e: MessageEvent) => {
   const m = e.data;
   if (m.levels) levels = m.levels;
+  if (m.best !== undefined) best = m.best;
   if (m.step !== undefined) step = m.step;
   if (m.stop) stop = true;
   if (m.readable) run(m.readable, m.writable).catch((x) => postMessage({ error: String(x) }));

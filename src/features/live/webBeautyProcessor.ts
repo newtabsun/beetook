@@ -11,7 +11,8 @@ import { BEAUTY_QUALITY as QUALITY, type BeautyStats } from './beautyQuality';
 import { diag } from '../../lib/liveDiag';
 
 /** Kept while the page is open: a slow phone does not have to find its speed again at every camera flip. */
-let step = typeof navigator !== 'undefined' && /Android|Mobi/i.test(navigator.userAgent) ? 1 : 0;
+const BEST = typeof navigator !== 'undefined' && /Android|Mobi/i.test(navigator.userAgent) ? 1 : 0;
+let step = BEST;
 const FIRST_FRAME_MS = 1500;
 const NONE: BeautyLevels = { smoothing: 0, whitening: 0 };
 type VideoEl = HTMLVideoElement & {
@@ -36,6 +37,7 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
   private winSource = 0;
   private gotFrame?: () => void;
   private gpuMs = 0;
+  private slow = 0;
 
   private worker?: Worker;
 
@@ -61,9 +63,9 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
       const out = new W.MediaStreamTrackGenerator({ kind: 'video' });
       const ok = new Promise<boolean>((res) => {
         const t = setTimeout(() => res(false), FIRST_FRAME_MS);
-        w.onmessage = (e: MessageEvent<{ first?: boolean; w?: number; h?: number; step?: number; stats?: BeautyStats }>) => {
+        w.onmessage = (e: MessageEvent<{ first?: boolean; w?: number; h?: number; step?: number; why?: string; stats?: BeautyStats }>) => {
           if (e.data.stats) { this.stats = e.data.stats; return; }
-          if (e.data.step !== undefined) { step = e.data.step; diag('beauty', `quality step ${step} (over time budget)`); return; }
+          if (e.data.step !== undefined) { step = e.data.step; diag('beauty', `quality step ${step} (${e.data.why})`); return; }
           clearTimeout(t);
           // A browser that hands over sideways frames would publish a lying picture: use the other way there.
           const c = track.getSettings(); const same = !c.width || !c.height || !e.data.w || !e.data.h || (c.width >= c.height) === (e.data.w >= e.data.h);
@@ -71,7 +73,7 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
         };
         w.onerror = () => { clearTimeout(t); res(false); };
       });
-      w.postMessage({ levels: this.levels, step });
+      w.postMessage({ levels: this.levels, step, best: BEST });
       w.postMessage({ readable: input.readable, writable: out.writable }, [input.readable, out.writable] as unknown as Transferable[]);
       if (await ok) { this.worker = w; this.copy = copy; this.processedTrack = out; return true; }
       out.stop();
@@ -147,7 +149,9 @@ export class WebBeautyProcessor implements TrackProcessor<Track.Kind.Video, Vide
     if (dt < 1200) return;
     const src = (q?.totalVideoFrames ?? 0) - this.winSource;
     const slow = src > 0 ? this.winFrames < src * 0.85 : (this.winFrames * 1000) / dt < 20;
-    if (slow) this.lower('missed camera frames');
+    // Twice in a row: the start of a live or one busy moment is no reason to give up quality.
+    this.slow = slow ? this.slow + 1 : 0;
+    if (this.slow >= 2) { this.slow = 0; this.lower('missed camera frames'); }
     this.stats = { fps: (this.winFrames * 1000) / dt, waitMs: 0, beautyMs: this.gpuMs, maxMs: this.gpuMs, dropped: Math.max(0, src - this.winFrames), step, w: this.canvas?.width ?? 0, h: this.canvas?.height ?? 0 };
     this.winStart = now; this.winFrames = 0; this.winSource = q?.totalVideoFrames ?? 0;
   }

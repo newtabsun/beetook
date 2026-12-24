@@ -42,7 +42,7 @@ export function watchCamera(track: () => LocalVideoTrack | undefined, filter: ()
       else if (f && f !== 'native' && f.stats) { const q = f.stats; beautyMs = q.beautyMs; capture = `${q.fps.toFixed(0)} fps · wait ${ms(q.waitMs)}`; beauty = `${ms(q.beautyMs)} (max ${ms(q.maxMs)}) · step ${q.step} · ${q.w}x${q.h} · dropped ${q.dropped}`; }
       else if (f) beauty = 'on, no timing yet';
       const enc = d.f > 0 ? (d.e / d.f) * 1000 : 0; const send = d.p > 0 ? (d.s / d.p) * 1000 : 0;
-      const lines = [`Capture  ${capture}`, `Beauty  ${beauty}`, `Encode  ${ms(enc)} per layer · ${fpsOut.toFixed(0)} fps · ${size} · ${encoder}`,
+      const lines = [`Capture  ${capture}`, `Beauty  ${beauty}`, d.f === 0 ? 'Encode  paused · nobody is watching' : `Encode  ${ms(enc)} per layer · ${fpsOut.toFixed(0)} fps · ${size} · ${encoder}`,
         `Send  ${ms(send)} · ${((d.b * 8) / 2000).toFixed(0)} kbps · limit ${limit}`, `Audio  ${voiceInfo()}`];
       setDiagSummary(lines);
       if (diagShown() || n % 5 === 0) diag('time', lines.slice(0, 4).join(' | '));

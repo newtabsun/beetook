@@ -106,7 +106,7 @@ class LiveBeautyProcessor : VideoFrameProcessor {
     }
     if (frames < 8) return // the first frames compile the shaders
     ema = if (ema == 0f) ms else ema * 0.85f + ms * 0.15f
-    if (frames >= 24 && ema > BUDGET_MS) lower("over time budget")
+    if (frames >= 72 && ema > BUDGET_MS) lower("over time budget")
   }
 
   private class Slot(val tex: Int) { val busy = AtomicBoolean(false); var w = 0; var h = 0 }
@@ -271,7 +271,7 @@ class LiveBeautyProcessor : VideoFrameProcessor {
     private const val RGB = 1
     private const val YUV = 2
     /** A frame may take this long on average (24 fps = 42 ms per frame); above it the next cheaper quality is used. */
-    private const val BUDGET_MS = 14f
+    private const val BUDGET_MS = 24f
     /** Short side of the blur's working image per quality step; after the last one: brightening only, then no filter. */
     private val SHORT = intArrayOf(360, 270, 200)
 
