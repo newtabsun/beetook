@@ -3,21 +3,25 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
 type Toast = { id: number; title: string; message?: string };
-let push: ((t: Omit<Toast, 'id'>) => void) | null = null;
+// The app has one host, and every open modal its own on top. The newest one shows the message; when a modal closes, the one
+// below takes over again (closing any sheet used to leave the app without a host, so later messages were lost).
+interface Host { push: (t: Omit<Toast, 'id'>) => void; ask: (c: Confirm) => void }
+const hosts: Host[] = [];
+const top = () => hosts[hosts.length - 1];
 let seq = 0;
 
 export function showToast(title: string, message?: string) {
-  if (push) push({ title, message });
+  top()?.push({ title, message });
 }
 
 type Confirm = { title: string; message?: string; ok: string; cancel: string; destructive?: boolean; resolve: (v: boolean) => void };
-let ask: ((c: Confirm) => void) | null = null;
 
 /** In-app confirm card (never window.confirm / Alert.alert). Resolves true when confirmed. */
 export function showConfirm(o: { title: string; message?: string; ok?: string; cancel?: string; destructive?: boolean }): Promise<boolean> {
   return new Promise((resolve) => {
-    if (!ask) { resolve(false); return; }
-    ask({ ok: 'OK', cancel: 'Cancel', ...o, resolve });
+    const h = top();
+    if (!h) { resolve(false); return; }
+    h.ask({ ok: 'OK', cancel: 'Cancel', ...o, resolve });
   });
 }
 
@@ -29,9 +33,9 @@ export function DialogHost() {
   const [dlg, setDlg] = useState<Confirm | null>(null);
   const fade = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    push = (t) => setItems((x) => [...x.slice(-2), { ...t, id: ++seq }]);
-    ask = setDlg;
-    return () => { push = null; ask = null; };
+    const h: Host = { push: (t) => setItems((x) => [...x.slice(-2), { ...t, id: ++seq }]), ask: setDlg };
+    hosts.push(h);
+    return () => { const i = hosts.indexOf(h); if (i >= 0) hosts.splice(i, 1); };
   }, []);
   const close = (v: boolean) => { dlg?.resolve(v); setDlg(null); };
   const confirmCard = dlg && (
