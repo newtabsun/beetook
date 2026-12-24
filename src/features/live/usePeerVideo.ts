@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { Room, RoomEvent, Track, type RemoteTrack, type RemoteTrackPublication, type VideoTrack } from 'livekit-client';
 import { fetchPeerToken, initLiveKit } from '../../lib/livekit';
+import { guardVoices } from '../../lib/liveAudio';
 
 const IS_WEB = Platform.OS === 'web';
 
@@ -27,6 +28,7 @@ export function usePeerVideo(roomId: string, enabled: boolean) {
       tries.current += 1;
     };
     const r = new Room({ adaptiveStream: true, dynacast: true });
+    const unguard = guardVoices(r, 'other side');
     r.on(RoomEvent.Disconnected, () => { setSpeaking(false); again(); })
       .on(RoomEvent.ActiveSpeakersChanged, (l) => setSpeaking(l.length > 0));
     const audioEls = new Map<string, HTMLMediaElement>();
@@ -64,6 +66,7 @@ export function usePeerVideo(roomId: string, enabled: boolean) {
       dead = true; setRoom(null); setSpeaking(false);
       if (timer) clearTimeout(timer);
       if (ok) clearTimeout(ok);
+      unguard();
       audioEls.forEach((e) => e.remove()); audioEls.clear();
       void r.disconnect().catch(() => undefined);
     };

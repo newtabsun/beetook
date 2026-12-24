@@ -1,41 +1,62 @@
 // Runs in a Web Worker (bundled into beautyWorker.generated.ts by scripts/build-beauty-worker.mjs — run it after a change).
 // Camera frame in → filter on the graphics chip → frame out, away from the page's own thread: scrolling chat, gifts and
-// games can no longer hold a video frame back. Every frame keeps its capture time, so the voice is never delayed to wait for
-// a late picture; while one frame is worked on, newer ones replace each other instead of queueing up.
+// games can no longer hold a video frame back. Every frame keeps its capture time.
+//
+// Back pressure: ONE frame is in work at a time. The graphics chip only takes orders and works later, so without waiting for
+// it the orders pile up on a slow phone and the picture falls further and further behind. Each frame is therefore finished
+// before the next one is read; meanwhile the browser keeps only the newest camera frame (maxBufferSize 1).
 import { BeautyPipeline } from '../../../modules/gpupixel-camera/webShader';
+import { BEAUTY_BUDGET_MS, BEAUTY_QUALITY as QUALITY } from './beautyQuality';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const QUALITY = [{ out: 540, blur: 320, rounds: 2 }, { out: 540, blur: 240, rounds: 1 }, { out: 432, blur: 200, rounds: 1 }, { out: 360, blur: 160, rounds: 1 }];
+/** A frame that waited this much longer than usual is thrown away instead of being shown late. */
+const STALE_MS = 120;
 let levels = { smoothing: 0, whitening: 0 };
 let stop = false;
+let step = 0;
 
-async function run(readable: ReadableStream<any>, writable: WritableStream<any>, mobile: boolean) {
+async function run(readable: ReadableStream<any>, writable: WritableStream<any>) {
   const canvas = new OffscreenCanvas(2, 2);
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, desynchronized: true, powerPreference: 'high-performance' }) as WebGLRenderingContext | null;
   if (!gl) throw new Error('webgl');
   const pipe = new BeautyPipeline(gl);
   const reader = readable.getReader(); const writer = writable.getWriter();
   const px = new Uint8Array(4);
-  let step = mobile ? 1 : 0; let n = 0; let ema = 0; let first = true;
+  let n = 0; let ema = 0; let first = true;
+  let base = Infinity; // smallest (clock - capture time) seen: the normal waiting time, whatever clock the camera uses
+  let t = { at: performance.now(), out: 0, drop: 0, wait: 0, gpu: 0, max: 0, w: 0, h: 0 };
   while (!stop) {
     const { value: frame, done } = await reader.read();
     if (done || !frame) break;
+    const t0 = performance.now();
+    const age = t0 - frame.timestamp / 1000;
+    base = Math.min(base + 0.02, age); // slowly forgets, so a clock that drifts never drops good frames
+    const wait = age - base;
+    let sent = false;
     try {
-      const q = QUALITY[step]; const k = Math.min(1, q.out / Math.min(frame.displayWidth, frame.displayHeight));
-      const w = Math.round(frame.displayWidth * k) & ~1; const h = Math.round(frame.displayHeight * k) & ~1;
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      const t0 = performance.now();
-      pipe.draw(frame, w, h, levels, false, q.blur, q.rounds);
-      n += 1;
-      if (n % 10 === 0) {
-        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // waits for the chip: the honest time of one frame
-        const ms = performance.now() - t0; ema = ema ? ema * 0.7 + ms * 0.3 : ms;
-        if (n > 40 && ema > 18 && step < QUALITY.length - 1) { step += 1; ema = 0; n = 0; }
+      if (!first && wait > STALE_MS) { t.drop += 1; continue; }
+      let ms = 0; let w = frame.displayWidth; let h = frame.displayHeight;
+      if (step >= QUALITY.length && !first) { sent = true; await writer.write(frame); } // too slow for any filter: plain camera
+      else {
+        const q = QUALITY[Math.min(step, QUALITY.length - 1)]; const k = Math.min(1, q.out / Math.min(w, h));
+        w = Math.round(w * k) & ~1; h = Math.round(h * k) & ~1;
+        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+        pipe.draw(frame, w, h, levels, false, q.blur, q.rounds);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // waits until the chip is really done with this frame
+        const out = new (globalThis as any).VideoFrame(canvas, { timestamp: frame.timestamp, alpha: 'discard' });
+        await writer.write(out);
+        ms = performance.now() - t0; n += 1;
+        if (n > 8) ema = ema ? ema * 0.85 + ms * 0.15 : ms; // the first frames compile the shaders
+        if (n > 24 && ema > BEAUTY_BUDGET_MS) { step += 1; ema = 0; n = 0; postMessage({ step }); }
       }
-      const out = new (globalThis as any).VideoFrame(canvas, { timestamp: frame.timestamp, alpha: 'discard' });
-      await writer.write(out);
       if (first) { first = false; postMessage({ first: true, w, h }); }
-    } finally { frame.close(); }
+      t.out += 1; t.wait += wait; t.gpu += ms; t.max = Math.max(t.max, ms); t.w = w; t.h = h;
+    } finally { if (!sent) frame.close(); }
+    const dt = performance.now() - t.at;
+    if (dt >= 2000 && t.out) {
+      postMessage({ stats: { fps: (t.out * 1000) / dt, waitMs: t.wait / t.out, beautyMs: t.gpu / t.out, maxMs: t.max, dropped: t.drop, step, w: t.w, h: t.h } });
+      t = { at: performance.now(), out: 0, drop: 0, wait: 0, gpu: 0, max: 0, w: 0, h: 0 };
+    }
   }
   await reader.cancel().catch(() => undefined);
 }
@@ -43,6 +64,7 @@ async function run(readable: ReadableStream<any>, writable: WritableStream<any>,
 onmessage = (e: MessageEvent) => {
   const m = e.data;
   if (m.levels) levels = m.levels;
+  if (m.step !== undefined) step = m.step;
   if (m.stop) stop = true;
-  if (m.readable) run(m.readable, m.writable, !!m.mobile).catch((x) => postMessage({ error: String(x) }));
+  if (m.readable) run(m.readable, m.writable).catch((x) => postMessage({ error: String(x) }));
 };

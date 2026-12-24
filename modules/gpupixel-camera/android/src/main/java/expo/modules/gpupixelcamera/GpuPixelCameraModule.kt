@@ -1,5 +1,8 @@
 package expo.modules.gpupixelcamera
 
+import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -11,8 +14,15 @@ class GpuPixelCameraModule : Module() {
       appContext.reactContext?.let { CrashLog.install(it); GpuPixelCameraView.prewarm(it) }
       // Beauty for LiveKit camera tracks: track._setVideoEffect("gpupixel-beauty") in JS.
       try { com.oney.WebRTCModule.videoEffects.ProcessorProvider.addProcessor("gpupixel-beauty") { LiveBeautyProcessor() } } catch (_: Throwable) { }
+      // A hot phone slows everything down: the filter gets cheaper before that happens.
+      if (Build.VERSION.SDK_INT >= 29) try {
+        (appContext.reactContext?.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.addThermalStatusListener { LiveBeautyProcessor.thermal = it }
+      } catch (_: Throwable) { }
     }
     Function("setLiveBeauty") { s: Double, w: Double -> GpuPixelCameraView.liveS = s.toFloat().coerceIn(0f, 1f); GpuPixelCameraView.liveW = w.toFloat().coerceIn(0f, 1f) }
+    Function("liveBeautyStats") { LiveBeautyProcessor.stats?.map { it.toDouble() } }
+    Function("lowerLiveBeauty") { why: String -> LiveBeautyProcessor.lower(why) }
+    Function("setLiveDiag") { on: Boolean -> LiveBeautyProcessor.verbose = on }
     // Camera must not keep running (or be closed by the OS mid-frame) while the app is in the background.
     OnActivityEntersBackground { GpuPixelCameraView.enterBackground() }
     OnActivityEntersForeground { GpuPixelCameraView.enterForeground() }

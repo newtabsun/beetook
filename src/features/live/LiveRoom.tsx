@@ -34,6 +34,9 @@ import { BuzzLayer, BuzzSheet } from './Buzz';
 import { LayoutPicker, cellStyle, layoutDef, type LayoutKey } from './layouts';
 import { PkStage } from '../games/PkBattle';
 import { setMirror, useMirror, useRoomMirror } from '../../lib/mirror';
+import { audioEvent } from '../../lib/liveAudio';
+import { setDiagShown, useDiag } from '../../lib/liveDiag';
+import { DiagPanel } from './DiagPanel';
 import { LiveChat } from './LiveChat';
 import { ReportSheet } from '../../components/ReportSheet';
 import { BeautyPanel } from '../../components/BeautyPanel';
@@ -532,6 +535,11 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   // Game start/stop is pushed over the data channel (instant); the DB row stays the source of truth for late joiners.
   const lkOn = lk.on; const lkSend = lk.send;
   useEffect(() => lkOn('game', () => void reloadGame()), [lkOn, reloadGame]);
+  // The moments after which voices were reported missing: marked in the diagnostics log and checked at once.
+  const { shown: diagOn } = useDiag();
+  useEffect(() => { audioEvent(`layout ${layout.k}`); }, [layout.k]);
+  useEffect(() => { audioEvent(roomGame ? `${roomGame.game} ${roomGame.status}` : 'no game'); }, [roomGame?.id, roomGame?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { audioEvent(hasMic ? 'on a seat' : 'watching'); }, [hasMic]);
   const hadGame = useRef(false);
   useEffect(() => {
     if (!isHost) return undefined;
@@ -1130,6 +1138,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       ) : <View style={s.chat}><Text style={s.rowS}>Comments are turned off.</Text></View>}
 
       {giftBanner && <View testID="gift-banner" style={{ position: 'absolute', top: 90, alignSelf: 'center', backgroundColor: 'rgba(255,165,0,0.9)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6, zIndex: 50 }}><Text style={{ color: '#000', fontWeight: '800', fontSize: 12 }}>{giftBanner}</Text></View>}
+      {diagOn && <DiagPanel onClose={() => setDiagShown(false)} />}
       {/* panels */}
       {partnerOpen && <PartnerJoinScreen inviterId={room.host_id} onClose={() => setPartnerOpen(false)} />}
       {panel && (
@@ -1196,6 +1205,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
                     <Text style={s.togT}>Flip camera · {lk.facing === 'user' ? 'front' : 'back'}</Text><Icon name="rotateR" size={16} color="rgba(255,255,255,0.6)" />
                   </Pressable>
                 )}
+                <Toggle label="Diagnostics" on={diagOn} onPress={() => { setDiagShown(!diagOn); setPanel(null); }} />
                 {mode === 'video' && lk.facing === 'user' && <Toggle label="Mirror my camera" on={mirrorPref} onPress={() => setMirror(!mirrorPref)} />}
                 <Pressable onPress={() => void run(Promise.all(seats.filter((q) => q.idx > 0 && q.user_id).map((q) => patchSeat(room.id, q.idx, { muted: true }))), 'All guests muted')} style={s.tog}>
                   <Text style={s.togT}>Mute all guests</Text><Icon name="micOff" size={16} color="rgba(255,255,255,0.6)" />

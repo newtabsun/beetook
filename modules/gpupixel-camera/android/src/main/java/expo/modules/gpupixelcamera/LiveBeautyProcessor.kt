@@ -5,6 +5,7 @@ import android.opengl.EGL14
 import android.opengl.EGLContext
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.util.Log
 import com.oney.WebRTCModule.videoEffects.VideoFrameProcessor
 import livekit.org.webrtc.RendererCommon
 import livekit.org.webrtc.SurfaceTextureHelper
@@ -27,7 +28,10 @@ import kotlin.math.roundToInt
  *
  * The four passes are the same as modules/gpupixel-camera/webShader.ts (keep both in step).
  *
- * It can never hold the live up: the time of every frame is measured, a slow phone gets a cheaper blur, then brightening
+ * It runs on WebRTC's own capture thread (never the UI or the encoder thread). The camera hands over one frame at a time: while
+ * one is in work the camera drops the others, so nothing can queue up. Every frame keeps its capture time.
+ *
+ * It can never hold the live up: the time of every frame is measured, a slow or hot phone gets a cheaper blur, then brightening
  * only, and at last the untouched camera. Any failure also forwards the untouched camera frame.
  */
 class LiveBeautyProcessor : VideoFrameProcessor {
@@ -46,7 +50,7 @@ class LiveBeautyProcessor : VideoFrameProcessor {
   }
 
   private fun render(frame: VideoFrame, helper: SurfaceTextureHelper): VideoFrame? {
-    if (failures > 5 || quality >= SHORT.size + 1) return null
+    if (failures > 5 || level() >= OFF) return null
     val context = EGL14.eglGetCurrentContext()
     if (context == null || context == EGL14.EGL_NO_CONTEXT) return null
     val input = frame.buffer
@@ -62,22 +66,23 @@ class LiveBeautyProcessor : VideoFrameProcessor {
     }
     val slot = g.slots.firstOrNull { !it.busy.get() } ?: return null
     val t0 = System.nanoTime()
+    val lv = level()
     g.load(input)
-    val blurred = quality < SHORT.size && sm > 0.01f
-    val short = SHORT[min(quality, SHORT.size - 1)]
-    g.draw(slot, w, h, if (blurred) sm else 0f, wh, short, if (quality == 0) 2 else 1)
+    val blurred = lv < SHORT.size && sm > 0.01f
+    val short = SHORT[min(lv, SHORT.size - 1)]
+    g.draw(slot, w, h, if (blurred) sm else 0f, wh, short, if (lv == 0) 2 else 1)
     val err = GLES20.glGetError()
     if (err != GLES20.GL_NO_ERROR) throw IllegalStateException("gl $err")
     // The encoder and the screen read this texture from other threads: the drawing must be complete before it is handed over.
     GLES20.glFinish()
-    measure((System.nanoTime() - t0) / 1e6f)
+    measure((System.nanoTime() - t0) / 1e6f, t0 - frame.timestampNs, w, h)
 
     // The camera frame is kept until the filtered one is done with: the camera paces itself exactly as without a filter, and
     // its thread cannot be shut down while somebody still needs it.
     input.retain()
     slot.busy.set(true)
     val out = try {
-      TextureBufferImpl(w, h, VideoFrame.TextureBuffer.Type.RGB, slot.tex, Matrix(), helper.handler, g.yuv) {
+      TextureBufferImpl(w, h, VideoFrame.TextureBuffer.Type.RGB, slot.tex, NO_TRANSFORM, helper.handler, g.yuv) {
         slot.busy.set(false)
         input.release()
       }
@@ -85,11 +90,23 @@ class LiveBeautyProcessor : VideoFrameProcessor {
     return VideoFrame(out, frame.rotation, frame.timestampNs)
   }
 
-  private fun measure(ms: Float) {
+  private fun measure(ms: Float, ageNs: Long, w: Int, h: Int) {
     frames++
+    // Waiting time from the camera to the filter. Cameras use different clocks, so the smallest value seen counts as zero.
+    if (ageNs < minAge) minAge = ageNs
+    val wait = (ageNs - minAge) / 1e6f
+    val now = System.nanoTime()
+    if (winStart == 0L) winStart = now
+    winFrames++; winMs += ms; winWait += wait; winMax = max(winMax, ms)
+    if (verbose) Log.d(TAG, "frame capture-wait=${"%.1f".format(wait)}ms beauty=${"%.1f".format(ms)}ms level=${level()} ${w}x$h")
+    val dt = (now - winStart) / 1e9f
+    if (dt >= 2f) {
+      stats = floatArrayOf(winFrames / dt, winWait / winFrames, winMs / winFrames, winMax, level().toFloat(), w.toFloat(), h.toFloat(), thermal.toFloat())
+      winStart = now; winFrames = 0; winMs = 0f; winWait = 0f; winMax = 0f
+    }
     if (frames < 8) return // the first frames compile the shaders
-    ema = if (ema == 0f) ms else ema * 0.9f + ms * 0.1f
-    if (frames >= 30 && ema > BUDGET_MS) { quality++; frames = 0; ema = 0f }
+    ema = if (ema == 0f) ms else ema * 0.85f + ms * 0.15f
+    if (frames >= 24 && ema > BUDGET_MS) lower("over time budget")
   }
 
   private class Slot(val tex: Int) { val busy = AtomicBoolean(false); var w = 0; var h = 0 }
@@ -106,7 +123,9 @@ class LiveBeautyProcessor : VideoFrameProcessor {
       val ok = IntArray(1); GLES20.glGetProgramiv(id, GLES20.GL_LINK_STATUS, ok, 0)
       check(ok[0] == GLES20.GL_TRUE) { "beauty shader: " + GLES20.glGetProgramInfoLog(id) }
     }
-    fun u(n: String) = GLES20.glGetUniformLocation(id, n)
+    // Asked once per name, not once per frame.
+    private val at = HashMap<String, Int>()
+    fun u(n: String): Int = at[n] ?: GLES20.glGetUniformLocation(id, n).also { at[n] = it }
   }
 
   /** Programs, textures and buffers of one capture thread. */
@@ -115,6 +134,7 @@ class LiveBeautyProcessor : VideoFrameProcessor {
     val slots = List(3) { Slot(texture(GLES20.GL_TEXTURE_2D)) }
     private val a = texture(GLES20.GL_TEXTURE_2D)
     private val b = texture(GLES20.GL_TEXTURE_2D)
+    private val pad = arrayOfNulls<ByteBuffer>(3)
     private val planes = IntArray(3) { texture(GLES20.GL_TEXTURE_2D) }
     private val fbo = IntArray(1).also { GLES20.glGenFramebuffers(1, it, 0) }[0]
     private val blur by lazy { Prog(VS, FS_BLUR) }
@@ -155,7 +175,8 @@ class LiveBeautyProcessor : VideoFrameProcessor {
       GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, planes[i])
       if (data.remaining() < stride * rows) {
         // The last row may be shorter than the stride: pad it.
-        val full = ByteBuffer.allocateDirect(stride * rows); full.put(data.duplicate()); full.position(0)
+        val full = pad[i]?.takeIf { it.capacity() == stride * rows } ?: ByteBuffer.allocateDirect(stride * rows).also { pad[i] = it }
+        full.clear(); full.put(data.duplicate()); full.position(0)
         GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, stride, rows, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, full)
       } else {
         GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, stride, rows, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, data)
@@ -168,7 +189,7 @@ class LiveBeautyProcessor : VideoFrameProcessor {
         for (i in 0..2) {
           GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + i)
           GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, planes[i])
-          GLES20.glUniform1i(p.u(arrayOf("ty", "tu", "tv")[i]), i)
+          GLES20.glUniform1i(p.u(PLANES[i]), i)
         }
         GLES20.glUniform2f(p.u("ys"), yuvScale[0], yuvScale[1])
       } else {
@@ -250,14 +271,44 @@ class LiveBeautyProcessor : VideoFrameProcessor {
     private const val RGB = 1
     private const val YUV = 2
     /** A frame may take this long on average (24 fps = 42 ms per frame); above it the next cheaper quality is used. */
-    private const val BUDGET_MS = 15f
+    private const val BUDGET_MS = 14f
     /** Short side of the blur's working image per quality step; after the last one: brightening only, then no filter. */
     private val SHORT = intArrayOf(360, 270, 200)
+
+    /** SHORT.size = brightening only; this one = the untouched camera. */
+    private val OFF = SHORT.size + 1
+    private const val TAG = "BeeBeauty"
+    private val PLANES = arrayOf("ty", "tu", "tv")
+    private val NO_TRANSFORM = Matrix()
+
+    /** Heat of the phone (Android 10+): 0 none, 1 light, 2 moderate, 3 severe, 4+ critical. Set by GpuPixelCameraModule. */
+    @Volatile var thermal = 0
+    /** One log line per frame (logcat tag BeeBeauty) while the live diagnostics are open. */
+    @Volatile var verbose = false
+    /** Last two seconds: fps, wait ms, beauty ms, slowest ms, level, width, height, heat. */
+    @Volatile var stats: FloatArray? = null
+
+    /** What is really used: the step found by timing, or a cheaper one while the phone is hot (goes back when it cools down). */
+    private fun level() = max(quality, when { thermal >= 4 -> OFF; thermal == 3 -> SHORT.size; thermal == 2 -> 1; else -> 0 })
+
+    /** One step cheaper (too slow here, or the encoder is short of time). */
+    fun lower(why: String) {
+      if (quality >= OFF) return
+      quality++; frames = 0; ema = 0f
+      Log.i(TAG, "quality step $quality ($why)")
+    }
+
+    private var minAge = Long.MAX_VALUE
+    private var winStart = 0L
+    private var winFrames = 0
+    private var winMs = 0f
+    private var winWait = 0f
+    private var winMax = 0f
 
     private val lock = Any()
     private var gl: Gl? = null
     // Kept while the app runs: a phone that was too slow once does not have to find out again at every camera flip.
-    private var quality = 0
+    @Volatile private var quality = 0
     private var frames = 0
     private var ema = 0f
     private var failures = 0
