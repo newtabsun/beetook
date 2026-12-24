@@ -1,7 +1,8 @@
 # Builds the Android app on GitHub's own machines (no Expo build credits are used).
 # Start it by hand: GitHub -> Actions -> "Android app" -> Run workflow.
 # Signing: add the repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and
-# ANDROID_KEY_PASSWORD. Without them only a test APK (debug key) is made; it cannot update an installed release.
+# ANDROID_KEY_PASSWORD. Without them only a test APK (debug key) is made. It installs as its own app, "Bee Took Test",
+# next to the real one: Android refuses ("App not installed") to put a differently signed copy over an installed app.
 name: Android app
 on:
   workflow_dispatch:
@@ -49,11 +50,24 @@ jobs:
           elif [ "$OUTPUT" = aab ]; then
             echo "::error::Google Play needs the signing key. Add the ANDROID_KEYSTORE_* secrets first."; exit 1
           else
-            echo "::warning::No signing key: this APK is for testing only."
+            echo "::warning::No signing key: this APK is for testing only (Bee Took Test)."
+            sed -i "s/applicationId 'com.beetook.app'/applicationId 'com.beetook.app.test'/" app/build.gradle
+            sed -i 's#\(<string name="app_name"[^>]*>\)[^<]*#\1Bee Took Test#' app/src/main/res/values/strings.xml
+            grep -q "applicationId 'com.beetook.app.test'" app/build.gradle && grep -q "Bee Took Test" app/src/main/res/values/strings.xml
+            sign=("-PreactNativeArchitectures=armeabi-v7a,arm64-v8a") # phones only: a much smaller download
           fi
           task=assembleRelease; [ "$OUTPUT" = aab ] && task=bundleRelease
           ./gradlew ":app:$task" --no-daemon "${sign[@]}"
           rm -f "$RUNNER_TEMP/release.keystore"
+      - name: Check that the APK can be installed
+        if: inputs.output == 'apk'
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          apk=$(ls android/app/build/outputs/apk/release/*.apk)
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | grep -iE "verif|SHA-256" | grep -v "public key"
+          "$tools/zipalign" -c -P 16 4 "$apk" && echo "alignment ok"
+          "$tools/aapt2" dump badging "$apk" | grep -E "^package|sdkVersion|targetSdk|application-label:|native-code|testOnly" || true
+          "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "authorities|testOnly" || true
       - uses: actions/upload-artifact@v4
         with:
           name: beetook-${{ inputs.output }}-${{ github.run_number }}
