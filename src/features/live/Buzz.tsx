@@ -45,11 +45,12 @@ function Banner({ id, name, uri, uid, text, onPress, onJoin, ms, loop }: { id: s
     Animated.timing(words, { toValue: 1, duration: 420, delay: 180, easing: Easing.out(Easing.back(1.4)), ...opt }).start();
     return () => run.stop();
   }, [shine, beat, words]);
+  const life = useRef(ms).current; // fixed when it appears: the room re-renders often and must not restart the timer
   useEffect(() => {
-    if (!ms || ms < FULL_MS || loop) return undefined;
+    if (!life || life < FULL_MS || loop) return undefined;
     const t = setTimeout(() => { setSmall(true); Animated.timing(fold, { toValue: 1, duration: 320, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start(); }, FULL_MS);
     return () => clearTimeout(t);
-  }, [ms, loop, fold]);
+  }, [life, loop, fold]);
   return (
     <View pointerEvents="box-none" onLayout={(e) => setW(e.nativeEvent.layout.width)}>
       <Animated.View pointerEvents={small ? 'none' : 'auto'} style={{ opacity: fold.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0, 0] }), transform: [{ translateX: fold.interpolate({ inputRange: [0, 1], outputRange: [0, 60] }) }, { scale: fold.interpolate({ inputRange: [0, 1], outputRange: [1, 0.85] }) }] }}>
