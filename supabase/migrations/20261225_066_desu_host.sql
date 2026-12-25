@@ -7,7 +7,7 @@ create table if not exists app_9e1318caf6_ai_host_settings (
   voice boolean not null default true,
   daily_free int not null default 5 check (daily_free between 0 and 500),
   daily_guest int not null default 5 check (daily_guest between 0 and 100),
-  daily_total int not null default 3000 check (daily_total between 0 and 1000000),
+  daily_total int not null default 300 check (daily_total between 0 and 1000000),
   updated_at timestamptz not null default now()
 );
 insert into app_9e1318caf6_ai_host_settings(one) values (true) on conflict do nothing;
@@ -165,13 +165,13 @@ begin
   if p_id is null then insert into app_9e1318caf6_ai_host_notes(title, body, enabled) values (left(trim(p_title), 80), left(trim(p_body), 1200), coalesce(p_enabled, true));
   else update app_9e1318caf6_ai_host_notes set title = left(trim(p_title), 80), body = left(trim(p_body), 1200), enabled = coalesce(p_enabled, enabled), updated_at = now() where id = p_id; end if;
   if p_gap is not null then update app_9e1318caf6_ai_host_gaps set done = true where key = p_gap; end if;
-  delete from app_9e1318caf6_ai_host_cache; -- old answers may be wrong now
+  delete from app_9e1318caf6_ai_host_cache where true; -- old answers may be wrong now
 end $$;
 create or replace function app_9e1318caf6_adm_ai_host_drop(p_note bigint, p_gap text)
 returns void language plpgsql security definer set search_path to 'public' as $$
 begin
   if not app_9e1318caf6_is_admin() then raise exception 'forbidden'; end if;
-  if p_note is not null then delete from app_9e1318caf6_ai_host_notes where id = p_note; delete from app_9e1318caf6_ai_host_cache; end if;
+  if p_note is not null then delete from app_9e1318caf6_ai_host_notes where id = p_note; delete from app_9e1318caf6_ai_host_cache where true; end if;
   if p_gap is not null then update app_9e1318caf6_ai_host_gaps set done = true where key = p_gap; end if;
 end $$;
 revoke all on function app_9e1318caf6_ai_host_sum(date, date) from public, anon, authenticated;

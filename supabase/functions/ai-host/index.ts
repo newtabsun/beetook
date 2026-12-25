@@ -30,7 +30,8 @@ type Emit = (o: Record<string, unknown>) => void;
 
 const P = 'app_9e1318caf6_';
 const LIMIT_ERROR = 'daily limit exceeded';
-const BUSY = 'Desu is busy. Please try again in a minute.';
+// Whatever goes wrong with the AI service, people only see this; the reason stays in the server log.
+const BUSY = 'A temporary problem. Please try again a little later.';
 
 // First = best balance of Amharic, speed and price; the next one is used when a model is not available.
 const CHAT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3-flash-preview'];
@@ -315,7 +316,7 @@ async function moderate(payload: Payload, userKey: string): Promise<Response> {
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
-  if (!apiKey) return json({ error: 'Desu is not set up yet.' }, 500);
+  if (!apiKey) return json({ error: BUSY, code: 'BUSY' }, 503);
   try {
     const p = (await req.json()) as Payload;
     const action = p.action || 'chat'; const persona = personaOf(p.voicePersona); const day = ethiopiaDay();
