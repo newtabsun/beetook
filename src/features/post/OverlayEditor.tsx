@@ -1,7 +1,7 @@
 import { useSmoothProgress } from '../../lib/useSmoothProgress';
 // Editing (Studio), then caption, audience and the final preview.
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { showConfirm } from '../../components/DialogHost';
 import { Icon } from '../../components/Icons';
 import { RichTextInput, richToPlain } from '../../components/RichText';
@@ -32,6 +32,12 @@ export function OverlayEditor({ post, update, busy, progress, onBack, onPublish,
   const [step, setStep] = useState(0);
   const details = step > 0;
   const [pv, setPv] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    if (Platform.OS !== 'android' || step === 0) return undefined;
+    const h = BackHandler.addEventListener('hardwareBackPress', () => { if (!busy) setStep(step - 1); return true; });
+    return () => h.remove();
+  }, [step, busy]);
+
   const opts = post.options ?? DEFAULT_PUBLISH_OPTIONS;
   const schedErr = scheduleError(opts);
   const scheduleAt = parseSchedule(opts.scheduleAt) ?? undefined;

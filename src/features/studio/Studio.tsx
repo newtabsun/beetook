@@ -2,7 +2,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
 import { uploadAudio } from '../../lib/api';
 import { friendlyError } from '../../lib/errors';
@@ -179,6 +179,10 @@ export function Studio({ post, update, busy, onBack, onNext, onDraft, active }: 
     t('music', 'Music', 'music', () => setSel({ k: 'sound' })), t('text', 'Text', 'type', addText), t('stickers', 'Stickers', 'smile', () => setPanel('stickers')), t('effects', 'Effects', 'sparkles', () => setPanel('effects')),
     t('picture', 'Picture', 'layers', () => void addPicture()), t('filters', 'Filters', 'palette', () => setPanel('filters')), t('adjust', 'Adjust', 'sliders', () => setPanel('adjust')), t('format', 'Format', 'crop', () => { setPlaying(false); setPanel('format'); }),
   ];
+
+  // The back button of the phone closes the panel, then the selection, and only then asks about leaving.
+  const back = useRef(() => false); back.current = () => { if (!active) return false; if (work) return true; if (panel) { close(); return true; } if (sel) { setSel(null); return true; } onBack(); return true; };
+  useEffect(() => { if (Platform.OS !== 'android') return undefined; const h = BackHandler.addEventListener('hardwareBackPress', () => back.current()); return () => h.remove(); }, []);
 
   /* ---- layout ---- */
   const [box, setBox] = useState({ w: 0, h: 0 }); const [wide, setWide] = useState(0); const kb = useKeyboardHeight();
