@@ -186,7 +186,12 @@ export function Studio({ post, update, busy, onBack, onNext, onDraft, active }: 
 
   /* ---- layout ---- */
   const [box, setBox] = useState({ w: 0, h: 0 }); const [wide, setWide] = useState(0); const { pad, open: typing, onLayout: onRoot } = useKeyboardPad();
-  const k = Math.min(box.w / FW, box.h / FH); const cropping = panel === 'format';
+  const fits = Math.min(box.w / FW, box.h / FH);
+  // While typing little room is left above the keyboard: the video keeps its size and slides until the text is in view.
+  const big = useRef({ w: 0, k: 0 }); if (big.current.w !== box.w) big.current = { w: box.w, k: 0 }; big.current.k = Math.max(big.current.k, fits);
+  const writing = panel === 'text' && box.h > 0 && fits < big.current.k * 0.8; const k = writing ? big.current.k : fits;
+  const over = Math.max(0, (FH * k - box.h) / 2); const slide = writing && mark ? Math.max(-over, Math.min(over, (0.5 - mark.y / 100) * FH * k)) : 0;
+  const cropping = panel === 'format';
   // While cropping the whole picture is shown, with the frame to pull over it.
   const seen = useMemo(() => (cropping ? { ...edit, cropRect: undefined, crop: undefined, fx: undefined } : edit), [edit, cropping]);
   const LOW = typing && panel ? 190 : 262;
@@ -240,7 +245,7 @@ export function Studio({ post, update, busy, onBack, onNext, onDraft, active }: 
 
       <View style={st.stage} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
         {k > 0 && (
-          <Pressable testID="stage" accessibilityLabel="Preview" onPress={() => { if (Date.now() - touched.current < 400) return; if (mark || panel === 'text') { setSelRaw(null); setPanel(null); } }} style={{ width: FW * k, height: FH * k, borderRadius: 10, overflow: 'hidden' }}>
+          <Pressable testID="stage" accessibilityLabel="Preview" onPress={() => { if (Date.now() - touched.current < 400) return; if (mark || panel === 'text') { setSelRaw(null); setPanel(null); } }} style={{ width: FW * k, height: FH * k, flexShrink: 0, borderRadius: 10, overflow: 'hidden', transform: [{ translateY: slide }] }}>
             <PostMedia kind={post.kind} sources={post.sources} edit={seen} width={FW * k} height={FH * k} active={active} sound hold={!playing || !active} seekTo={seekTo} onProgress={progress} onSource={setSrcDur}
               stage={{ still: stills[0], marks: cropping ? <View /> : <LiveMarks edit={edit} t={now} total={total} playing={playing} k={k} sel={mark?.id ?? null} onSelect={(id) => { setPlaying(false); if (mark?.id !== id) setSel({ k: 'mark', id }); }} onStart={begin} onEnd={end} onLive={(id, p) => write(setMark(id, p))} onDelete={dropMark} /> }} />
             {cropping && !(edit.rotate) && edit.fit !== 'fit' && <CropOverlay rect={cropOf(edit)} aspect={edit.cropAspect ?? 0} W={FW * k} H={FH * k} onChange={(r) => set({ cropRect: r, crop: undefined }, { key: 'crop' })} />}
