@@ -16,13 +16,14 @@ for i in $(seq 1 40); do sleep 3; dump | grep -q "Open Desu" && break; done
 tap "Open Desu"; sleep 5; shot page; say
 tap "Share screen"; sleep 2; tap "Allow &amp; Share Screen"; sleep 3; shot dialog; tap "Start now"; sleep 5; shot small; say
 for i in 1 2 3; do tap "Next page"; sleep 1; done
-tap "Talk to Desu"; sleep 2; shot listening; tap "Send now"; sleep 1; shot answering; sleep 5; say; [ -f frame.jpg ] && pic frame.jpg frame3
+tap "Talk to Desu"; sleep 2; shot listening; tap "Send now"; sleep 1; shot answering; shot speaking; sleep 5; say; [ -f frame.jpg ] && pic frame.jpg frame3
 rm -f frame.jpg; tap "Next page"; sleep 1; tap "Talk to Desu"; sleep 1; tap "Send now"; sleep 6; [ -f frame.jpg ] && pic frame.jpg frame4
 rm -f frame.jpg; tap "Talk to Desu"; sleep 1; tap "Send now"; sleep 6; [ -f frame.jpg ] && echo "still page: frame arrived again $(stat -c %s frame.jpg)"
 tap "Talk to Desu"; sleep 11; echo "after silence:"; say
 ffprobe -v error -show_entries stream=codec_name,sample_rate,channels,duration,bit_rate -of csv voice.m4a
 tap "Open Desu page"; sleep 2; shot full; adb shell input keyevent 4; sleep 2; echo "after back:"; say
-adb shell dumpsys media_projection | head -8
+adb shell dumpsys media_projection | head -8; adb shell dumpsys audio | grep -iE "com.beetook|player piid.*(started|released|stopped)" | tail -14
+tap "Talk to Desu"; sleep 1; tap "Send now"; for i in 1 2 3; do adb shell dumpsys audio | grep -E 'AudioPlaybackConfiguration.*state:started' | head -2; sleep 0.6; done; sleep 3
 tap "Stop sharing and close Desu"; sleep 2; echo "closed:"; say; adb shell dumpsys media_projection | head -5; adb shell dumpsys activity services $APP | grep -c ScreenCaptureService
 cat server.log
 adb logcat -d -v time -s ReactNativeJS:V AndroidRuntime:E | tail -40 | cut -c1-400

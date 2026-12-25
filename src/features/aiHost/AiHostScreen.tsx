@@ -7,6 +7,7 @@ import { HistoryPanel } from './components/HistoryPanel';
 import { BookOpenIcon, CloseIcon, ExitIcon, ImageIcon, KeyboardIcon, MenuIcon, MicIcon, MinimizeIcon, MonitorIcon, MuteIcon, SendIcon, VolumeIcon } from './components/Icons';
 import { TeamCard } from './DesuOrb';
 import type { Desu } from './useDesu';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardPad } from '../../components/KeyboardInset';
 
 const BG_IMAGE = require('./assets/desu-bg.jpg');
@@ -22,6 +23,7 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
   const [guide, setGuide] = useState(false);
   const [history, setHistory] = useState(false);
   const kb = useKeyboardPad();
+  const inset = useSafeAreaInsets(); // the picture fills the whole screen, the buttons stay clear of the system bars
   const box = useRef<ScrollView>(null);
   const { sharing } = d;
 
@@ -48,7 +50,7 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
       <View pointerEvents="none" style={styles.topScrim} />
       <View pointerEvents="none" style={styles.bottomScrim} />
 
-      <View style={[styles.flex, { paddingBottom: kb.pad }]}>
+      <View style={[styles.flex, { paddingTop: inset.top, paddingBottom: Math.max(kb.pad, inset.bottom) }]}>
         <View style={styles.header}>
           <View style={styles.headerLeft}>
             <Pressable onPress={() => setHistory(true)} accessibilityLabel="Conversation history" testID="ai-host-history" style={styles.menuBtn}><MenuIcon size={22} color="#ffffff" /></Pressable>
