@@ -113,5 +113,8 @@
   {"id": "king", "name": "King", "emoji": "👑", "coins": 2910, "file": "1797988785381.png", "art": "king_1", "fx": "royal", "ribbon": [0.5, 0.81, 0.44, -6]},
   {"id": "legend", "name": "Legend", "emoji": "🦁", "coins": 2960, "file": "1797988773978.png", "art": "legend_1", "fx": "hero", "ribbon": [0.5, 0.815, 0.44, -5]},
   {"id": "emperor_2", "name": "Emperor", "emoji": "🏛️", "coins": 3000, "file": "1797989743240.png", "art": "emperor_2_1", "fx": "rise", "ribbon": [0.5, 0.795, 0.34, 0]},
-  {"id": "royal_lion", "name": "Royal Lion", "emoji": "🦁", "coins": 4000, "file": "The_Royal_Lion_King_Unveils_A_Golden_Gift720p.mp4", "art": "royal_lion_1", "fx": "royal", "video": [0.6, 6.0, 1.9]}
+  {"id": "royal_lion", "name": "Royal Lion", "emoji": "🦁", "coins": 4000, "file": "The_Royal_Lion_King_Unveils_A_Golden_Gift720p.mp4", "art": "royal_lion_1", "fx": "royal", "video": "0.6-6.6 2.5"},
+  {"id": "royal_march", "name": "Royal March", "emoji": "👑", "coins": 5500, "file": "1.mp4 (2026-12-25)", "art": "royal_march_1", "fx": "royal", "video": "0-5x1.5,5-10 6.3 0.12,0.3,0.76"},
+  {"id": "lion_battle", "name": "Lion Battle", "emoji": "🥊", "coins": 6500, "file": "2.mp4 (2026-12-25)", "art": "lion_battle_1", "fx": "royal", "video": "0-3,3-6x1.6,6-9 0.7 0.0,0.55,1"},
+  {"id": "lion_pride", "name": "Lion Pride", "emoji": "🦁", "coins": 7999, "file": "3.mp4 (2026-12-25)", "art": "lion_pride_1", "fx": "royal", "video": "0-8 1.0 0.36,0.5,0.64"}
 ]
