@@ -342,9 +342,6 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   let lowSrc: string | null = null;
   for (const s of p.sources) {
     if (p.kind === 'video' && mode === 'publish' && !/^https?:/.test(s)) {
-      // Safety check runs in parallel with the render/upload and is awaited before the post is created.
-      const check = assertVideoAllowed(s);
-      check.catch(() => undefined); // reported by the await below
       // Android: everything made in the editor is drawn into the file. If that fails the person hears it: posting the unedited
       // recording instead (as before) is never what was wanted.
       const base = done;
@@ -353,6 +350,10 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
         small = await renderPost(p, (n) => onProgress?.(base + n * 0.004, total)).catch((e: Error) => { throw new Error(`The edited video could not be made: ${e.message}`); });
         baked = true; finished = small;
       } else small = await compressVideo(s);
+      // Safety check of what will really be published (with pictures laid on top, duet partner, only the kept clips). It runs while
+      // the file is uploaded and is awaited before the post is created.
+      const check = assertVideoAllowed(small);
+      check.catch(() => undefined); // reported by the await below
       const from = baked ? 0.4 : 0;
       try { stream_uid = await uploadToStream(small, (f) => onProgress?.(base + from + f * (0.98 - from), total)); media_urls.push(streamHls(stream_uid)); }
       catch (e) { if (/1 GB|10 minutes|1080p/.test((e as Error).message)) throw e; media_urls.push(await uploadMedia(small, 'video')); lowSrc = small; }
