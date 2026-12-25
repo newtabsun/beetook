@@ -5,7 +5,9 @@ export type Inset = { t: number; r: number; b: number; l: number };
 /** Sticker / label / media overlay (web `Overlay` parity). Positions are % of the frame. */
 export interface ObjOverlay {
   id: string;
-  kind: 'sticker' | 'label' | 'media';
+  kind: 'sticker' | 'label' | 'media' | 'text';
+  /** Text only. */ color?: string; bg?: 'none' | 'box' | 'pill' | 'outline' | 'neon'; font?: 'bold' | 'serif' | 'script' | 'mono';
+  /** How it comes and goes (studio/fx.ts textAnim). */ anim?: string;
   content: string;
   styleId?: string;
   mediaType?: 'image' | 'video';
@@ -22,6 +24,13 @@ export interface ObjOverlay {
 export interface VideoFx { id: string; type: string; at: number; dur: number }
 
 export interface MediaEdit {
+  /** 2 = every time below is in seconds of the FINISHED video and sizes are for a frame 360 wide. */
+  v?: 2;
+  /** Whole picture with a blurred background instead of filling the frame. */ fit?: 'fill' | 'fit';
+  /** Seconds of every photo (photo posts) and the transition into it. */ lens?: number[]; photoTr?: (string | undefined)[];
+  /** Seconds between two beats of the music; effects move with it. */ beat?: number;
+  /** Second of the added sound where it begins; seconds it fades out at the end; false = play once. */ soundStart?: number; soundFade?: number; soundLoop?: boolean;
+  /** Name of the template that was applied. */ template?: string;
   themeId?: number;
   seconds?: number;
   trimStart?: number;
@@ -66,11 +75,12 @@ export interface MediaEdit {
   /** Added in the editor: original video sound keeps playing (mixed) and the added sound loops. */
   mix?: boolean;
   /** Duet: original post shown as a floating video; x/y/scale normalized to the frame (0–1). */
-  duet?: { postId: string; url: string; username: string; soundId?: string | null; x: number; y: number; scale: number };
+  duet?: { postId: string; url: string; username: string; soundId?: string | null; x: number; y: number; scale: number;
+    mode?: 'pip' | 'side' | 'stack' | 'react'; /** Loudness of the original video (0-1); my own is `volume`. */ vol?: number };
 }
 
 /** Kept clip ranges (source seconds) after trim/split/delete; played back-to-back. */
-export type Seg = { s: number; e: number };
+export type Seg = { s: number; e: number; /** Speed. */ sp?: number; /** Loudness 0-2. */ vol?: number; /** Transition into this clip and its length. */ tr?: string; td?: number };
 
 export function segmentsOf(e: MediaEdit | undefined, dur: number): Seg[] {
   if (e?.segments?.length) return e.segments;

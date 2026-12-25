@@ -63,11 +63,22 @@ export function transitionFrame(id: string, p: number, W = 400, H = 710): Fx {
 
 // ---------- Themes ----------
 type Hold = (q: number, beat: number, W: number, H: number) => Fx;
-export interface NativeTheme { id: number; name: string; cat: string; desc: string; tin: string; tout: string; hold?: Hold; bars?: boolean }
+export interface NativeTheme { id: number; name: string; cat: string; desc: string; tin: string; tout: string; hold?: Hold; bars?: boolean; /** Transitions used one after the other instead of tin/tout. */ seq?: string[]; /** Beats per photo, repeated: gives the music its accents. */ pace?: number[]; look?: string }
 const pulse = (q: number, amt: number) => ({ transform: [{ scale: 1 + amt * Math.exp(-q * 9) }] });
 const DISCO = ['#FF2D55', '#00E5FF', '#B6FF3B', '#FFB020', '#B388FF'];
 
 export const NATIVE_THEMES: NativeTheme[] = [
+  // Modern: photos overlap while they change, and the length of every photo follows a rhythm.
+  { id: 2101, cat: 'modern', name: 'Smooth Flow', desc: 'Pushes and slides with a slow zoom', tin: 'push', tout: 'push', seq: ['push', 'cover', 'pushUp', 'through'], pace: [2, 2, 1, 1], hold: (q) => ({ transform: [{ scale: 1.03 + 0.07 * q }] }) },
+  { id: 2102, cat: 'modern', name: 'Hype Cut', desc: 'Short hits, then one long photo', tin: 'through', tout: 'through', seq: ['through', 'whip', 'zoomPunch', 'flash'], pace: [1, 1, 1, 1, 2], hold: (q) => pulse(q, 0.1) },
+  { id: 2103, cat: 'modern', name: 'Soft Memories', desc: 'Crossfades with gentle movement', tin: 'fadeX', tout: 'fadeX', seq: ['fadeX', 'melt'], pace: [4], look: 'rosy', hold: (q, b, W) => ({ transform: [{ scale: 1.08 + 0.05 * q }, { translateX: (b % 2 ? 1 : -1) * W * 0.025 * (q - 0.5) }] }) },
+  { id: 2104, cat: 'modern', name: 'Cube World', desc: 'Photos turn like a cube', tin: 'cube', tout: 'cube', seq: ['cube'], pace: [2], hold: (q) => ({ transform: [{ scale: 1.02 + 0.03 * q }] }) },
+  { id: 2105, cat: 'modern', name: 'Golden Film', desc: 'Warm film look, bars and light', tin: 'melt', tout: 'melt', seq: ['fadeX', 'leak', 'melt'], pace: [4, 2, 2], bars: true, look: 'honey', hold: (q) => ({ transform: [{ scale: 1.04 + 0.08 * q }] }) },
+  { id: 2106, cat: 'modern', name: 'Street Style', desc: 'Swings, pushes and beat bounces', tin: 'swing', tout: 'swing', seq: ['swing', 'push', 'zoomPunch'], pace: [1, 1, 2], look: 'vivid', hold: (q, b) => ({ transform: [{ scale: 1.06 + 0.06 * Math.exp(-((q * 2) % 1) * 8) }, { rotate: `${b % 2 ? 1.2 : -1.2}deg` }] }) },
+  { id: 2107, cat: 'modern', name: 'Night Party', desc: 'Colour hits and flash cuts', tin: 'flash', tout: 'flash', seq: ['flash', 'through', 'glitch', 'whip'], pace: [1, 1, 1, 1], look: 'velvet', hold: (q, b) => ({ ...pulse((q * 2) % 1, 0.08), overlay: tint(DISCO[b % DISCO.length], 0.2 * Math.exp(-q * 4)) }) },
+  { id: 2108, cat: 'modern', name: 'Wedding', desc: 'Slow, bright and elegant', tin: 'fadeX', tout: 'fadeX', seq: ['fadeX', 'cover'], pace: [4, 4], look: 'studio', hold: (q, b) => ({ transform: [{ scale: b % 2 ? 1.12 - 0.08 * q : 1.04 + 0.08 * q }] }) },
+  { id: 2109, cat: 'modern', name: 'Travel Vlog', desc: 'Whips between places, wide bars', tin: 'whip', tout: 'whip', seq: ['whip', 'push', 'pushUp'], pace: [2, 1, 1], look: 'cinema', hold: (q, b, W) => ({ transform: [{ scale: 1.1 }, { translateX: (b % 2 ? 1 : -1) * W * 0.04 * (q - 0.5) }] }) },
+  { id: 2110, cat: 'modern', name: 'Mono Story', desc: 'Black and white with slow zoom', tin: 'fadeX', tout: 'dip', seq: ['fadeX', 'dip'], pace: [4, 2], look: 'lux', hold: (q) => ({ transform: [{ scale: 1.02 + 0.1 * q }] }) },
   { id: 2001, cat: 'beat', name: 'Punch Pop', desc: 'Hard zoom punch on every beat', tin: 'zoomPunch', tout: 'stutter', hold: (q) => pulse(q, 0.08) },
   { id: 2002, cat: 'beat', name: 'Flash Drop', desc: 'White flash then the photo drops in', tin: 'drop', tout: 'flash' },
   { id: 2003, cat: 'beat', name: 'Bass Shake', desc: 'Camera shake on the kick', tin: 'shake', tout: 'shake', hold: (q) => ({ transform: [{ translateX: Math.sin(q * 70) * 6 * Math.exp(-q * 6) }, { scale: 1.05 }] }) },
@@ -100,7 +111,7 @@ export const NATIVE_THEMES: NativeTheme[] = [
   { id: 2029, cat: 'trend', name: 'Prism Shift', desc: 'RGB shifts and side jitter', tin: 'glitch', tout: 'whip', hold: (q, b) => ({ transform: [{ scale: 1.06 }, { translateX: (Math.floor(q * 8) % 2 ? 4 : -4) * Math.exp(-q * 3) }], overlay: tint(b % 2 ? '#00F0FF' : '#FF0080', 0.1 * Math.exp(-q * 4)) }) },
   { id: 2030, cat: 'trend', name: 'Bass Drop', desc: 'Big hit + shake on each drop', tin: 'zoomPunch', tout: 'shake', hold: (q) => ({ transform: [{ scale: 1 + 0.12 * Math.exp(-q * 7) }, { translateX: Math.sin(q * 80) * 7 * Math.exp(-q * 9) }] }) },
 ];
-export const NATIVE_THEME_CATS: Record<string, string> = { trend: 'Trending', beat: 'Beat', smooth: 'Smooth', cinematic: 'Cinematic', glitch: 'Glitch', party: 'Party' };
+export const NATIVE_THEME_CATS: Record<string, string> = { modern: 'Modern', trend: 'Trending', beat: 'Beat', smooth: 'Smooth', cinematic: 'Cinematic', glitch: 'Glitch', party: 'Party' };
 export const nativeThemeFor = (id: number) => NATIVE_THEMES.find((t) => t.id === id) ?? NATIVE_THEMES[Math.abs(id) % NATIVE_THEMES.length];
 
 /** Frame of a slideshow at time t: which photo is visible and its combined motion. */

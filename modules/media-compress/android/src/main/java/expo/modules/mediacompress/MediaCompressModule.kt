@@ -5,18 +5,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
-import androidx.media3.common.audio.AudioProcessor
-import androidx.media3.common.audio.ChannelMixingAudioProcessor
-import androidx.media3.common.audio.ChannelMixingMatrix
-import androidx.media3.common.audio.SonicAudioProcessor
-import androidx.media3.effect.SpeedChangeEffect
-import androidx.media3.effect.Brightness
-import androidx.media3.effect.Contrast
-import androidx.media3.effect.HslAdjustment
-import androidx.media3.effect.RgbAdjustment
-import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.common.MimeTypes
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
@@ -33,6 +22,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 
 /** Re-encodes a video to H.264, short side ≤ 1080 px, ~4 Mbps, using Media3 Transformer (hardware encoder). */
+@androidx.media3.common.util.UnstableApi
 class MediaCompressModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MediaCompress")
@@ -114,143 +104,36 @@ class MediaCompressModule : Module() {
       }
     }
 
-    /** Photo/slideshow post → one 1080x1920 H.264/AAC MP4: photos in order, `seconds` each, filter baked,
-     *  optional sound on a looping sequence that the photo sequence length trims (single clock → no A/V drift). */
-    AsyncFunction("slideshow") { uris: List<String>, spec: Map<String, Any?>, promise: Promise ->
+    Events("onRenderProgress")
+
+    AsyncFunction("studio") { spec: Map<String, Any?>, promise: Promise ->
       val ctx = appContext.reactContext
-      if (ctx == null || uris.isEmpty()) {
-        promise.reject("E_SLIDES", "Nothing to render", null)
-        return@AsyncFunction
+      if (ctx == null) { promise.reject("E_NO_CONTEXT", "No Android context", null); return@AsyncFunction }
+      StudioRender.render(ctx, spec, { sendEvent("onRenderProgress", mapOf("pct" to it)) }) { out, e ->
+        if (out != null) promise.resolve(out) else promise.reject("E_RENDER", why(e), e)
       }
-      val out = File(ctx.cacheDir, "bee-s-${System.currentTimeMillis()}.mp4")
-      Handler(Looper.getMainLooper()).post {
-        try {
-          val ms = (((spec["seconds"] as? Number)?.toDouble() ?: 2.0).coerceIn(0.3, 30.0) * 1000).toLong()
-          val soundUrl = spec["soundUrl"] as? String
-          val soundVolume = (spec["soundVolume"] as? Number)?.toFloat() ?: 1f
-          val videoFx = mutableListOf<Effect>().apply {
-            addAll(colorFx(spec["color"]))
-            add(Presentation.createForWidthAndHeight(1080, 1920, Presentation.LAYOUT_SCALE_TO_FIT))
-          }
-          val photos = uris.map { u ->
-            EditedMediaItem.Builder(
-              MediaItem.Builder().setUri(Uri.parse(u)).setMimeType(MimeTypes.IMAGE_JPEG).setImageDurationMs(ms).build()
-            ).setFrameRate(30).setEffects(Effects(listOf(), videoFx)).build()
-          }
-          val sequences = mutableListOf(EditedMediaItemSequence(photos, false))
-          if (!soundUrl.isNullOrEmpty()) {
-            val gainFx = if (soundVolume != 1f) listOf<AudioProcessor>(ChannelMixingAudioProcessor().apply {
-              putChannelMixingMatrix(ChannelMixingMatrix.create(1, 1).scaleBy(soundVolume))
-              putChannelMixingMatrix(ChannelMixingMatrix.create(2, 2).scaleBy(soundVolume))
-            }) else listOf()
-            val snd = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(soundUrl)))
-              .setRemoveVideo(true).setEffects(Effects(gainFx, listOf())).build()
-            sequences.add(EditedMediaItemSequence(listOf(snd), true))
-          }
-          val composition = Composition.Builder(sequences).experimentalSetForceAudioTrack(true).build()
-          val encoders = DefaultEncoderFactory.Builder(ctx)
-            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(8_000_000).build())
-            .build()
-          Transformer.Builder(ctx)
-            .setVideoMimeType(MimeTypes.VIDEO_H264)
-            .setAudioMimeType(MimeTypes.AUDIO_AAC)
-            .setEncoderFactory(encoders)
-            .addListener(object : Transformer.Listener {
-              override fun onCompleted(composition: Composition, result: ExportResult) {
-                promise.resolve("file://${out.absolutePath}")
-              }
-              override fun onError(composition: Composition, result: ExportResult, e: ExportException) {
-                out.delete()
-                promise.reject("E_SLIDES", e.message ?: "Slideshow render failed", e)
-              }
-            })
-            .build()
-            .start(composition, out.absolutePath)
-        } catch (e: Throwable) {
-          out.delete()
-          promise.reject("E_SLIDES", e.message ?: "Slideshow render failed", e)
-        }
+    }
+    Function("cancelStudio") { StudioRender.cancel() }
+
+    AsyncFunction("join") { parts: List<Map<String, Any?>>, promise: Promise ->
+      val ctx = appContext.reactContext
+      if (ctx == null) { promise.reject("E_NO_CONTEXT", "No Android context", null); return@AsyncFunction }
+      StudioRender.join(ctx, parts, { sendEvent("onRenderProgress", mapOf("pct" to it)) }) { out, e ->
+        if (out != null) promise.resolve(out) else promise.reject("E_JOIN", why(e), e)
       }
     }
 
-    /** On-device mux: kept segments + speed + optional added sound → one H.264/AAC MP4 (≤1080p). */
-    AsyncFunction("render") { uri: String, spec: Map<String, Any?>, promise: Promise ->
-      val ctx = appContext.reactContext
-      if (ctx == null) {
-        promise.reject("E_NO_CONTEXT", "No Android context", null)
-        return@AsyncFunction
-      }
-      val out = File(ctx.cacheDir, "bee-r-${System.currentTimeMillis()}.mp4")
-      Handler(Looper.getMainLooper()).post {
-        try {
-          @Suppress("UNCHECKED_CAST")
-          val segs = (spec["segments"] as? List<Map<String, Any?>>).orEmpty()
-            .map { ((it["s"] as Number).toDouble() * 1000).toLong() to ((it["e"] as Number).toDouble() * 1000).toLong() }
-            .filter { it.second > it.first }
-          val speed = (spec["speed"] as? Number)?.toFloat()?.takeIf { it > 0f } ?: 1f
-          val volume = (spec["volume"] as? Number)?.toFloat() ?: 1f
-          val keepOriginal = spec["keepOriginal"] as? Boolean ?: true
-          val soundUrl = spec["soundUrl"] as? String
-          val soundVolume = (spec["soundVolume"] as? Number)?.toFloat() ?: 1f
-          val bitrate = (spec["bitrate"] as? Number)?.toInt() ?: 4_000_000
+    AsyncFunction("loudness") { uri: String, maxSec: Double -> StudioRender.loudness(appContext.reactContext ?: throw IllegalStateException("No Android context"), uri, maxSec) }
 
-          fun gain(v: Float): ChannelMixingAudioProcessor = ChannelMixingAudioProcessor().apply {
-            putChannelMixingMatrix(ChannelMixingMatrix.create(1, 1).scaleBy(v))
-            putChannelMixingMatrix(ChannelMixingMatrix.create(2, 2).scaleBy(v))
-          }
-          val ranges = if (segs.isEmpty()) listOf<Pair<Long, Long>?>(null) else segs
-          val videoItems = ranges.map { r ->
-            val mi = MediaItem.Builder().setUri(Uri.parse(uri))
-            if (r != null) mi.setClippingConfiguration(
-              MediaItem.ClippingConfiguration.Builder().setStartPositionMs(r.first).setEndPositionMs(r.second).build()
-            )
-            val audioFx = mutableListOf<AudioProcessor>()
-            if (speed != 1f) audioFx.add(SonicAudioProcessor().apply { setSpeed(speed); setPitch(1f) })
-            if (volume != 1f) audioFx.add(gain(volume))
-            val videoFx = mutableListOf<Effect>().apply { (spec["skin"] as? List<*>)?.mapNotNull { (it as? Number)?.toFloat() }.let { fxl -> val fx = if (fxl != null && fxl.size == 3) fxl.toFloatArray() else floatArrayOf(0f, 0f, 0f); val bv = (spec["beauty"] as? Number)?.toFloat() ?: 0f; if (bv > 0f || fx.any { it > 0f }) add(BeautyEffect(bv, fx)) }; addAll(colorFx(spec["color"])); fit1080(ctx, uri)?.let { add(it) } }
-            if (speed != 1f) videoFx.add(0, SpeedChangeEffect(speed))
-            EditedMediaItem.Builder(mi.build())
-              .setRemoveAudio(!keepOriginal)
-              .setEffects(Effects(audioFx, videoFx))
-              .build()
-          }
-          val sequences = mutableListOf(EditedMediaItemSequence(videoItems, false))
-          if (!soundUrl.isNullOrEmpty()) {
-            val snd = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(soundUrl)))
-              .setRemoveVideo(true)
-              .setEffects(Effects(if (soundVolume != 1f) listOf(gain(soundVolume)) else listOf(), listOf()))
-              .build()
-            sequences.add(EditedMediaItemSequence(listOf(snd), true))
-          }
-          val composition = Composition.Builder(sequences).build()
-          val encoders = DefaultEncoderFactory.Builder(ctx)
-            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
-            .build()
-          Transformer.Builder(ctx)
-            .setVideoMimeType(MimeTypes.VIDEO_H264)
-            .setAudioMimeType(MimeTypes.AUDIO_AAC)
-            .setEncoderFactory(encoders)
-            .addListener(object : Transformer.Listener {
-              override fun onCompleted(composition: Composition, result: ExportResult) {
-                promise.resolve("file://${out.absolutePath}")
-              }
-              override fun onError(composition: Composition, result: ExportResult, e: ExportException) {
-                out.delete()
-                promise.reject("E_RENDER", e.message ?: "Render failed", e)
-              }
-            })
-            .build()
-            .start(composition, out.absolutePath)
-        } catch (e: Throwable) {
-          out.delete()
-          promise.reject("E_RENDER", e.message ?: "Render failed", e)
-        }
-      }
-    }
+    AsyncFunction("facts") { uri: String -> StudioRender.facts(appContext.reactContext ?: throw IllegalStateException("No Android context"), uri).let { mapOf("w" to it.w, "h" to it.h, "sec" to it.ms / 1000.0, "audio" to it.audio) } }
   }
 }
 
+/** The whole chain of causes: "Export failed" alone says nothing. */
+internal fun why(e: Throwable?): String = generateSequence(e) { it.cause }.take(4).mapNotNull { it.message?.take(160) ?: it.javaClass.simpleName }.distinct().joinToString(" < ").ifEmpty { "Render failed" }
+
 /** Downscale so the short side is <=1080 (displayed orientation); null when already small or unknown. */
+@androidx.media3.common.util.UnstableApi
 internal fun fit1080(ctx: Context, uri: String): Presentation? {
   val r = MediaMetadataRetriever()
   return try {
@@ -262,19 +145,4 @@ internal fun fit1080(ctx: Context, uri: String): Presentation? {
     if (minOf(w, h) <= 1080) null
     else Presentation.createForHeight(if (h <= w) 1080 else ((h * 1080L / w).toInt() and 1.inv()))
   } catch (e: Exception) { null } finally { try { r.release() } catch (_: Exception) {} }
-}
-
-/** Filter bake: same numbers the app previews (brightness/contrast -1..1, saturation -100..100, hue deg, RGB scales). */
-internal fun colorFx(raw: Any?): List<Effect> {
-  @Suppress("UNCHECKED_CAST")
-  val c = raw as? Map<String, Any?> ?: return emptyList()
-  fun n(k: String, d: Float) = (c[k] as? Number)?.toFloat() ?: d
-  val out = mutableListOf<Effect>()
-  val b = n("brightness", 0f); val ct = n("contrast", 0f); val s = n("saturation", 0f); val h = n("hue", 0f)
-  if (b != 0f) out.add(Brightness(b.coerceIn(-1f, 1f)))
-  if (ct != 0f) out.add(Contrast(ct.coerceIn(-1f, 1f)))
-  if (s != 0f || h != 0f) out.add(HslAdjustment.Builder().adjustSaturation(s.coerceIn(-100f, 100f)).adjustHue(h).build())
-  val r = n("r", 1f); val g = n("g", 1f); val bl = n("b", 1f)
-  if (r != 1f || g != 1f || bl != 1f) out.add(RgbAdjustment.Builder().setRedScale(r).setGreenScale(g).setBlueScale(bl).build())
-  return out
 }

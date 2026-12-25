@@ -11,11 +11,16 @@ android {
   defaultConfig {
     versionCode 1
     versionName "0.1.0"
+    testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
   }
 }
 
 dependencies {
-  implementation "androidx.media3:media3-transformer:1.6.1"
-  implementation "androidx.media3:media3-effect:1.6.1"
-  implementation "androidx.media3:media3-common:1.6.1"
+  // Must be the version expo-video and expo-audio bring (see their build.gradle). With an older transformer next to a newer
+  // media3-common every render failed at run time and the unedited video was posted instead.
+  implementation "androidx.media3:media3-transformer:1.9.0"
+  implementation "androidx.media3:media3-effect:1.9.0"
+  implementation "androidx.media3:media3-common:1.9.0"
+  androidTestImplementation "androidx.test:runner:1.6.2"
+  androidTestImplementation "androidx.test.ext:junit:1.2.1"
 }
