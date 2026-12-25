@@ -116,5 +116,9 @@
   {"id": "royal_lion", "name": "Royal Lion", "emoji": "🦁", "coins": 4000, "file": "The_Royal_Lion_King_Unveils_A_Golden_Gift720p.mp4", "art": "royal_lion_1", "fx": "royal", "video": "0.6-6.6 2.5"},
   {"id": "royal_march", "name": "Royal March", "emoji": "👑", "coins": 5500, "file": "1.mp4 (2026-12-25)", "art": "royal_march_1", "fx": "royal", "video": "0-5x1.5,5-10 6.3 0.12,0.3,0.76"},
   {"id": "lion_battle", "name": "Lion Battle", "emoji": "🥊", "coins": 6500, "file": "2.mp4 (2026-12-25)", "art": "lion_battle_1", "fx": "royal", "video": "0-3,3-6x1.6,6-9 0.7 0.0,0.55,1"},
-  {"id": "lion_pride", "name": "Lion Pride", "emoji": "🦁", "coins": 7999, "file": "3.mp4 (2026-12-25)", "art": "lion_pride_1", "fx": "royal", "video": "0-8 1.0 0.36,0.5,0.64"}
+  {"id": "lion_pride", "name": "Lion Pride", "emoji": "🦁", "coins": 7999, "file": "3.mp4 (2026-12-25)", "art": "lion_pride_1", "fx": "royal", "video": "0-8 1.0 0.36,0.5,0.64"},
+  {"id": "tiger_roar", "name": "Tiger Roar", "emoji": "🐯", "coins": 4500, "file": "4.mp4 (2026-12-25)", "art": "tiger_roar_1", "fx": "royal", "video": "0-3x1.5,3-5.6,5.6-7.8x2.2,7.8-9.8 4.0 0.14,0.56,0.76"},
+  {"id": "tiger_battle", "name": "Tiger Battle", "emoji": "🐅", "coins": 4999, "file": "5.mp4 (2026-12-25)", "art": "tiger_battle_1", "fx": "royal", "video": "0-5.3 1.4 0,0.5,1"},
+  {"id": "elephant_march", "name": "Elephant March", "emoji": "🐘", "coins": 10000, "file": "6.mp4 (2026-12-25)", "art": "elephant_march_1", "fx": "royal", "video": "0-7.7 0.7 0.08,0.4,0.9"},
+  {"id": "fire_dragon", "name": "Fire Dragon", "emoji": "🐉", "coins": 11000, "file": "7.mp4 (2026-12-25)", "art": "fire_dragon_1", "fx": "royal", "video": "0-2.5x1.25,2.5-5x1.4,5-9 6.3 0,0.45,1"}
 ]

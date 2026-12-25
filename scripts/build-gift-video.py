@@ -56,7 +56,16 @@ def key(im, kind):
         C = C * (1 - .92 * w[..., None]) + F * a[..., None] * .92 * w[..., None]
         s = np.maximum(0, surplus(C, kind)) * np.maximum(band, (deep & (raw < .62)).astype(np.float32))
         for k in ((2,) if kind == 'blue' else (0, 2)): C[..., k] -= s
+    # dust, smoke and the glow of fire took on the background's colour: back to grey, sand or orange
+    if kind != 'green':
+        t = 1. if kind == 'blue' else np.clip((.97 - a) / .1, 0, 1); C[..., 2] -= np.maximum(0, C[..., 2] - C[..., 1]) * t
+        thin = np.clip((.95 - a) / .3, 0, 1); C[..., 1] += np.maximum(0, .62 * C[..., 0] - C[..., 1]) * thin; C[..., 2] += np.maximum(0, .42 * C[..., 0] - C[..., 2]) * thin
     return np.clip(np.minimum(C, (a * 255)[..., None]), 0, 255), a
+
+def ground(im, kind):
+    """Height of a strip of background under the scene (0 when the ground reaches the bottom)."""
+    f = im[-200:].astype(np.float32); hit = surplus(f, kind) < 90; first = np.where(hit.any(0), hit[::-1].argmax(0), 0); g = np.percentile(first, 99)
+    return float(g) if (first > 3).mean() > .35 and g < 120 else 0.
 
 def probe(src, what, stream='v'):
     return subprocess.run(['ffprobe', '-v', 'error', '-select_streams', stream, '-show_entries', f'stream={what}', '-of', 'csv=p=0', src], capture_output=True, text=True).stdout.strip()
@@ -76,9 +85,13 @@ if __name__ == '__main__':
         ['-vf', 'scale=out_color_matrix=bt709:out_range=tv', '-c:v', 'libx264', '-profile:v', 'high', '-level', '4.0', '-preset', 'slow', '-crf', '25', '-maxrate', '3500k', '-bufsize', '5000k', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
          '-movflags', '+faststart', str(out / f'{art}.mp4')], stdin=subprocess.PIPE)
     want = [round(t * rate) for t in times]; need = set(want); at = 0; kind = None; photo = round(still * rate)
+    gaps = []
+    for im in frames(src): kind = kind or kind_of(im); gaps.append(ground(im, kind))
+    drop = np.minimum.accumulate(1.12 * np.convolve(np.pad(gaps, 12, 'edge'), np.ones(25) / 25, 'valid')) if gaps[0] > 0 and np.median(gaps[len(gaps) // 2:]) == 0 else np.zeros(len(gaps))  # sets a floating scene down on the bottom
     for i, im in enumerate(frames(src)):
         if i not in need and i != photo: continue
-        kind = kind or kind_of(im); C, a = key(im, kind)
+        if drop[i] >= 1: k = int(round(drop[i])); im = np.vstack([np.repeat(im[:1], k, 0), im[:-k]])
+        C, a = key(im, kind)
         if i == photo:
             s = np.dstack([np.clip(C / np.maximum(a, 1e-3)[..., None], 0, 255)[..., ::-1], a * 255]).astype(np.uint8)
             x, y, w, h = cv2.boundingRect(cv2.morphologyEx((s[..., 3] > 60).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))); whole = s[y:y + h, x:x + w]
