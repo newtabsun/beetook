@@ -2,7 +2,7 @@
 import { Image, Platform, Text, View, type TextStyle } from 'react-native';
 import type { ObjOverlay } from '../editor/edit';
 import { TEXT_STICKERS } from '../editor/ObjTools';
-import { FW } from './model';
+import { FH, FW } from './model';
 
 const web = Platform.OS === 'web';
 export const FONTS: { id: NonNullable<ObjOverlay['font']>; name: string; family?: string; weight: TextStyle['fontWeight'] }[] = [
@@ -36,11 +36,13 @@ export function MarkBody({ o, onReady }: { o: ObjOverlay; onReady?: () => void }
   return <Text style={[{ fontSize: o.size, fontWeight: '900' }, st]} numberOfLines={1}>{o.content}</Text>;
 }
 
+/** Height of the box a text is laid out in. In a box without height Android gives its text no height either. */
+const ROOM = 900;
 /** Positioned in the frame; `extra` = movement of its animation. */
 export function MarkBox({ o, extra, children }: { o: ObjOverlay; extra?: object[]; children: React.ReactNode }) {
   return (
-    <View pointerEvents="box-none" style={{ position: 'absolute', left: `${o.x}%`, top: `${o.y}%`, width: 0, height: 0, alignItems: 'center', justifyContent: 'center', overflow: 'visible', transform: (extra ?? []) as never }}>
-      <View pointerEvents="box-none" style={{ width: FW, alignItems: 'center', transform: [{ rotate: `${o.rotate}deg` }] }}>{children}</View>
+    <View pointerEvents="box-none" style={{ position: 'absolute', left: (o.x / 100) * FW - FW / 2, top: (o.y / 100) * FH - ROOM / 2, width: FW, height: ROOM, alignItems: 'center', justifyContent: 'center', transform: (extra ?? []) as never }}>
+      <View pointerEvents="box-none" style={{ transform: [{ rotate: `${o.rotate}deg` }] }}>{children}</View>
     </View>
   );
 }

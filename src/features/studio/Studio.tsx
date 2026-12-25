@@ -2,7 +2,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon, type IconName } from '../../components/Icons';
 import { uploadAudio } from '../../lib/api';
 import { friendlyError } from '../../lib/errors';
@@ -269,7 +269,7 @@ export function Studio({ post, update, busy, onBack, onNext, onDraft, active }: 
 
 const st = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000' },
-  top: { paddingTop: Platform.OS === 'web' ? 10 : 40, paddingHorizontal: 10, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  top: { paddingTop: 10, paddingHorizontal: 10, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   round: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' }, off: { opacity: 0.3 },
   draft: { height: 34, paddingHorizontal: 14, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.12)', justifyContent: 'center' }, draftT: { color: '#fff', fontWeight: '800', fontSize: 13 },
   next: { height: 34, paddingHorizontal: 18, borderRadius: 17, backgroundColor: colors.primary, justifyContent: 'center' }, nextT: { color: '#000', fontWeight: '900', fontSize: 13 },

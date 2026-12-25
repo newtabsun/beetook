@@ -12,7 +12,10 @@ const css = (l: LookSpec) => (plainLook(l) ? 'none' : `brightness(${l.b}) contra
 
 const loadImg = (src: string) => new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => bad(new Error('A picture could not be loaded')); i.src = src; });
 async function loadVideo(src: string): Promise<HTMLVideoElement> {
-  const v = document.createElement('video'); v.crossOrigin = 'anonymous'; v.playsInline = true; v.preload = 'auto'; v.src = src;
+  const v = document.createElement('video'); v.crossOrigin = 'anonymous'; v.playsInline = true; v.preload = 'auto';
+  // The whole file first: jumping between clips then never waits for the internet.
+  const r = await fetch(src); if (!r.ok) throw new Error(`The video could not be loaded (HTTP ${r.status})`);
+  v.src = URL.createObjectURL(await r.blob());
   await new Promise<void>((ok, bad) => { const t = setTimeout(() => bad(new Error('The video took too long to load')), 45000); v.onloadeddata = () => { clearTimeout(t); ok(); }; v.onerror = () => { clearTimeout(t); bad(new Error('The video could not be loaded')); }; });
   return v;
 }
@@ -119,7 +122,7 @@ export async function renderWeb(p: { kind: 'photos' | 'video'; sources: string[]
   const draw = (t: number) => paint(g, layersAt(input, Math.min(t, total - 1e-3), total), pic, look);
   const walk = new Walker();
   try {
-    if (v) { v.loop = false; const s0 = walk.seek(clips, 0); if (Math.abs(v.currentTime - s0) > 0.02) { v.currentTime = s0; await new Promise((r) => { v.onseeked = r; }); } }
+    if (v) { v.loop = false; const s0 = walk.seek(clips, 0); if (Math.abs(v.currentTime - s0) > 0.02) { v.currentTime = s0; await new Promise((r) => { v.onseeked = r; setTimeout(r, 4000); }); } }
     draw(0);
     rec.start(500);
     if (v) await v.play(); if (other) await other.play(); if (music) await music.play();
@@ -145,7 +148,7 @@ export async function renderWeb(p: { kind: 'photos' | 'video'; sources: string[]
     });
     await new Promise<void>((ok) => { rec.onstop = () => ok(); if (rec.state === 'inactive') ok(); else rec.stop(); });
   } finally {
-    [v, other, music].forEach((m) => { if (m) { m.pause(); m.removeAttribute('src'); m.load(); } });
+    [v, other, music].forEach((m) => { if (m) { m.pause(); if (m.src.startsWith('blob:')) URL.revokeObjectURL(m.src); m.removeAttribute('src'); m.load(); } });
     if (rec.state !== 'inactive') rec.stop();
     void ctx.close().catch(() => undefined);
   }
