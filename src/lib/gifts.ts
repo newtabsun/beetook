@@ -1,10 +1,18 @@
 /** Gift catalog: the single source of truth is the `gift_catalog` table. Names, emoji, tiers and prices are only
  *  displayed here; the send_gift RPC re-reads the price from the same table, so the client never decides what a gift costs. */
 import { useCallback, useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 import { supabase, T } from './supabase';
 
 export type GiftTier = 1 | 2 | 3 | 4 | 5;
-export interface GiftItem { id: string; emoji: string; name: string; coins: number; price: number; tier: GiftTier; sort_order: number }
+/** Own picture of a gift. `src`: file name in public/gifts, `r`: height / width, `fx`: how it moves, `ribbon`: empty banner on the picture for the
+ *  sender's name (centre x, centre y, width as parts of the picture, turn in degrees). */
+export interface GiftArt { src: string; r?: number; fx?: string; ribbon?: [number, number, number, number] }
+export interface GiftItem { id: string; emoji: string; name: string; coins: number; price: number; tier: GiftTier; sort_order: number; active: boolean; art: GiftArt | null }
+
+const ART_BASE = Platform.OS === 'web' ? '' : (process.env.EXPO_PUBLIC_GIFT_URL ?? 'https://www.beetook.com');
+/** s = 256 px (list, side banner), l = 720 px (centre animation, tier 3 and up). */
+export const giftPicture = (art: GiftArt, size: 's' | 'l' = 's') => `${ART_BASE}/gifts/${art.src}-${size}.webp`;
 
 /** Presentation per tier (colors used by emblems, picker headers and the full-screen animation). */
 export const TIERS: Record<GiftTier, { label: string; c1: string; c2: string; dark: string }> = {
@@ -24,28 +32,30 @@ export function loadGiftCatalog(force = false): Promise<GiftItem[]> {
   if (cache && !force && Date.now() - loadedAt < TTL_MS) return Promise.resolve(cache);
   if (inflight) return inflight;
   inflight = (async () => {
-    const { data, error } = await supabase.from(T.giftCatalog).select('id,name,emoji,coins,tier,sort_order').eq('active', true).order('sort_order');
+    const { data, error } = await supabase.from(T.giftCatalog).select('*').order('sort_order');
     if (error) throw new Error(error.message);
-    cache = (data ?? []).map((g) => ({ id: g.id, name: g.name, emoji: g.emoji, coins: Number(g.coins), price: Number(g.coins), tier: Number(g.tier) as GiftTier, sort_order: Number(g.sort_order) }));
+    cache = (data ?? []).map((g) => ({ id: g.id, name: g.name, emoji: g.emoji, coins: Number(g.coins), price: Number(g.coins), tier: Number(g.tier) as GiftTier, sort_order: Number(g.sort_order), active: g.active !== false, art: (g.art as GiftArt | null | undefined)?.src ? g.art as GiftArt : null }));
     loadedAt = Date.now();
     return cache;
   })().finally(() => { inflight = null; });
   return inflight;
 }
 
+/** Also finds gifts that are no longer sold, so old history keeps its names. */
 export const giftById = (id: string): GiftItem | undefined => cache?.find((g) => g.id === id);
 
+const onSale = (g: GiftItem[] | null) => (g ?? []).filter((x) => x.active);
 export function useGiftCatalog() {
-  const [gifts, setGifts] = useState<GiftItem[]>(cache ?? []);
+  const [gifts, setGifts] = useState<GiftItem[]>(onSale(cache));
   const [loading, setLoading] = useState(!cache);
   useEffect(() => {
     let alive = true;
-    loadGiftCatalog().then((g) => { if (alive) setGifts(g); }).catch(() => undefined).finally(() => { if (alive) setLoading(false); });
+    loadGiftCatalog().then((g) => { if (alive) setGifts(onSale(g)); }).catch(() => undefined).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, []);
   const reload = useCallback(() => {
     setLoading(true);
-    loadGiftCatalog(true).then(setGifts).catch(() => undefined).finally(() => setLoading(false));
+    loadGiftCatalog(true).then((g) => setGifts(onSale(g))).catch(() => undefined).finally(() => setLoading(false));
   }, []);
   return { gifts, loading, reload };
 }
@@ -54,7 +64,7 @@ export function useGiftCatalog() {
 export function giftSubLabel(sub: string): string {
   const m = /^([a-z0-9_]+) [×x](\d+)$/.exec(sub);
   const g = m ? giftById(m[1]) : undefined;
-  return g && m ? `${g.emoji} ${g.name} ×${m[2]}` : sub;
+  return g && m ? `${g.art ? '🎁' : g.emoji} ${g.name} ×${m[2]}` : sub;
 }
 
 /** Truncated compact count: 999→999, 1999→1.9k, 1_000_000→1M. */

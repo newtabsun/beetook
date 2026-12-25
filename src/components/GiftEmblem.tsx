@@ -1,8 +1,11 @@
 // Original vector emblem for a gift: a tier-specific frame (plain ring → starburst → gem hexagon → crowned laurel burst)
 // drawn with react-native-svg, with the gift's emoji glyph in the middle. Same component everywhere gifts are shown.
+// Gifts with their own picture show the picture; the emblem stays as the reserve when it cannot be loaded.
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Polygon, RadialGradient, Stop } from 'react-native-svg';
-import { TIERS, type GiftTier } from '../lib/gifts';
+import { giftPicture, TIERS, type GiftArt, type GiftTier } from '../lib/gifts';
+import { Image } from './CachedImage';
 
 const pt = (r: number, a: number) => `${(50 + r * Math.cos(a)).toFixed(1)},${(50 + r * Math.sin(a)).toFixed(1)}`;
 const star = (n: number, ro: number, ri: number) =>
@@ -12,7 +15,14 @@ const ring = (n: number, r: number, off = 0) => Array.from({ length: n }, (_, i)
   return { x: 50 + r * Math.cos(a), y: 50 + r * Math.sin(a) };
 });
 
-export function GiftEmblem({ gift, size = 48 }: { gift: { emoji: string; tier: GiftTier }; size?: number }) {
+export function GiftEmblem({ gift, size = 48, wide = 1 }: { gift: { emoji: string; tier: GiftTier; art?: GiftArt | null }; size?: number; wide?: number }) {
+  const [lost, setLost] = useState<string | null>(null);
+  const uri = gift.art ? giftPicture(gift.art) : null;
+  if (uri && lost !== uri) return <Image source={{ uri }} resizeMode="contain" onError={() => setLost(uri)} style={{ width: size * wide, height: size }} />;
+  return <Emblem gift={gift} size={size} />;
+}
+
+function Emblem({ gift, size }: { gift: { emoji: string; tier: GiftTier }; size: number }) {
   const tier = gift.tier;
   const t = TIERS[tier];
   const grad = `url(#gr${tier})`;

@@ -1,6 +1,6 @@
 import { friendlyError } from '../../lib/errors';
-import { formatCoins, useGiftCatalog } from '../../lib/gifts';
-import { GiftPicker } from '../gifts/GiftPicker';
+import { formatCoins, type GiftItem } from '../../lib/gifts';
+import { GiftTray } from '../gifts/GiftTray';
 import { playGift } from '../../lib/giftFx';
 import { AppModal } from '../../components/AppModal';
 import { notify } from '../../lib/notify';
@@ -32,49 +32,25 @@ export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, o
   recipient: string; recipientName?: string; roomId?: string; postId?: string; onClose: () => void; onSent?: (label: string, qty: number) => void; onRecharge?: () => void;
 }) {
   const [coins, setCoins] = useCoins();
-  const [giftId, setGiftId] = useState<string | null>(null);
-  const [qty, setQty] = useState(1);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<string | null>(null);
-  const { gifts } = useGiftCatalog();
-  const g = gifts.find((x) => x.id === giftId);
-  const total = g ? g.coins * qty : 0;
-  const short = !!g && coins !== null && total > coins;
-  const send = async () => {
-    if (!g) return notify('Pick a gift first');
+  const send = async (g: GiftItem, qty: number) => {
     setBusy(true);
     try {
       const r = await sendGift(recipient, g.id, qty, roomId, postId);
-      setCoins(Number(r.coins)); const label = `${g.emoji} ${g.name} ×${qty}`;
-      onSent?.(label, qty); notify('Gift sent', `${label} — 🪙 ${formatCoins(Number(r.spent))}`);
-      setSent(label); setGiftId(null); setQty(1);
+      setCoins(Number(r.coins)); onSent?.(`${g.name} ×${qty}`, qty);
+      if (!g.art) notify('Gift sent', `${g.emoji} ${g.name} ×${qty} — 🪙 ${formatCoins(Number(r.spent))}`);
       playGift({ gift: g, qty, from: 'You', to: recipientName });
       onClose();
     } catch (e) { notify('Error', friendlyError(e)); }
     setBusy(false);
   };
-  const W = { alignSelf: 'stretch' as const, minHeight: 48, marginHorizontal: 4, marginTop: 4, paddingHorizontal: 16, borderRadius: 24, backgroundColor: '#FFA500', alignItems: 'center' as const, justifyContent: 'center' as const };
   return (
     <Sheet title={`Send a gift to ${recipientName ?? 'user'}`} onClose={onClose}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={s.muted}>Balance</Text><Text style={[s.text, { fontWeight: '800' }]}>🪙 {coins === null ? '…' : formatCoins(coins)}</Text>
       </View>
-      <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false} nestedScrollEnabled>
-        <GiftPicker selectedId={giftId} onPick={(id) => { setGiftId(id); setSent(null); }} />
-      </ScrollView>
-      <View style={[s.row, { alignItems: 'center', justifyContent: 'center' }]}>
-        <Pressable style={s.step} onPress={() => setQty((q) => Math.max(1, q - 1))}><Icon name="minus" size={16} color="#000" /></Pressable>
-        <Text style={s.text}>{qty}</Text>
-        <Pressable style={s.step} onPress={() => setQty((q) => Math.min(999, q + 1))}><Icon name="plus" size={16} color="#000" /></Pressable>
-      </View>
-      {short && <Text style={{ color: '#F87171', fontSize: 12, textAlign: 'center' }}>Not enough coins — you need 🪙 {formatCoins(total - (coins ?? 0))} more.</Text>}
-      {short ? (
-        <Pressable style={W} onPress={() => { onClose(); onRecharge ? onRecharge() : notify('Recharge', 'Open Wallet to recharge coins'); }}><Text style={s.btnT}>Recharge</Text></Pressable>
-      ) : (
-        <Pressable disabled={busy || !g} style={[W, { opacity: g && !busy ? 1 : 0.4 }]} onPress={() => void send()}>
-          {busy ? <ActivityIndicator color="#000" /> : <Text style={s.btnT}>{sent ? `✓ Sent ${sent}` : g ? `Send ${g.name} ×${qty} · 🪙 ${formatCoins(total)}` : 'Select a gift'}</Text>}
-        </Pressable>
-      )}
+      <GiftTray coins={coins} busy={busy} onSend={(g, q) => void send(g, q)} height={340}
+        onRecharge={() => { onClose(); onRecharge ? onRecharge() : notify('Recharge', 'Open Wallet to recharge coins'); }} />
     </Sheet>
   );
 }

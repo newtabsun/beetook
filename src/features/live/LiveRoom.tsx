@@ -18,11 +18,12 @@ import {
   fetchViewers, formatNum, heartbeatViewer, initSeats, kickViewer, leaveViewer, livePin, livePinStatus, setLiveLayout, myId, patchSeat, postLiveEvent, sendGift, sendMessage as sendDirectMessage, setFollow, touchLiveHost, updateRoom,
   type LiveEvent, type LivePinStatus, type LiveRoom, type LiveRoomState, type LiveSticker, type LiveSeat, type LiveViewer, type MiniProfile,
   nameHtmlOf,
+  getWallet,
 } from '../../lib/api';
 import { notify } from '../../lib/notify';
-import { GiftPicker } from '../gifts/GiftPicker';
+import { GiftTray } from '../gifts/GiftTray';
 import { giftById, loadGiftCatalog } from '../../lib/gifts';
-import { playGift } from '../../lib/giftFx';
+import { playGift, setGiftLaneBase } from '../../lib/giftFx';
 import { loadFollowing, useFollowingIds } from '../../lib/follows';
 import { Icon, type IconName } from '../../components/Icons';
 import { RichTextInput, RichTextView } from '../../components/RichText';
@@ -340,10 +341,13 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const [justFollowed, setJustFollowed] = useState<string[]>([]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  // The gift box shows the balance, and the side banners move above it while it is open.
+  const giftBox = panel === 'gift';
+  useEffect(() => { if (!giftBox) return undefined; setGiftLaneBase(566); getWallet().then(setGiftCoins).catch(() => undefined); return () => setGiftLaneBase(null); }, [giftBox]);
   const [partnerOpen, setPartnerOpen] = useState(false);
   const [composer, setComposer] = useState(false);
   const [draft, setDraft] = useState('');
-  const [giftQty, setGiftQty] = useState(1);
+  const [giftCoins, setGiftCoins] = useState<number | null>(null); const [gifting, setGifting] = useState(false);
   const [hearts, setHearts] = useState<Heart[]>([]);
   const [localLikes, setLocalLikes] = useState(0); // my taps not yet visible in the server count
   const [invited, setInvited] = useState<string[]>([]);
@@ -395,17 +399,18 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     else if (want.has('state')) setState((p) => (p ? { ...p, is_live: false } : p)); // row hidden by row security = the live ended
     if (se) setSeats(se);
     if (vw) setViewers(vw);
-    if (gf) setGifts(gf);
     if (ev?.length) {
       lastEventId.current = Math.max(lastEventId.current, ...ev.map((e) => e.id));
       setEvents((prev) => mergeEvents(ev, prev));
     }
-    const ids = [room.host_id, ...(se ?? []).map((x) => x.user_id ?? ''), ...(ev ?? []).map((e) => e.user_id), ...(vw ?? []).map((v) => v.user_id), ...(gf ?? []).map((g) => g.sender_id)];
+    const ids = [room.host_id, ...(se ?? []).map((x) => x.user_id ?? ''), ...(ev ?? []).map((e) => e.user_id), ...(vw ?? []).map((v) => v.user_id), ...(gf ?? []).flatMap((g) => [g.sender_id, g.recipient_id])];
     const missing = [...new Set(ids.filter((id) => id && !peopleRef.current[id]))];
     if (missing.length) {
-      peopleRef.current = { ...peopleRef.current, ...(await fetchMiniProfiles(missing)) };
+      const found = await fetchMiniProfiles(missing).catch(() => ({}));
+      peopleRef.current = { ...peopleRef.current, ...found };
       setPeople(peopleRef.current);
     }
+    if (gf) setGifts(gf); // after the names: the gift animation shows who sent it
   }, [room.id, room.host_id]);
   const load = useCallback(() => refresh(), [refresh]);
 
@@ -597,6 +602,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     const seatIdx = seats.find((q) => q.user_id === last.recipient_id)?.idx ?? -1;
     const key = Date.now();
     if (seatIdx >= 0) { setGiftFx({ idx: seatIdx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
+    if (giftById(last.gift)?.art) return; // the animation already says who sent what
     setGiftBanner(`🎁 ${nameOf(people[last.sender_id])} sent ${formatNum(Number(last.coins))} coins`);
     setTimeout(() => setGiftBanner(null), 2500);
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
@@ -700,16 +706,18 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     rootRef.current?.measureInWindow((rx, ry) => like(pageX - rx, pageY - ry));
   };
   const renderChat = useCallback((m: LiveEvent) => <ChatRow m={m} p={people[m.user_id]} mine={m.user_id === me} />, [people, me]);
-  const doGift = (target: string, gid: string, idx: number) => {
+  const doGift = (target: string, gid: string, giftQty: number, idx: number) => {
     if (target === me) return notify("You can't send a gift to yourself");
+    setGifting(true);
     sendGift(target, gid, giftQty, room.id).then((r) => {
-      const g = giftById(gid);
+      const g = giftById(gid); setGiftCoins(Number(r.coins));
       if (!g) return load();
-      notify(`${g.name} ×${giftQty} sent to ${handleOf(people[target])} · ${r.spent} coins`);
+      if (!g.art) notify(`${g.name} ×${giftQty} sent to ${handleOf(people[target])} · ${r.spent} coins`);
       playGift({ gift: g, qty: giftQty, from: 'You', to: nameOf(people[target]) });
       if (idx >= 0) { const key = Date.now(); setGiftFx({ idx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
-      setGiftQty(1); return load();
-    }).catch((e) => notify('Gift failed', friendlyError(e)));
+      if (g.tier >= 3) setPanel((v) => (v === 'gift' ? null : v)); // the big ones are worth a free view
+      return load();
+    }).catch((e) => notify('Gift failed', friendlyError(e))).finally(() => setGifting(false));
   };
   // End live never waits on the network: the screen leaves at once (LiveKit disconnects, camera + mic are released) and the
   // server side is closed in the background with retries. A live that still stays open is closed on the next Go Live.
@@ -881,8 +889,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
         <BottomSheet onClose={close}>
           <Text style={[s.h, { fontSize: 14 }]}>Send a gift</Text>
           <Text style={[s.rowS, { marginBottom: 12 }]}>To <Text style={{ color: OR, fontWeight: '800' }}>{handleOf(people[t])}</Text></Text>
-          <GiftGrid onPick={(g) => { doGift(t, g, sheet.index); close(); }} />
-          <Qty v={giftQty} set={setGiftQty} />
+          <GiftTray coins={giftCoins} busy={gifting} onSend={(g, q) => { doGift(t, g.id, q, sheet.index); close(); }} />
         </BottomSheet>
       );
     }
@@ -1158,8 +1165,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
             <Text style={s.panelH}>{{ gift: 'Gift box', guest: isHost ? 'Guests' : 'Join a seat', game: 'Live games', settings: 'Live settings', share: 'Share live', beauty: 'Beauty' }[panel]}</Text>
             <Pressable accessibilityLabel="Close panel" onPress={() => setPanel(null)}><Icon name="x" size={16} color="rgba(255,255,255,0.5)" /></Pressable>
           </View>
-          <ScrollView style={{ maxHeight: 300, flexShrink: 1 }} showsVerticalScrollIndicator={false}>
-            {panel === 'gift' && <><GiftGrid onPick={(g) => doGift(room.host_id, g, seated ? 0 : -1)} /><Qty v={giftQty} set={setGiftQty} /></>}
+          {panel === 'gift' ? <GiftTray coins={giftCoins} busy={gifting} height={252} onSend={(g, q) => doGift(room.host_id, g.id, q, seated ? 0 : -1)} /> : <ScrollView style={{ maxHeight: 300, flexShrink: 1 }} showsVerticalScrollIndicator={false}>
             {panel === 'guest' && (isHost ? (
               <View style={{ gap: 8 }}>
                 {requests.length === 0 && <Text style={[s.rowS, { textAlign: 'center', paddingVertical: 12 }]}>No pending requests.</Text>}
@@ -1252,7 +1258,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
                 </ScrollView>
               </View>
             )}
-          </ScrollView>
+          </ScrollView>}
           {/* Outside the scroll area, so the buttons are always on the screen. */}
           {panel === 'share' && (
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }} testID="share-actions">
@@ -1312,22 +1318,6 @@ async function finishLive(id: string, peak: number) {
   };
   void updateRoom(id, { peak_viewers: peak }).catch(() => undefined);
   await Promise.all([retry(() => endLiveRoom(id)), retry(() => closeLiveRoom(id))]);
-}
-
-function GiftGrid({ onPick }: { onPick: (id: string) => void }) {
-  return <GiftPicker onPick={onPick} cols={4} />;
-}
-function Qty({ v, set }: { v: number; set: (n: number) => void }) {
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
-      <Text style={s.rowS}>Quantity</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <Pressable accessibilityLabel="Decrease" onPress={() => set(Math.max(1, v - 1))} style={[s.circle, { width: 28, height: 28, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Icon name="minus" size={14} /></Pressable>
-        <Text style={s.rowT}>×{v}</Text>
-        <Pressable accessibilityLabel="Increase" onPress={() => set(Math.min(99, v + 1))} style={[s.circle, { width: 28, height: 28, backgroundColor: OR }]}><Icon name="plus" size={14} color="#000" /></Pressable>
-      </View>
-    </View>
-  );
 }
 
 const s = StyleSheet.create({
