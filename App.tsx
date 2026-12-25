@@ -188,6 +188,7 @@ const STUDIO_TEST = process.env.EXPO_PUBLIC_STUDIO_TEST === '1';
 export default function App() {
   if (STUDIO_TEST) { const { SelfTest } = require('./src/features/studio/SelfTest') as typeof import('./src/features/studio/SelfTest'); return <SelfTest />; }
   if (process.env.EXPO_PUBLIC_DESU_URL) { const { DesuTest } = require('./src/features/aiHost/DesuTest') as typeof import('./src/features/aiHost/DesuTest'); return <DesuTest />; }
+  if (process.env.EXPO_PUBLIC_GIFT_TEST) { const { GiftTest } = require('./src/features/gifts/GiftTest') as typeof import('./src/features/gifts/GiftTest'); return <GiftTest />; }
   return <RealApp />;
 }
 function RealApp() {

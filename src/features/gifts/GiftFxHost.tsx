@@ -1,10 +1,11 @@
 // One host (mounted once in App) plays the gifts sent from ANY screen via playGift().
-// Small gifts run as side banners that count up (GiftLane); from tier 3 up they play in the middle, one after the other (GiftStage).
+// Small gifts run as side banners that count up (GiftLane); from tier 3 up they play in the middle, one after the other (GiftStage, or GiftVideo when the gift has a film).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { giftLaneBase, onGiftLaneBase, onGiftPlay, type GiftPlay } from '../../lib/giftFx';
 import { GiftLane } from './GiftLane';
 import { GiftStage } from './GiftStage';
+import { GiftVideo } from './GiftVideo';
 
 type Play = GiftPlay & { id: number };
 const MAX_QUEUE = 10;
@@ -67,7 +68,7 @@ export function GiftFxHost() {
   return (
     <>
       {lanes.length > 0 && <View pointerEvents="none" style={[fx.lanes, { bottom: Math.min(base ?? Math.max(330, height * 0.42), height - 230) }]}>{lanes.map((x) => <GiftLane key={x.id} play={x.play} count={x.count} slot={x.slot} seed={x.id} leaving={x.leaving} onGone={() => gone(x.id)} />)}</View>}
-      {cur && <GiftStage key={cur.id} play={cur} seed={cur.id} speed={speed} onEnd={next} />}
+      {cur && (cur.gift.art?.video ? <GiftVideo key={cur.id} play={cur} seed={cur.id} onEnd={next} /> : <GiftStage key={cur.id} play={cur} seed={cur.id} speed={speed} onEnd={next} />)}
     </>
   );
 }

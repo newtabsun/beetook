@@ -7,11 +7,12 @@ import { supabase, T } from './supabase';
 export type GiftTier = 1 | 2 | 3 | 4 | 5;
 /** Own picture of a gift. `src`: file name in public/gifts, `r`: height / width, `fx`: how it moves, `glow`: light behind it, `ribbon`: empty banner on the picture for the
  *  sender's name (centre x, centre y, width as parts of the picture, turn in degrees). */
-export interface GiftArt { src: string; r?: number; fx?: string; glow?: string; ribbon?: [number, number, number, number] }
+export interface GiftArt { src: string; r?: number; fx?: string; glow?: string; /** Has a transparent video, public/gifts/<src>.mp4. */ video?: boolean; ribbon?: [number, number, number, number] }
 export interface GiftItem { id: string; emoji: string; name: string; coins: number; price: number; tier: GiftTier; sort_order: number; active: boolean; art: GiftArt | null }
 
 const ART_BASE = Platform.OS === 'web' ? '' : (process.env.EXPO_PUBLIC_GIFT_URL ?? 'https://www.beetook.com');
 /** s = 256 px (list, side banner), l = 720 px (centre animation, tier 3 and up). */
+export const giftVideo = (art: GiftArt) => `${ART_BASE}/gifts/${art.src}.mp4`;
 export const giftPicture = (art: GiftArt, size: 's' | 'l' = 's') => `${ART_BASE}/gifts/${art.src}-${size}.webp`;
 
 /** Presentation per tier (colors used by emblems, picker headers and the full-screen animation). */

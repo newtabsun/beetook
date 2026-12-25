@@ -112,5 +112,6 @@
   {"id": "the_king", "name": "The King", "emoji": "🤴", "coins": 2870, "file": "1797984378638.png", "art": "the_king_1", "fx": "royal", "ribbon": [0.5, 0.81, 0.44, -5]},
   {"id": "king", "name": "King", "emoji": "👑", "coins": 2910, "file": "1797988785381.png", "art": "king_1", "fx": "royal", "ribbon": [0.5, 0.81, 0.44, -6]},
   {"id": "legend", "name": "Legend", "emoji": "🦁", "coins": 2960, "file": "1797988773978.png", "art": "legend_1", "fx": "hero", "ribbon": [0.5, 0.815, 0.44, -5]},
-  {"id": "emperor_2", "name": "Emperor", "emoji": "🏛️", "coins": 3000, "file": "1797989743240.png", "art": "emperor_2_1", "fx": "rise", "ribbon": [0.5, 0.795, 0.34, 0]}
+  {"id": "emperor_2", "name": "Emperor", "emoji": "🏛️", "coins": 3000, "file": "1797989743240.png", "art": "emperor_2_1", "fx": "rise", "ribbon": [0.5, 0.795, 0.34, 0]},
+  {"id": "royal_lion", "name": "Royal Lion", "emoji": "🦁", "coins": 4000, "file": "The_Royal_Lion_King_Unveils_A_Golden_Gift720p.mp4", "art": "royal_lion_1", "fx": "royal", "video": [0.6, 6.0, 1.9]}
 ]

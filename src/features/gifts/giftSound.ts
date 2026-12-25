@@ -10,9 +10,12 @@ import type { Snd } from './motions';
 let player: AudioPlayer | null = null; let turn = 0;
 const headset = () => /headset|bluetooth/.test(phoneAudio()?.outputs ?? '');
 
+/** How loud a gift video may be right now. */
+export const giftSoundVolume = (coins: number) => (isAppActive() ? giftVolume(coins, headset()) : 0);
+
 /** Returns a function that ends the sound early. */
 export function playGiftSound(snd: Snd, coins: number): () => void {
-  const volume = isAppActive() ? giftVolume(coins, headset()) : 0;
+  const volume = giftSoundVolume(coins);
   if (!volume) return () => undefined;
   const mine = ++turn;
   void applyAudioMode().then(() => {

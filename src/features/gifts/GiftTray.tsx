@@ -7,6 +7,7 @@ import { GiftEmblem } from '../../components/GiftEmblem';
 import { TIERS, formatCoins, formatGiftCount, giftPicture, useGiftCatalog, type GiftItem } from '../../lib/gifts';
 import { Icon } from '../../components/Icons';
 import { colors } from '../../theme';
+import { warmGiftFile } from './giftFile';
 import { giftSoundOff, setGiftSoundOff } from './giftSoundRules';
 
 /** Filters by price, close enough to each other that no list gets endless. */
@@ -62,7 +63,7 @@ export function GiftTray({ onSend, coins, busy, onRecharge, height = 300 }: {
       <GiftRows key={filter} list={list} height={height} render={(x) => {
           const on = id === x.id;
           return (
-            <Pressable key={x.id} testID={`gift-${x.id}`} accessibilityLabel={`${x.name} ${x.coins} coins`} accessibilityState={{ selected: on }} onPress={() => { if (!on) setQty(1); setId(x.id); if (x.art && x.tier >= 3) void ExpoImage.prefetch(giftPicture(x.art, 'l'), 'memory-disk'); }}
+            <Pressable key={x.id} testID={`gift-${x.id}`} accessibilityLabel={`${x.name} ${x.coins} coins`} accessibilityState={{ selected: on }} onPress={() => { if (!on) setQty(1); setId(x.id); if (x.art && x.tier >= 3) { if (x.art.video) warmGiftFile(x.art); void ExpoImage.prefetch(giftPicture(x.art, 'l'), 'memory-disk'); } }}
               style={[t.card, on && { borderColor: TIERS[x.tier].c1, backgroundColor: 'rgba(255,255,255,0.15)' }]}>
               <View style={{ transform: [{ scale: on ? 1.08 : 1 }] }}><GiftEmblem gift={x} size={x.art ? 70 : 56} wide={1.35} /></View>
               <Text numberOfLines={1} style={t.name}>{x.name}</Text>

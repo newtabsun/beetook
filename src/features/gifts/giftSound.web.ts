@@ -17,8 +17,11 @@ const load = (c: AudioContext, snd: Snd) => {
   return b;
 };
 
+/** How loud a gift video may be right now. */
+export const giftSoundVolume = (coins: number) => (document.hidden ? 0 : giftVolume(coins, false));
+
 export function playGiftSound(snd: Snd, coins: number): () => void {
-  const volume = document.hidden ? 0 : giftVolume(coins, false);
+  const volume = giftSoundVolume(coins);
   if (!volume) return () => undefined;
   const mine = ++turn; const at = Date.now(); let src: AudioBufferSourceNode | null = null; let gain: GainNode | null = null;
   try {

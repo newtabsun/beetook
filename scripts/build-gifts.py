@@ -39,8 +39,11 @@ def light(im):
 if __name__ == '__main__':
     src = {p.name: p for d in sys.argv[1:] for p in pathlib.Path(d).rglob('*.png')}
     OUT.mkdir(parents=True, exist_ok=True); rows = []; total = 0
-    for f in OUT.glob('*.webp'): f.unlink()
-    for g in json.loads((ROOT / 'scripts' / 'gifts.json').read_text()):
+    gifts = json.loads((ROOT / 'scripts' / 'gifts.json').read_text())
+    for g in gifts:
+        if not g.get('video'): [f.unlink() for f in OUT.glob(g['art'] + '-*.webp')]
+    for g in gifts:
+        if g.get('video'): continue  # made by build-gift-video.py
         im = trimmed(src[g['file']])
         art = {'src': g['art'], 'r': round(im.shape[0] / im.shape[1], 3), 'fx': g['fx'], 'glow': light(im)}
         if g.get('ribbon'): art['ribbon'] = g['ribbon']
