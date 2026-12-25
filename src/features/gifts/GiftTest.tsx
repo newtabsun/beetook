@@ -1,5 +1,5 @@
 // Only in the emulator check (EXPO_PUBLIC_GIFT_TEST=1): the real gift animations over a plain page, one after the other.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { playGift } from '../../lib/giftFx';
 import type { GiftItem } from '../../lib/gifts';
@@ -13,13 +13,12 @@ const LIST = [
   g('broken', 'Broken Video', 4000, 3, { src: 'my_diamond_1', r: 0.673, fx: 'frost', video: true }),
 ];
 export function GiftTest() {
-  const [n, setN] = useState(0);
-  useEffect(() => { const t = setInterval(() => setN((x) => x + 1), 1000); return () => clearInterval(t); }, []);
+  const [n, setN] = useState(0); // no clock here: the check finds the buttons only on a page that stands still
   return (
     <View style={{ flex: 1, backgroundColor: '#24507a' }}>
       <View style={[StyleSheet.absoluteFill, { left: '50%', backgroundColor: '#d9cfc4' }]} />
-      <Text style={{ marginTop: 60, fontSize: 26, color: '#fff' }}>Page alive {n}</Text>
-      {LIST.map((x) => <Pressable key={x.id} onPress={() => { console.log(`send ${x.id}`); playGift({ gift: x, qty: 1, from: 'Hana', to: 'Selam' }); }}><Text style={{ fontSize: 24, color: '#fff', padding: 8 }}>{x.name}</Text></Pressable>)}
+      <Text style={{ marginTop: 60, fontSize: 26, color: '#fff' }}>Sent {n}</Text>
+      {LIST.map((x) => <Pressable key={x.id} onPress={() => { console.log(`send ${x.id}`); setN((k) => k + 1); playGift({ gift: x, qty: 1, from: 'Hana', to: 'Selam' }); }}><Text style={{ fontSize: 24, color: '#fff', padding: 8 }}>{x.name}</Text></Pressable>)}
       <GiftFxHost />
     </View>
   );

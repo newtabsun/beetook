@@ -9,7 +9,7 @@ shot() { adb exec-out screencap -p > "s-$1.png"; }
 send() { convert "s-$1.png" -resize 250x -quality 45 s.jpg && base64 -w 3000 s.jpg | awk -v n="$1" '{print "IMG screen-" n " " NR-1 " " $0}'; }
 adb shell settings put global hide_error_dialogs 1; adb logcat -c; adb install -r "$APK" || exit 1
 adb shell am start -n $APP/.MainActivity >/dev/null
-for i in $(seq 1 40); do sleep 3; dump | grep -q "Royal Lion" && break; done
+for i in $(seq 1 15); do sleep 4; dump | grep -q "Royal Lion" && break; done; [ -z "$(where 'Royal Lion')" ] && { echo 'NO BUTTONS'; shot small; send small; adb logcat -d -s ReactNativeJS:V AndroidRuntime:E | tail -30; exit 1; }
 F=$(where Football); K=$(where "The King"); L=$(where "Royal Lion"); B=$(where "Broken Video"); echo "buttons $F / $K / $L / $B"; sleep 2
 adb shell input tap $F; sleep 1; shot small
 adb shell input tap $K; for i in 1 2 3; do sleep 0.4; shot king$i; done; sleep 4
