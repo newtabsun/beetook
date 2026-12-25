@@ -7,6 +7,7 @@ interface NativeScreenCapture {
   captureFrame(): Promise<{ base64: string; mimeType: string } | null>;
   stop(): Promise<void>;
   isSharing(): boolean;
+  addListener(name: 'onStopped', fn: () => void): { remove(): void };
 }
 
 const native =
@@ -31,6 +32,8 @@ export interface ScreenShareSession {
   start(): Promise<boolean>;
   stop(): void;
   captureFrame(): Promise<AiHostImageInput | null>;
+  /** Called when sharing ends from outside the app (the system bar, the browser bar). */
+  onEnded(fn: () => void): () => void;
 }
 
 const MAX_FRAME_WIDTH = 720;
@@ -57,12 +60,17 @@ export function createScreenShareSession(): ScreenShareSession {
           return null;
         }
       },
+      onEnded(fn) {
+        const l = native.addListener('onStopped', fn);
+        return () => l.remove();
+      },
     };
   }
 
   // Web: the browser shows its own "share your screen" picker (explicit user consent).
   let stream: MediaStream | null = null;
   let video: HTMLVideoElement | null = null;
+  let ended: (() => void) | null = null;
 
   const cleanup = () => {
     try {
@@ -74,6 +82,7 @@ export function createScreenShareSession(): ScreenShareSession {
     if (video) {
       try {
         video.srcObject = null;
+        video.remove();
       } catch {
         // ignore
       }
@@ -97,7 +106,7 @@ export function createScreenShareSession(): ScreenShareSession {
         document.body.appendChild(v);
         video = v;
         await v.play().catch(() => undefined);
-        s.getVideoTracks()[0]?.addEventListener('ended', cleanup);
+        s.getVideoTracks()[0]?.addEventListener('ended', () => { cleanup(); ended?.(); });
         return true;
       } catch {
         cleanup();
@@ -106,6 +115,10 @@ export function createScreenShareSession(): ScreenShareSession {
     },
     stop() {
       cleanup();
+    },
+    onEnded(fn) {
+      ended = fn;
+      return () => { ended = null; };
     },
     async captureFrame() {
       const v = video;

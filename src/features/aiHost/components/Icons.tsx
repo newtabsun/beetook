@@ -209,3 +209,21 @@ export const HangupIcon: React.FC<IconProps> = ({
     <Rect x="9" y="14.4" width="6" height="3" rx="1.5" fill={color} />
   </Svg>
 );
+
+export const ExpandIcon: React.FC<IconProps> = ({ size = 18, color = '#ffffff', strokeWidth = 2.2 }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
+
+export const MinimizeIcon: React.FC<IconProps> = ({ size = 18, color = '#ffffff', strokeWidth = 2.2 }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
+
+export const MuteIcon: React.FC<IconProps> = ({ size = 18, color = '#ffffff', strokeWidth = 2 }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M11 5 6 9H2v6h4l5 4V5ZM22 9l-6 6M16 9l6 6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);

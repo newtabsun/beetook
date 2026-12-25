@@ -1,3 +1,4 @@
+import { useDesuAway } from '../aiHost/desuStore';
 import { handleOf } from '../../lib/username';
 import { friendlyError } from '../../lib/errors';
 // Full-screen camera-first create entry: tap = photo, hold = video, upload, Go Live, filters, theme slideshows.
@@ -47,6 +48,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   onMedia: (m: CapturedMedia) => void; onLive: () => void; onClose: () => void; sound?: PickedSound | null; onClearSound?: () => void;
   duet?: DuetSource | null; onClearDuet?: () => void;
 }) {
+  useDesuAway(true); // the camera needs the microphone
   const [duetLayout, setDuetLayout] = useState<DuetLayout>(DEFAULT_DUET_LAYOUT);
   const [duetMode, setDuetMode] = useState<DuetMode>('side');
   const [micOn, setMicOn] = useState(false);

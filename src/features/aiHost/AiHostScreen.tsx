@@ -1,599 +1,136 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Linking,
-  Platform,
-  Pressable,
-  SafeAreaView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
-import { fetchNewUserGreeting, sendAiHostTurn } from './api/aiHostClient';
-import { useVoiceSession } from './hooks/useVoiceRecorder';
 import { BeeTookGuideModal } from './components/BeeTookGuideModal';
 import { DesuLogoSvg } from './components/DesuLogoSvg';
 import { HistoryPanel } from './components/HistoryPanel';
-import {
-  BookOpenIcon,
-  CloseIcon,
-  ExitIcon,
-  ImageIcon,
-  KeyboardIcon,
-  MenuIcon,
-  MicIcon,
-  MonitorIcon,
-  SendIcon,
-  StopSquareIcon,
-  VolumeIcon,
-} from './components/Icons';
-import { ScreenPermissionModal } from './components/ScreenPermissionModal';
-import {
-  historyOwner,
-  loadConversations,
-  saveConversation,
-  titleOf,
-  type AiHostConversation,
-} from './history';
-import { showConfirm } from '../../components/DialogHost';
-import type {
-  AiHostImageInput,
-  AiHostMessage,
-  AiHostScreenProps,
-  VoicePersona,
-} from './types';
+import { BookOpenIcon, CloseIcon, ExitIcon, ImageIcon, KeyboardIcon, MenuIcon, MicIcon, MinimizeIcon, MonitorIcon, MuteIcon, SendIcon, VolumeIcon } from './components/Icons';
+import { TeamCard } from './DesuOrb';
+import type { Desu } from './useDesu';
+import { useKeyboardPad } from '../../components/KeyboardInset';
 
 const BG_IMAGE = require('./assets/desu-bg.jpg');
-const DEFAULT_IDLE_TIMEOUT_MS = 45_000;
-const SCREEN_CONSENT_KEY = 'beetook.aiHost.screenConsent';
-const SCREEN_REASON = 'To view your Bee Took screen and guide you step-by-step.';
+/** Opened by mistake: nobody spoke or touched anything for this long. */
+const IDLE_MS = 60_000;
+/** Ready-made questions: answered at once and free, because the answer is kept. */
+const COMMON = ['How do I earn coins?', 'How do I go Live?', 'How do I withdraw my earnings?', 'What does VIP give me?'];
 
-function makeId() {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/** Bee Took AI Host screen ("Desu"). English-only UI. */
-export const AiHostScreen: React.FC<AiHostScreenProps> = ({
-  onBack,
-  onUser = null,
-  authToken = null,
-  deviceId = null,
-  edgeFunctionUrl,
-  initialHistory = [],
-  onHistoryChange,
-  onPickImage,
-  onStartScreenShare,
-  onStopScreenShare,
-  captureScreenFrame,
-  idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
-}) => {
-  const language = 'en' as const;
-  const [voicePersona, setVoicePersona] = useState<VoicePersona>('young_male');
-  const [messages, setMessages] = useState<AiHostMessage[]>(initialHistory);
-  const [isThinking, setIsThinking] = useState(false);
-  const [userCaption, setUserCaption] = useState('');
-  const [desuCaption, setDesuCaption] = useState('');
-  const [errorText, setErrorText] = useState<string | null>(null);
-
-  const [showTextBar, setShowTextBar] = useState(false);
-  const [draftText, setDraftText] = useState('');
-  const [pendingImage, setPendingImage] = useState<AiHostImageInput | null>(null);
-
-  const [guideOpen, setGuideOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [screenShareActive, setScreenShareActive] = useState(false);
-  const [screenPrompt, setScreenPrompt] = useState<{ reason: string } | null>(null);
-
-  const [owner, setOwner] = useState<string | null>(null);
-  const [conversations, setConversations] = useState<AiHostConversation[]>([]);
-  const [convId, setConvId] = useState(makeId);
-  const convIdRef = useRef(convId);
-  convIdRef.current = convId;
-
-  const greetedRef = useRef(false);
-  const messagesRef = useRef<AiHostMessage[]>(initialHistory);
-  messagesRef.current = messages;
-  const userActedRef = useRef(false);
-  const screenConsentRef = useRef(false);
-  const sharingBusyRef = useRef(false);
-  const [activityTick, setActivityTick] = useState(0);
-  const touchActivity = useCallback(() => setActivityTick((t) => t + 1), []);
-
-  const { isRecording, isSpeaking, startRecording, stopRecording, playBase64Audio, stopPlayback } =
-    useVoiceSession();
-
-  const clientOptions = useMemo(
-    () => ({ edgeFunctionUrl, authToken, deviceId }),
-    [edgeFunctionUrl, authToken, deviceId]
-  );
+/** Desu's own page. All of his work happens in useDesu, so the page can close while the talk goes on. English-only UI. */
+export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: () => void; onShare: () => void }> = ({ d, onClose, onMinimize, onShare }) => {
+  const [typing, setTyping] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [guide, setGuide] = useState(false);
+  const [history, setHistory] = useState(false);
+  const kb = useKeyboardPad();
+  const box = useRef<ScrollView>(null);
+  const { sharing } = d;
 
   useEffect(() => {
-    let alive = true;
-    void AsyncStorage.getItem(SCREEN_CONSENT_KEY)
-      .then((v) => {
-        screenConsentRef.current = v === '1';
-      })
-      .catch(() => undefined);
-    void historyOwner().then(async (o) => {
-      const list = await loadConversations(o);
-      if (!alive) return;
-      setOwner(o);
-      setConversations(list);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
+    if (Platform.OS !== 'android') return undefined;
+    // While the screen is shared, "back" must not end the help: Desu becomes small.
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { if (sharing) onMinimize(); else onClose(); return true; });
+    return () => sub.remove();
+  }, [onClose, onMinimize, sharing]);
+  useEffect(() => { if (d.pendingImage) setTyping(true); }, [d.pendingImage]);
+  const idle = !d.acted && !d.isRecording && !guide && !history && !typing && !sharing;
+  useEffect(() => { if (!idle) return undefined; const t = setTimeout(onClose, IDLE_MS); return () => clearTimeout(t); }, [idle, onClose]);
 
-  const persist = useCallback(
-    (updated: AiHostMessage[]) => {
-      if (!owner || updated.length === 0) return;
-      const conv: AiHostConversation = {
-        id: convIdRef.current,
-        title: titleOf(updated),
-        updatedAt: Date.now(),
-        messages: updated,
-      };
-      void saveConversation(owner, conv).then(setConversations).catch(() => undefined);
-    },
-    [owner]
-  );
-
-  const appendTurn = useCallback(
-    (userText: string, assistantText: string, hasImage = false) => {
-      const now = Date.now();
-      const next: AiHostMessage[] = [];
-      if (userText.trim()) {
-        next.push({ id: makeId(), role: 'user', text: userText.trim(), createdAt: now, hasImage });
-      }
-      if (assistantText.trim()) {
-        next.push({ id: makeId(), role: 'assistant', text: assistantText.trim(), createdAt: now + 1 });
-      }
-      if (next.length === 0) return;
-      const updated = [...messagesRef.current, ...next];
-      messagesRef.current = updated;
-      setMessages(updated);
-      onHistoryChange?.(updated);
-      persist(updated);
-    },
-    [onHistoryChange, persist]
-  );
-
-  // Proactive greeting only for users with no prior conversation history (the server decides).
-  useEffect(() => {
-    if (greetedRef.current || messagesRef.current.length > 0) return;
-    greetedRef.current = true;
-    let cancelled = false;
-    const runGreeting = async () => {
-      try {
-        setIsThinking(true);
-        const res = await fetchNewUserGreeting(language, voicePersona, clientOptions);
-        if (cancelled || res.skipped || !res.replyText) return;
-        setDesuCaption(res.replyText);
-        if (res.audioBase64) await playBase64Audio(res.audioBase64, res.audioMimeType);
-      } catch (err) {
-        if (cancelled) return;
-        const msg = err instanceof Error ? err.message : '';
-        if (msg) setErrorText(msg);
-      } finally {
-        if (!cancelled) setIsThinking(false);
-      }
-    };
-    void runGreeting();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleTurn = useCallback(
-    async (params: {
-      action: 'chat' | 'voice_turn';
-      text?: string;
-      image?: AiHostImageInput | null;
-      audio?: { base64: string; mimeType: string } | null;
-    }) => {
-      userActedRef.current = true;
-      touchActivity();
-      stopPlayback();
-      setErrorText(null);
-      setIsThinking(true);
-
-      let turnImage = params.image ?? null;
-      let screenFrame = false;
-      if (!turnImage && screenShareActive && captureScreenFrame) {
-        try {
-          const frame = await captureScreenFrame();
-          if (frame) {
-            turnImage = frame;
-            screenFrame = true;
-          }
-        } catch {
-          // continue without a frame
-        }
-      }
-
-      const shownUser =
-        params.text?.trim() ||
-        (params.image ? 'Screenshot sent' : screenFrame ? 'Looking at your screen' : 'Processing voice...');
-      setUserCaption(shownUser);
-      setDesuCaption('');
-
-      try {
-        const res = await sendAiHostTurn(
-          {
-            action: params.action,
-            language,
-            voicePersona,
-            hasHistory: messagesRef.current.length > 0,
-            history: messagesRef.current,
-            user: onUser,
-            text: params.text,
-            image: turnImage,
-            screenFrame,
-            audio: params.audio,
-            includeAudio: true,
-          },
-          clientOptions
-        );
-        const finalUserText =
-          res.userTranscript || params.text?.trim() || (params.image ? shownUser : '');
-        setUserCaption('');
-        setDesuCaption(res.replyText);
-        if (res.voicePersona && res.voicePersona !== voicePersona) setVoicePersona(res.voicePersona);
-        appendTurn(finalUserText, res.replyText, Boolean(turnImage));
-        if (res.audioBase64) await playBase64Audio(res.audioBase64, res.audioMimeType);
-        if (res.needsScreenHelp && !screenShareActive) {
-          setScreenPrompt({ reason: res.screenHelpReason || SCREEN_REASON });
-        }
-      } catch (err) {
-        setUserCaption('');
-        setErrorText(err instanceof Error ? err.message : 'Unable to reach Desu right now.');
-      } finally {
-        setIsThinking(false);
-        touchActivity();
-      }
-    },
-    [appendTurn, captureScreenFrame, clientOptions, onUser, playBase64Audio, screenShareActive, stopPlayback, touchActivity, voicePersona]
-  );
-
-  const handleMicPress = async () => {
-    touchActivity();
-    if (isSpeaking) {
-      stopPlayback();
-      return;
-    }
-    if (isRecording) {
-      const clip = await stopRecording();
-      if (clip) {
-        await handleTurn({ action: 'voice_turn', audio: clip, image: pendingImage });
-        setPendingImage(null);
-      }
-      return;
-    }
-    const perm = await startRecording();
-    if (perm === 'granted') return;
-    if (perm === 'blocked') {
-      setErrorText('Microphone access is turned off for Bee Took.');
-      const open = await showConfirm({
-        title: 'Allow microphone',
-        message: 'Turn on microphone access for Bee Took in Settings to talk with Desu.',
-        ok: 'Open Settings',
-        cancel: 'Not now',
-      });
-      if (open && Platform.OS !== 'web') void Linking.openSettings().catch(() => undefined);
-      return;
-    }
-    setErrorText('Microphone permission is required to speak with Desu.');
+  const send = () => {
+    const text = draft.trim(); const image = d.pendingImage;
+    if ((!text && !image) || d.thinking) return;
+    setDraft(''); d.setPendingImage(null); void d.ask(text, { image });
   };
-
-  const handleSendText = () => {
-    const clean = draftText.trim();
-    if (!clean && !pendingImage) return;
-    const img = pendingImage;
-    setDraftText('');
-    setPendingImage(null);
-    void handleTurn({ action: 'chat', text: clean, image: img });
-  };
-
-  const handlePickScreenshot = async () => {
-    touchActivity();
-    if (!onPickImage) {
-      setErrorText('Screenshot picker is not connected yet.');
-      return;
-    }
-    try {
-      const picked = await onPickImage();
-      if (picked) {
-        setPendingImage(picked);
-        setShowTextBar(true);
-      }
-    } catch {
-      setErrorText('Unable to open screenshot.');
-    }
-  };
-
-  const startShare = useCallback(
-    async (reason: string) => {
-      if (!onStartScreenShare || sharingBusyRef.current) return;
-      sharingBusyRef.current = true;
-      try {
-        const started = await onStartScreenShare(reason);
-        setScreenShareActive(Boolean(started));
-        if (!started) setErrorText('Screen sharing was not allowed. Tap the screen button to try again.');
-      } finally {
-        sharingBusyRef.current = false;
-        touchActivity();
-      }
-    },
-    [onStartScreenShare, touchActivity]
-  );
-
-  /** In-app consent is asked once; afterwards only the required system dialog is shown. */
-  const requestScreenShare = useCallback(
-    (reason: string) => {
-      if (screenShareActive) return;
-      if (screenConsentRef.current && onStartScreenShare) void startShare(reason);
-      else setScreenPrompt({ reason });
-    },
-    [onStartScreenShare, screenShareActive, startShare]
-  );
-
-  const stopShare = useCallback(() => {
-    onStopScreenShare?.();
-    setScreenShareActive(false);
-  }, [onStopScreenShare]);
-
-  const statusText = isThinking
-    ? 'Desu is thinking...'
-    : isRecording
-    ? 'Listening — tap to send'
-    : isSpeaking
-    ? 'Desu is speaking...'
-    : screenShareActive
-    ? 'Viewing your screen — tap the mic to talk'
-    : 'Welcome — tap the mic to talk';
-
-  const handleClose = useCallback(() => {
-    stopPlayback();
-    if (screenShareActive) stopShare();
-    onBack();
-  }, [onBack, screenShareActive, stopPlayback, stopShare]);
-
-  // Auto-close: the user opened Desu but has not said anything yet.
-  useEffect(() => {
-    if (userActedRef.current || guideOpen || historyOpen || screenPrompt) return undefined;
-    const t = setTimeout(() => {
-      if (!userActedRef.current) handleClose();
-    }, idleTimeoutMs);
-    return () => clearTimeout(t);
-  }, [activityTick, guideOpen, historyOpen, screenPrompt, idleTimeoutMs, handleClose]);
-
-  const openConversation = (c: AiHostConversation) => {
-    userActedRef.current = true;
-    stopPlayback();
-    setConvId(c.id);
-    convIdRef.current = c.id;
-    messagesRef.current = c.messages;
-    setMessages(c.messages);
-    setErrorText(null);
-    setUserCaption('');
-    const lastDesu = [...c.messages].reverse().find((m) => m.role === 'assistant');
-    setDesuCaption(lastDesu?.text ?? '');
-  };
-
-  const newConversation = () => {
-    userActedRef.current = true;
-    stopPlayback();
-    const id = makeId();
-    setConvId(id);
-    convIdRef.current = id;
-    messagesRef.current = [];
-    setMessages([]);
-    setErrorText(null);
-    setUserCaption('');
-    setDesuCaption('');
-  };
+  const status = d.thinking ? 'Desu is thinking…' : d.isRecording ? 'Listening… just speak' : d.isSpeaking ? 'Desu is speaking' : 'Tap the mic and speak';
 
   return (
-    <View style={styles.root}>
-      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+    <View style={styles.root} testID="desu-page" onLayout={kb.onLayout}>
       <Image source={BG_IMAGE} contentFit="cover" contentPosition="center" style={StyleSheet.absoluteFill} />
       <View pointerEvents="none" style={styles.topScrim} />
       <View pointerEvents="none" style={styles.bottomScrim} />
 
-      <SafeAreaView style={styles.safeArea}>
-        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Pressable
-                onPress={() => {
-                  touchActivity();
-                  setHistoryOpen(true);
-                }}
-                accessibilityLabel="Conversation history"
-                testID="ai-host-history"
-                style={styles.menuBtn}
-              >
-                <MenuIcon size={22} color="#ffffff" />
-              </Pressable>
-              <DesuLogoSvg size={28} />
-              <Text style={styles.brandText}>Desu Host</Text>
-            </View>
-            <Pressable onPress={() => setGuideOpen(true)} accessibilityLabel="Bee Took Guide" style={styles.guideBtn}>
-              <BookOpenIcon size={15} color="#fde68a" />
-              <Text style={styles.guideBtnText}>Guide</Text>
-            </Pressable>
+      <View style={[styles.flex, { paddingBottom: kb.pad }]}>
+        <View style={styles.header}>
+          <View style={styles.headerLeft}>
+            <Pressable onPress={() => setHistory(true)} accessibilityLabel="Conversation history" testID="ai-host-history" style={styles.menuBtn}><MenuIcon size={22} color="#ffffff" /></Pressable>
+            <DesuLogoSvg size={28} />
+            <Text style={styles.brandText}>Desu</Text>
           </View>
+          <View style={styles.headerLeft}>
+            <Pressable onPress={() => setGuide(true)} accessibilityLabel="Bee Took Guide" style={styles.guideBtn}><BookOpenIcon size={15} color="#fde68a" /><Text style={styles.guideBtnText}>Guide</Text></Pressable>
+            <Pressable onPress={d.toggleVoice} accessibilityLabel={d.voiceOn ? 'Turn voice off' : 'Turn voice on'} testID="desu-voice" style={styles.menuBtn}>{d.voiceOn ? <VolumeIcon size={20} color="#ffffff" /> : <MuteIcon size={20} color="#fca5a5" />}</Pressable>
+            <Pressable onPress={onMinimize} accessibilityLabel="Make Desu small" testID="desu-minimize" style={styles.menuBtn}><MinimizeIcon size={20} color="#ffffff" /></Pressable>
+          </View>
+        </View>
 
-          {screenShareActive && (
-            <View style={styles.shareBadge}>
-              <View style={styles.liveDot} />
-              <Text style={styles.shareBadgeText}>Reading screen</Text>
-              <Pressable onPress={stopShare} style={styles.stopShareBtn}>
-                <Text style={styles.stopShareText}>Stop</Text>
-              </Pressable>
+        {sharing && (
+          <View style={styles.shareBadge}>
+            <View style={styles.liveDot} />
+            <Text style={styles.shareBadgeText}>Desu can see your screen</Text>
+            <Pressable onPress={onMinimize} style={styles.goBtn}><Text style={styles.goT}>Go to a page</Text></Pressable>
+            <Pressable onPress={d.stopShare} style={styles.stopShareBtn}><Text style={styles.stopShareText}>Stop</Text></Pressable>
+          </View>
+        )}
+
+        <View style={styles.stage}>
+          <Pressable onPress={() => { if (d.isSpeaking) d.stopPlayback(); }} style={[styles.statusPill, d.isRecording && { borderColor: '#34d399' }]}>
+            {d.thinking ? <ActivityIndicator size="small" color="#22d3ee" /> : d.isRecording ? <View style={[styles.liveDot, { transform: [{ scale: 1 + d.level }] }]} /> : d.isSpeaking ? <VolumeIcon size={15} color="#fbbf24" /> : null}
+            <Text style={styles.statusText}>{status}</Text>
+          </Pressable>
+          {!!(d.error || d.question || d.answer) && (
+            <View style={styles.captionCard}>
+              {!!d.question && <Text numberOfLines={2} style={styles.userCaption}>{d.question}</Text>}
+              {!!d.answer && (
+                <ScrollView ref={box} style={styles.answerBox} onContentSizeChange={() => { if (d.isSpeaking || d.thinking) box.current?.scrollToEnd({ animated: true }); }}>
+                  <Text selectable style={styles.desuCaption} testID="desu-answer">{d.answer}</Text>
+                </ScrollView>
+              )}
+              {!!d.error && <Text style={styles.errorText}>{d.error}</Text>}
+              <TeamCard d={d} />
+              {(d.canRead || d.needScreen) && (
+                <View style={styles.smallRow}>
+                  {d.canRead && <Pressable onPress={() => void d.read()} style={styles.chip}><Text style={styles.chipT}>Listen</Text></Pressable>}
+                  {d.needScreen && <Pressable onPress={onShare} style={styles.chip}><Text style={styles.chipT}>Show my screen</Text></Pressable>}
+                </View>
+              )}
             </View>
           )}
-
-          <Pressable onPress={() => { if (isSpeaking) stopPlayback(); }} style={styles.stage}>
-            <View style={styles.statusPill}>
-              {isThinking ? (
-                <ActivityIndicator size="small" color="#22d3ee" />
-              ) : isSpeaking ? (
-                <VolumeIcon size={15} color="#fbbf24" />
-              ) : null}
-              <Text style={styles.statusText}>{statusText}</Text>
+          {!d.acted && !typing && !d.isRecording && (
+            <View style={styles.smallRow}>
+              {COMMON.map((q) => <Pressable key={q} onPress={() => void d.ask(q, { topic: true })} style={styles.chip}><Text style={styles.chipT}>{q}</Text></Pressable>)}
             </View>
-            {(errorText || userCaption || desuCaption) && (
-              <View style={styles.captionCard}>
-                {errorText ? (
-                  <Text style={styles.errorText}>{errorText}</Text>
-                ) : (
-                  <>
-                    {userCaption ? <Text numberOfLines={2} style={styles.userCaption}>{userCaption}</Text> : null}
-                    {desuCaption ? <Text numberOfLines={5} style={styles.desuCaption}>{desuCaption}</Text> : null}
-                  </>
-                )}
-              </View>
-            )}
-          </Pressable>
+          )}
+        </View>
 
-          <View style={styles.dock}>
-            {showTextBar && (
-              <View style={styles.textSection}>
-                {pendingImage && (
-                  <View style={styles.imageChip}>
-                    {pendingImage.uri ? (
-                      <Image source={{ uri: pendingImage.uri }} contentFit="cover" style={styles.imageThumb} />
-                    ) : null}
-                    <Text style={styles.imageChipText}>Screenshot attached</Text>
-                    <Pressable onPress={() => setPendingImage(null)}>
-                      <CloseIcon size={16} color="#e5e7eb" />
-                    </Pressable>
-                  </View>
-                )}
-                <View style={styles.inputRow}>
-                  {onPickImage && (
-                    <Pressable onPress={() => void handlePickScreenshot()} style={styles.iconAction}>
-                      <ImageIcon size={18} color="#fde68a" />
-                    </Pressable>
-                  )}
-                  <TextInput
-                    value={draftText}
-                    onChangeText={(t) => {
-                      touchActivity();
-                      setDraftText(t);
-                    }}
-                    placeholder="Type a message or attach screenshot..."
-                    placeholderTextColor="rgba(255,255,255,0.5)"
-                    returnKeyType="send"
-                    onSubmitEditing={handleSendText}
-                    style={styles.textInput}
-                  />
-                  <Pressable
-                    onPress={handleSendText}
-                    disabled={!draftText.trim() && !pendingImage}
-                    style={[styles.sendBtn, !draftText.trim() && !pendingImage && styles.sendBtnDisabled]}
-                  >
-                    <SendIcon size={17} color="#121214" />
-                  </Pressable>
+        <View style={styles.dock}>
+          {!d.error && d.left !== null && d.left <= 3 && <Text style={styles.leftT}>{d.left === 0 ? 'That was your last free answer today' : `${d.left} free ${d.left === 1 ? 'answer' : 'answers'} left today`}</Text>}
+          {typing && (
+            <View style={styles.textSection}>
+              {d.pendingImage && (
+                <View style={styles.imageChip}>
+                  {!!d.pendingImage.uri && <Image source={{ uri: d.pendingImage.uri }} contentFit="cover" style={styles.imageThumb} />}
+                  <Text style={styles.imageChipText}>Screenshot attached</Text>
+                  <Pressable onPress={() => d.setPendingImage(null)} hitSlop={8}><CloseIcon size={16} color="#e5e7eb" /></Pressable>
                 </View>
+              )}
+              <View style={styles.inputRow}>
+                <Pressable onPress={() => void d.pickImage()} accessibilityLabel="Attach a screenshot" style={styles.iconAction}><ImageIcon size={18} color="#fde68a" /></Pressable>
+                <TextInput value={draft} onChangeText={setDraft} maxLength={1000} placeholder="Ask about Bee Took…" placeholderTextColor="rgba(255,255,255,0.5)" returnKeyType="send" onSubmitEditing={send} style={styles.textInput} />
+                <Pressable onPress={send} accessibilityLabel="Send" disabled={d.thinking || (!draft.trim() && !d.pendingImage)} style={[styles.sendBtn, (d.thinking || (!draft.trim() && !d.pendingImage)) && styles.sendBtnDisabled]}><SendIcon size={17} color="#121214" /></Pressable>
               </View>
-            )}
-
-            {/* One row, four equal buttons */}
-            <View style={styles.controlsRow}>
-              <Pressable
-                onPress={() => {
-                  touchActivity();
-                  if (screenShareActive) stopShare();
-                  else requestScreenShare(SCREEN_REASON);
-                }}
-                accessibilityLabel={screenShareActive ? 'Stop screen sharing' : 'Share screen'}
-                style={[styles.ctrlBtn, screenShareActive && styles.ctrlBtnAmber]}
-              >
-                <MonitorIcon size={24} color={screenShareActive ? '#121214' : '#ffffff'} />
-              </Pressable>
-
-              <Pressable
-                onPress={() => void handleMicPress()}
-                accessibilityLabel={isRecording ? 'Stop and send' : 'Start speaking'}
-                style={[styles.ctrlBtn, styles.micBtn, isRecording && styles.micBtnActive]}
-              >
-                {isRecording ? <StopSquareIcon size={24} color="#121214" /> : <MicIcon size={26} color="#ffffff" />}
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  touchActivity();
-                  setShowTextBar((v) => !v);
-                }}
-                accessibilityLabel="Toggle text input"
-                style={[styles.ctrlBtn, showTextBar && styles.ctrlBtnCyan]}
-              >
-                <KeyboardIcon size={24} color={showTextBar ? '#041e49' : '#ffffff'} />
-              </Pressable>
-
-              <Pressable
-                onPress={handleClose}
-                accessibilityLabel="Exit Desu"
-                testID="ai-host-hangup"
-                style={[styles.ctrlBtn, styles.exitBtn]}
-              >
-                <ExitIcon size={24} color="#ffffff" />
-              </Pressable>
             </View>
+          )}
+          <View style={styles.controlsRow}>
+            <Pressable onPress={onShare} accessibilityLabel={sharing ? 'Stop screen sharing' : 'Share screen'} testID="desu-share" style={[styles.ctrlBtn, sharing && styles.ctrlBtnAmber]}><MonitorIcon size={24} color={sharing ? '#121214' : '#ffffff'} /></Pressable>
+            <Pressable onPress={() => void d.mic()} accessibilityLabel={d.isRecording ? 'Send now' : 'Start speaking'} testID="desu-mic" style={[styles.ctrlBtn, styles.micBtn, d.isRecording && styles.micBtnActive]}>{d.isRecording ? <SendIcon size={24} color="#121214" /> : <MicIcon size={26} color="#ffffff" />}</Pressable>
+            <Pressable onPress={() => setTyping((v) => !v)} accessibilityLabel="Toggle text input" style={[styles.ctrlBtn, typing && styles.ctrlBtnCyan]}><KeyboardIcon size={24} color={typing ? '#041e49' : '#ffffff'} /></Pressable>
+            <Pressable onPress={onClose} accessibilityLabel="Exit Desu" testID="ai-host-hangup" style={[styles.ctrlBtn, styles.exitBtn]}><ExitIcon size={24} color="#ffffff" /></Pressable>
           </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
+        </View>
+      </View>
 
-      <BeeTookGuideModal
-        visible={guideOpen}
-        user={onUser}
-        onClose={() => setGuideOpen(false)}
-        onAskTopic={(prompt) => {
-          void handleTurn({ action: 'chat', text: prompt });
-        }}
-        onRequestScreenHelp={() => requestScreenShare(SCREEN_REASON)}
-      />
-
-      <HistoryPanel
-        visible={historyOpen}
-        conversations={conversations}
-        activeId={convId}
-        messages={messages}
-        isThinking={isThinking}
-        errorText={errorText}
-        onClose={() => setHistoryOpen(false)}
-        onOpen={openConversation}
-        onNew={newConversation}
-        onSend={(text) => void handleTurn({ action: 'chat', text })}
-      />
-
-      <ScreenPermissionModal
-        visible={Boolean(screenPrompt)}
-        reason={screenPrompt?.reason || SCREEN_REASON}
-        hasNativeScreenShare={Boolean(onStartScreenShare)}
-        hasImagePicker={Boolean(onPickImage)}
-        onAllowScreenShare={() => {
-          const reason = screenPrompt?.reason || SCREEN_REASON;
-          setScreenPrompt(null);
-          screenConsentRef.current = true;
-          void AsyncStorage.setItem(SCREEN_CONSENT_KEY, '1').catch(() => undefined);
-          void startShare(reason);
-        }}
-        onUploadScreenshot={() => {
-          setScreenPrompt(null);
-          void handlePickScreenshot();
-        }}
-        onDecline={() => setScreenPrompt(null)}
-      />
+      <BeeTookGuideModal visible={guide} user={d.user} onClose={() => setGuide(false)} onAskTopic={(q, own) => void d.ask(q, { topic: !own })} onRequestScreenHelp={onShare} />
+      <HistoryPanel visible={history} conversations={d.conversations} activeId={d.convId} messages={d.messages} isThinking={d.thinking} errorText={d.error}
+        onClose={() => setHistory(false)} onOpen={d.openConversation} onNew={d.newConversation} onSend={(t) => void d.ask(t)} />
     </View>
   );
 };
@@ -601,12 +138,8 @@ export const AiHostScreen: React.FC<AiHostScreenProps> = ({
 const BTN = 60;
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000000' },
+  root: { ...StyleSheet.absoluteFill, backgroundColor: '#000000', zIndex: 50, elevation: 20 },
   flex: { flex: 1 },
-  safeArea: {
-    flex: 1,
-    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 24 : 0,
-  },
   topScrim: { position: 'absolute', top: 0, left: 0, right: 0, height: 120, backgroundColor: 'rgba(0,0,0,0.42)' },
   bottomScrim: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 260, backgroundColor: 'rgba(0,0,0,0.52)' },
   header: {
@@ -639,8 +172,7 @@ const styles = StyleSheet.create({
   },
   guideBtnText: { color: '#fde68a', fontSize: 12, fontWeight: '700' },
   shareBadge: {
-    alignSelf: 'flex-end',
-    marginRight: 14,
+    alignSelf: 'center',
     marginTop: 4,
     flexDirection: 'row',
     alignItems: 'center',
@@ -654,10 +186,14 @@ const styles = StyleSheet.create({
   },
   liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#34d399' },
   shareBadgeText: { color: '#fde68a', fontSize: 11, fontWeight: '600' },
+  goBtn: { backgroundColor: '#fbbf24', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8 },
+  goT: { color: '#121214', fontSize: 11, fontWeight: '800' },
   stopShareBtn: { backgroundColor: 'rgba(239,68,68,0.22)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   stopShareText: { color: '#fca5a5', fontSize: 11, fontWeight: '700' },
   stage: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: 18, paddingBottom: 14 },
   statusPill: {
+    borderWidth: 1,
+    borderColor: 'transparent',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -671,7 +207,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     width: '100%',
     maxWidth: 420,
-    backgroundColor: 'rgba(0,0,0,0.58)',
+    backgroundColor: 'rgba(0,0,0,0.74)',
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -681,6 +217,11 @@ const styles = StyleSheet.create({
   },
   userCaption: { color: 'rgba(255,255,255,0.72)', fontSize: 12, textAlign: 'center' },
   desuCaption: { color: '#fde68a', fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  answerBox: { maxHeight: 230 },
+  smallRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 },
+  chip: { backgroundColor: 'rgba(0,0,0,0.6)', borderWidth: 1, borderColor: 'rgba(251,191,36,0.45)', borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 },
+  chipT: { color: '#fde68a', fontSize: 13, fontWeight: '600' },
+  leftT: { color: 'rgba(255,255,255,0.7)', fontSize: 11, textAlign: 'center' },
   errorText: { color: '#fca5a5', fontSize: 13, textAlign: 'center' },
   dock: { paddingHorizontal: 18, paddingBottom: 22, gap: 14 },
   textSection: { gap: 8 },
@@ -742,5 +283,3 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
 });
-
-export default AiHostScreen;

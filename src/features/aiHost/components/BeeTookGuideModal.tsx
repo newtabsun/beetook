@@ -27,7 +27,8 @@ interface BeeTookGuideModalProps {
   visible: boolean;
   user?: AiHostUser | null;
   onClose: () => void;
-  onAskTopic: (prompt: string) => void;
+  /** own: a question with the person's own numbers, its answer is not kept for others. */
+  onAskTopic: (prompt: string, own?: boolean) => void;
   onRequestScreenHelp?: () => void;
 }
 
@@ -52,7 +53,7 @@ export const BeeTookGuideModal: React.FC<BeeTookGuideModalProps> = ({
     typeof user?.totalViews === 'number' ? String(user.totalViews) : ''
   );
   const [partnerLevel, setPartnerLevel] = useState<'none' | 'L1' | 'L2'>(
-    user?.partnerLevel === 'L2'
+    /^L[2-9]/.test(user?.partnerLevel ?? '')
       ? 'L2'
       : user?.partnerLevel === 'L1'
       ? 'L1'
@@ -388,7 +389,7 @@ export const BeeTookGuideModal: React.FC<BeeTookGuideModalProps> = ({
                         )} views, Partner ${partnerLevel}, VIP ${
                           isVip ? 'ON' : 'OFF'
                         }. What should I do next to grow fastest?`;
-                    onAskTopic(prompt);
+                    onAskTopic(prompt, true);
                     onClose();
                   }}
                   style={styles.adviceBtn}

@@ -10,6 +10,7 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.util.Base64
 import android.view.WindowManager
@@ -28,6 +29,15 @@ object ScreenCaptureEngine {
   private var virtualDisplay: VirtualDisplay? = null
   private var imageReader: ImageReader? = null
   private var projectionCallback: MediaProjection.Callback? = null
+
+  /** The newest frame of the screen. A still screen sends nothing new, so the last one stays valid. */
+  private var latest: Image? = null
+  private val frameLock = Any()
+  private var frameThread: HandlerThread? = null
+
+  /** Told when sharing ends, also when the person ends it from the system bar. */
+  @Volatile
+  var onStopped: (() -> Unit)? = null
 
   val isActive: Boolean
     get() = projection != null
@@ -51,7 +61,22 @@ object ScreenCaptureEngine {
     }
     mediaProjection.registerCallback(callback, mainHandler)
 
-    val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+    val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+    // Frames must be taken as they come: a full queue keeps the oldest ones, and Desu would read a page already left.
+    val thread = HandlerThread("BeeTookScreenFrames").also { it.start() }
+    reader.setOnImageAvailableListener({ r ->
+      synchronized(frameLock) {
+        try {
+          val next = if (imageReader === r || imageReader == null) r.acquireLatestImage() else null
+          if (next != null) {
+            latest?.close()
+            latest = next
+          }
+        } catch (_: Throwable) {
+        }
+      }
+    }, Handler(thread.looper))
+    frameThread = thread
     val display = mediaProjection.createVirtualDisplay(
       "BeeTookScreenCapture",
       width,
@@ -75,11 +100,21 @@ object ScreenCaptureEngine {
     } catch (_: Throwable) {
     }
     virtualDisplay = null
-    try {
-      imageReader?.close()
-    } catch (_: Throwable) {
+    synchronized(frameLock) {
+      try {
+        latest?.close()
+      } catch (_: Throwable) {
+      }
+      latest = null
+      try {
+        imageReader?.setOnImageAvailableListener(null, null)
+        imageReader?.close()
+      } catch (_: Throwable) {
+      }
+      imageReader = null
     }
-    imageReader = null
+    frameThread?.quitSafely()
+    frameThread = null
 
     val cb = projectionCallback
     val proj = projection
@@ -95,41 +130,33 @@ object ScreenCaptureEngine {
       proj?.stop()
     } catch (_: Throwable) {
     }
+    if (proj != null) onStopped?.invoke()
   }
 
-  /** Returns the latest screen frame as base64 JPEG, or null when no frame is ready. */
-  fun capture(): Map<String, Any>? {
-    val reader = imageReader ?: return null
-    var image: Image? = null
+  /** Returns the current screen as base64 JPEG, or null when no frame has arrived yet. */
+  fun capture(): Map<String, Any>? = synchronized(frameLock) {
+    val image = latest ?: return null
     try {
-      image = reader.acquireLatestImage() ?: return null
       val plane = image.planes[0]
       val buffer = plane.buffer
+      buffer.rewind()
       val pixelStride = plane.pixelStride
-      val rowStride = plane.rowStride
       val width = image.width
       val height = image.height
-      val rowPadding = rowStride - pixelStride * width
-      val paddedWidth = width + rowPadding / pixelStride
+      val paddedWidth = width + (plane.rowStride - pixelStride * width) / pixelStride
       val padded = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
       padded.copyPixelsFromBuffer(buffer)
       val frame = if (paddedWidth > width) Bitmap.createBitmap(padded, 0, 0, width, height) else padded
       val out = ByteArrayOutputStream()
       frame.compress(Bitmap.CompressFormat.JPEG, 65, out)
-      val base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-      return mapOf(
-        "base64" to base64,
+      mapOf(
+        "base64" to Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP),
         "mimeType" to "image/jpeg",
-        "width" to frame.width,
-        "height" to frame.height
+        "width" to width,
+        "height" to height
       )
     } catch (_: Throwable) {
-      return null
-    } finally {
-      try {
-        image?.close()
-      } catch (_: Throwable) {
-      }
+      null
     }
   }
 

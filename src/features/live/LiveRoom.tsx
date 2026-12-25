@@ -41,6 +41,7 @@ import { DiagPanel } from './DiagPanel';
 import { LiveChat } from './LiveChat';
 import { ReportSheet } from '../../components/ReportSheet';
 import { BeautyPanel } from '../../components/BeautyPanel';
+import { useDesuAway } from '../aiHost/desuStore';
 import { useKeyboardPad } from '../../components/KeyboardInset';
 import { GameInviteSheet, LiveGameStage } from '../games/LiveGame';
 import { PLAYABLE, liveEarnings, liveJoin, setHostingRoom, useRoomGame } from '../../lib/games';
@@ -489,6 +490,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   // Beauty OFF (default) = NO_BEAUTY: the raw LiveKit camera is published and no frame processor is attached at all.
   const beautyOn = useLiveBeautyOn();
   const beautyLv = useMemo(() => (beautyOn ? levelsOf(beautyState) : NO_BEAUTY), [beautyOn, beautyState]);
+  useDesuAway(hasMic && !summary); // two owners of one microphone would cut each other off
   const lk = useLiveKit({
     // Once the "Live ended" screen shows, leave LiveKit at once: mic and camera of hosts / seated guests are released.
     roomId: room.id, me: me && (isHost || gate?.paid) && !summary ? me : '', canPublish: hasMic, micOn, camOn: camOn && mode === 'video',

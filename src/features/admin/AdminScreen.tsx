@@ -5,12 +5,13 @@ import { Btn, Chip, Field, Group, O, Page, Row, reportFail, u } from '../profile
 import { AppModal } from '../../components/AppModal';
 import { SharedView } from '../inbox/InboxScreen';
 import * as A from '../../lib/admin';
+import { DesuAdmin } from './DesuAdmin';
 import { ScheduledLiveAdmin } from './ScheduledLiveAdmin';
 import { loadSocials, saveSocials } from '../../lib/menu';
 import * as Clipboard from 'expo-clipboard';
 import { notify } from '../../lib/notify';
 
-type Sec = null | 'redeem' | 'live' | 'post' | 'coins' | 'notify' | 'auth' | 'banner' | 'boost' | 'user' | 'social' | 'reg' | 'bgs' | 'notice' | 'groups' | 'support' | 'reports' | 'sched';
+type Sec = null | 'redeem' | 'live' | 'post' | 'coins' | 'notify' | 'auth' | 'banner' | 'boost' | 'user' | 'social' | 'reg' | 'bgs' | 'notice' | 'groups' | 'support' | 'reports' | 'sched' | 'desu';
 const DUR: [string, number | null][] = [['24h', 1], ['3 days', 3], ['7 days', 7], ['1 month', 30], ['Unlimited', null]];
 const fmt = (d?: string) => (d ? new Date(d).toLocaleString() : '');
 const msg = (e: unknown) => { reportFail(); Alert.alert('Admin', e instanceof Error ? e.message : String(e)); };
@@ -373,6 +374,7 @@ function Reports() {
 
 const SECS: { k: Exclude<Sec, null>; label: string; icon: any }[] = [
   { k: 'reports', label: 'Reports', icon: 'flag' },
+  { k: 'desu', label: 'Desu AI', icon: 'comment' },
   { k: 'groups', label: 'Groups control', icon: 'users' }, { k: 'support', label: 'Help & support chats', icon: 'comment' },
   { k: 'redeem', label: 'Withdrawal requests', icon: 'wallet' }, { k: 'live', label: 'Live access', icon: 'radio' }, { k: 'sched', label: 'Scheduled live', icon: 'video' }, { k: 'post', label: 'Post access', icon: 'video' },
   { k: 'coins', label: 'Add / subtract coins', icon: 'coin' }, { k: 'notify', label: 'Send notification', icon: 'send' }, { k: 'auth', label: 'Login & sign-up access', icon: 'lock' },
@@ -383,7 +385,7 @@ const SECS: { k: Exclude<Sec, null>; label: string; icon: any }[] = [
 export default function AdminScreen({ onBack }: { onBack: () => void }) {
   const [sec, setSec] = useState<Sec>(null);
   const cur = SECS.find((x) => x.k === sec);
-  const body = { sched: <ScheduledLiveAdmin picker={(sel, on) => <UserPick sel={sel} onSel={on} />} />, redeem: <Redeems />, live: <Access kind="live" />, post: <Access kind="post" />, auth: <Access kind="auth" />, coins: <Coins />, notify: <Notify />, banner: <Banner />, boost: <Boost />, user: <UserTools />, social: <Social />, reg: <Reg />, bgs: <Bgs />, notice: <Notice />, groups: <AdminGroups />, support: <Support />, reports: <Reports /> };
+  const body = { desu: <DesuAdmin />, sched: <ScheduledLiveAdmin picker={(sel, on) => <UserPick sel={sel} onSel={on} />} />, redeem: <Redeems />, live: <Access kind="live" />, post: <Access kind="post" />, auth: <Access kind="auth" />, coins: <Coins />, notify: <Notify />, banner: <Banner />, boost: <Boost />, user: <UserTools />, social: <Social />, reg: <Reg />, bgs: <Bgs />, notice: <Notice />, groups: <AdminGroups />, support: <Support />, reports: <Reports /> };
   const [waiting, setWaiting] = useState(0);
   useEffect(() => { if (!sec) void A.openReports().then(setWaiting).catch(() => undefined); }, [sec]);
   return (

@@ -3,11 +3,12 @@ import type { ReactNode } from 'react';
 import { Modal, StyleSheet, View } from 'react-native';
 import { KeyboardInset } from './KeyboardInset';
 import { DialogHost } from './DialogHost';
+import { OrbPlace } from '../features/aiHost/DesuOrb';
 
 export function AppModal({ children, onRequestClose, animationType = 'slide' }: { children: ReactNode; onRequestClose: () => void; animationType?: 'slide' | 'fade' | 'none' }) {
   return (
     <Modal visible transparent animationType={animationType} onRequestClose={onRequestClose}>
-      <KeyboardInset style={s.back}><View style={s.frame}>{children}<DialogHost /></View></KeyboardInset>
+      <KeyboardInset style={s.back}><View style={s.frame}>{children}<OrbPlace /><DialogHost /></View></KeyboardInset>
     </Modal>
   );
 }

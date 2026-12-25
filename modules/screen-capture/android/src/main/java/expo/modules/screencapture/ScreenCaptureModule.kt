@@ -26,6 +26,23 @@ class ScreenCaptureModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("ScreenCapture")
+    Events("onStopped")
+
+    OnCreate {
+      ScreenCaptureEngine.onStopped = {
+        try {
+          sendEvent("onStopped", emptyMap<String, Any>())
+          // Ended from the system bar: the notification has to go too.
+          appContext.reactContext?.let { it.stopService(Intent(it, ScreenCaptureService::class.java)) }
+        } catch (_: Throwable) {
+        }
+      }
+    }
+
+    OnDestroy {
+      ScreenCaptureEngine.onStopped = null
+      ScreenCaptureEngine.stop()
+    }
 
     AsyncFunction("requestPermission") { promise: Promise ->
       mainHandler.post {

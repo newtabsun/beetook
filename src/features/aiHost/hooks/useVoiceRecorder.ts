@@ -1,155 +1,120 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  createAudioPlayer,
-  RecordingPresets,
-  setAudioModeAsync,
-  useAudioRecorder,
-  type AudioPlayer,
-} from 'expo-audio';
+import { AudioQuality, createAudioPlayer, IOSOutputFormat, setAudioModeAsync, useAudioRecorder, type AudioPlayer, type RecordingOptions } from 'expo-audio';
 import { ensureMicPermission, type MicPermission } from '../permissions';
+import { SpeechGate } from './speechGate';
 
-export interface RecordedVoiceClip {
-  base64: string;
-  mimeType: string;
-}
+export interface RecordedVoiceClip { base64: string; mimeType: string }
 
-/**
- * Converts a local file/blob URI into raw base64 using standard fetch + FileReader.
- * Works across React Native (Android/iOS) and Expo Web without Node Buffer or extra packages.
- */
-async function uriToBase64(uri: string): Promise<{ base64: string; mimeType: string }> {
-  const response = await fetch(uri);
-  const blob = await response.blob();
-  const mimeType = blob.type || 'audio/mp4';
+/** Speech needs no more than this; ten times smaller than before, so it is sent in a moment on a weak line. */
+const SPEECH: RecordingOptions = {
+  isMeteringEnabled: true, extension: '.m4a', sampleRate: 16000, numberOfChannels: 1, bitRate: 32000,
+  android: { outputFormat: 'mpeg4', audioEncoder: 'aac' },
+  ios: { outputFormat: IOSOutputFormat.MPEG4AAC, audioQuality: AudioQuality.MEDIUM, linearPCMBitDepth: 16, linearPCMIsBigEndian: false, linearPCMIsFloat: false },
+  web: { mimeType: 'audio/webm', bitsPerSecond: 32000 },
+};
+const TICK = 100;
 
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed to read recorded audio.'));
-    reader.readAsDataURL(blob);
+async function uriToBase64(uri: string): Promise<RecordedVoiceClip> {
+  const blob = await (await fetch(uri)).blob();
+  const url = await new Promise<string>((ok, no) => {
+    const r = new FileReader(); r.onloadend = () => ok(String(r.result || '')); r.onerror = () => no(new Error('Failed to read recorded audio.')); r.readAsDataURL(blob);
   });
-
-  const commaIdx = dataUrl.indexOf(',');
-  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-  return { base64, mimeType };
+  return { base64: url.slice(url.indexOf(',') + 1), mimeType: (blob.type || 'audio/mp4').split(';')[0]! };
 }
 
 /**
- * Single non-overlapping voice recorder & WAV player built strictly with expo-audio.
+ * The ears and the mouth of Desu.
+ * listen(): records and stops by itself when the person has finished speaking.
+ * The voice of an answer arrives in numbered pieces; they are played one after the other without waiting for the last.
  */
-export function useVoiceSession() {
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const playerRef = useRef<AudioPlayer | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
+export function useVoiceSession(on: { heard: (clip: RecordedVoiceClip) => void; silence: () => void }) {
+  const recorder = useAudioRecorder(SPEECH);
+  const [isRecording, setRecording] = useState(false);
+  const [isSpeaking, setSpeaking] = useState(false);
+  const [level, setLevel] = useState(0);
+  const cb = useRef(on); cb.current = on;
+  const rec = useRef<{ timer: ReturnType<typeof setInterval> } | null>(null);
+  const starting = useRef(false);
 
-  const stopPlayback = useCallback(() => {
-    if (playerRef.current) {
-      try {
-        playerRef.current.pause();
-        playerRef.current.remove();
-      } catch {
-        // already released
-      }
-      playerRef.current = null;
-    }
-    setIsSpeaking(false);
-  }, []);
+  // ---- speaking ----
+  const player = useRef<AudioPlayer | null>(null);
+  const queue = useRef<{ next: number; total: number | null; parts: Map<number, { b64: string; mime: string }>; talking: boolean } | null>(null);
+  const drop = () => { const p = player.current; player.current = null; if (p) try { p.pause(); p.remove(); } catch { /* already released */ } };
+  const stopPlayback = useCallback(() => { queue.current = null; drop(); setSpeaking(false); }, []);
 
-  const playBase64Audio = useCallback(
-    async (base64: string, mimeType = 'audio/wav') => {
-      if (!base64) return;
-      // Guarantee single non-overlapping voice by clearing any prior clip first
-      stopPlayback();
-
-      try {
-        await setAudioModeAsync({
-          allowsRecording: false,
-          playsInSilentMode: true,
-        });
-
-        const player = createAudioPlayer({
-          uri: `data:${mimeType};base64,${base64}`,
-        });
-        playerRef.current = player;
-        setIsSpeaking(true);
-
-        const subscription = player.addListener('playbackStatusUpdate', (status) => {
-          if (status.didJustFinish) {
-            subscription.remove();
-            if (playerRef.current === player) {
-              try {
-                player.remove();
-              } catch {
-                // ignore
-              }
-              playerRef.current = null;
-              setIsSpeaking(false);
-            }
-          }
-        });
-
-        player.play();
-      } catch {
-        // Non-fatal: keep displayed text readable even if a device rejects data-URI playback
-        stopPlayback();
-      }
-    },
-    [stopPlayback]
-  );
-
-  const startRecording = useCallback(async (): Promise<MicPermission> => {
-    stopPlayback();
-    const perm = await ensureMicPermission();
-    if (perm !== 'granted') return perm;
+  const step = useCallback(() => {
+    const q = queue.current;
+    if (!q || q.talking) return;
+    if (q.total !== null && q.next >= q.total) { queue.current = null; setSpeaking(false); return; }
+    const part = q.parts.get(q.next);
+    if (!part) return; // not here yet
+    q.parts.delete(q.next); q.next++;
+    if (!part.b64) { step(); return; } // this piece has no voice, the text is on the screen
+    q.talking = true; setSpeaking(true);
+    const over = () => { if (queue.current !== q || !q.talking) return; q.talking = false; drop(); step(); };
     try {
-      await setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-      });
+      const p = createAudioPlayer({ uri: `data:${part.mime};base64,${part.b64}` }, { updateInterval: 200 });
+      player.current = p;
+      let moved = Date.now(); let at = -1;
+      const watch = setInterval(() => { // a phone that cannot play this piece must not stop the rest
+        if (player.current !== p) { clearInterval(watch); return; }
+        if (p.currentTime !== at) { at = p.currentTime; moved = Date.now(); } else if (Date.now() - moved > 4000) { clearInterval(watch); over(); }
+      }, 500);
+      p.addListener('playbackStatusUpdate', (s) => { if (s.didJustFinish) { clearInterval(watch); over(); } });
+      p.play();
+    } catch { over(); }
+  }, []);
+  const startAnswer = useCallback(() => {
+    stopPlayback();
+    queue.current = { next: 0, total: null, parts: new Map(), talking: false };
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+  }, [stopPlayback]);
+  const addVoice = useCallback((i: number, b64: string, mime: string) => { queue.current?.parts.set(i, { b64, mime }); step(); }, [step]);
+  const endAnswer = useCallback((total: number) => { if (queue.current) { queue.current.total = total; step(); } }, [step]);
+  const playClip = useCallback((b64: string, mime: string) => { startAnswer(); addVoice(0, b64, mime); endAnswer(1); }, [addVoice, endAnswer, startAnswer]);
+
+  // ---- listening ----
+  const finish = useCallback(async (send: boolean) => {
+    const r = rec.current;
+    if (!r) return;
+    rec.current = null; clearInterval(r.timer); setLevel(0);
+    try { await recorder.stop(); } catch { /* nothing was recorded */ }
+    setRecording(false);
+    if (!send) return;
+    try { const uri = recorder.uri; const clip = uri ? await uriToBase64(uri) : null; if (clip?.base64) { cb.current.heard(clip); return; } } catch { /* below */ }
+    cb.current.silence();
+  }, [recorder]);
+
+  const listen = useCallback(async (): Promise<MicPermission> => {
+    if (rec.current || starting.current) return 'granted';
+    starting.current = true;
+    try {
+      stopPlayback();
+      const perm = await ensureMicPermission();
+      if (perm !== 'granted') return perm;
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.record();
-      setIsRecording(true);
+      const gate = new SpeechGate(); const t0 = Date.now();
+      const timer = setInterval(() => {
+        const db = recorder.getStatus().metering; const t = Date.now() - t0;
+        // No loudness on this phone: the button still sends, and it never records without end.
+        if (typeof db !== 'number' || !Number.isFinite(db)) { if (t > 45_000) void finish(true); return; }
+        const s = gate.feed(db, t); setLevel(gate.level);
+        if (s === 'done' || s === 'long') void finish(true);
+        else if (s === 'nothing') void finish(false).then(() => cb.current.silence());
+      }, TICK);
+      rec.current = { timer };
+      setRecording(true);
       return 'granted';
-    } catch {
-      setIsRecording(false);
-      return 'denied';
-    }
-  }, [recorder, stopPlayback]);
+    } catch { setRecording(false); return 'denied'; } finally { starting.current = false; }
+  }, [finish, recorder, stopPlayback]);
 
-  const stopRecording = useCallback(async (): Promise<RecordedVoiceClip | null> => {
-    if (!isRecording) return null;
-    try {
-      await recorder.stop();
-      setIsRecording(false);
-      const uri = recorder.uri;
-      if (!uri) return null;
-      return await uriToBase64(uri);
-    } catch {
-      setIsRecording(false);
-      return null;
-    }
-  }, [isRecording, recorder]);
+  useEffect(() => () => {
+    queue.current = null; drop();
+    const r = rec.current; rec.current = null;
+    if (r) { clearInterval(r.timer); try { void recorder.stop().catch(() => undefined); } catch { /* released with the screen */ } }
+  }, [recorder]);
 
-  useEffect(() => {
-    return () => {
-      stopPlayback();
-      try {
-        if (recorder.isRecording) {
-          void recorder.stop();
-        }
-      } catch {
-        // ignore unmount stop errors
-      }
-    };
-  }, [recorder, stopPlayback]);
-
-  return {
-    isRecording,
-    isSpeaking,
-    startRecording,
-    stopRecording,
-    playBase64Audio,
-    stopPlayback,
-  };
+  return { isRecording, isSpeaking, level, listen, sendNow: useCallback(() => finish(true), [finish]), cancelListening: useCallback(() => finish(false), [finish]), startAnswer, addVoice, endAnswer, playClip, stopPlayback };
 }

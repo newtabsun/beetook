@@ -33,6 +33,15 @@ export const unblockAccess = (kind: 'live' | 'post' | 'auth', user: string | nul
 export const adjustCoins = (user: string, amount: number, note: string) => rpc('adm_coins', { p_user: user, p_amount: amount, p_note: note });
 export const notify = (user: string | null, title: string, body: string) => rpc<number>('adm_notify', { p_user: user, p_title: title, p_body: body });
 export const regCounts = () => rpc<Record<string, number>>('adm_reg');
+// ---- Desu AI ----
+export type DesuSum = { people: number; answers: number; cached: number; failed: number; usd: number; voice_sec: number; first_ms: number; total_ms: number };
+export type DesuNote = { id: number; title: string; body: string; enabled: boolean; updated_at: string };
+export type DesuSettings = { enabled: boolean; voice: boolean; daily_free: number; daily_guest: number; daily_total: number };
+export type DesuAdminData = { settings: DesuSettings; today: DesuSum; week: DesuSum; month: DesuSum; notes: DesuNote[]; gaps: { key: string; question: string; asks: number; last_at: string }[]; top: { question: string; hits: number }[] };
+export const desuAdmin = () => rpc<DesuAdminData>('adm_ai_host');
+export const desuSet = (p: Partial<DesuSettings>) => rpc('adm_ai_host_set', { p });
+export const desuNote = (n: { id: number | null; title: string; body: string; enabled: boolean; gap?: string | null }) => rpc('adm_ai_host_note', { p_id: n.id, p_title: n.title, p_body: n.body, p_enabled: n.enabled, p_gap: n.gap ?? null });
+export const desuDrop = (note: number | null, gap: string | null) => rpc('adm_ai_host_drop', { p_note: note, p_gap: gap });
 export const warnUser = (user: string, text: string) => rpc('adm_warn', { p_user: user, p_text: text });
 export const deletePost = async (id: string) => { await rpc('adm_delete_post', { p_id: id }); markPostDeleted(id); };
 
