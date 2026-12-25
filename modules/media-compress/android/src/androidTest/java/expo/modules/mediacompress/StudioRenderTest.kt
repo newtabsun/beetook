@@ -77,6 +77,17 @@ class StudioRenderTest {
     look("cuts", o, 2.6, Triple(180, 320, Color.GREEN), Triple(180, 12, black), Triple(180, 628, black))
     end()
   }
+  /** Same drawing list, other clips: tells apart what breaks when a clip follows another one. */
+  @Test fun clipVariants() {
+    fun c(s: Double, e: Double, sp: Double) = mapOf("s" to s, "e" to e, "sp" to sp, "vol" to 1.0)
+    val k = spec("cuts"); val g = Color.GREEN
+    for ((n, clips) in listOf("plain" to listOf(c(4.0, 6.0, 1.0), c(2.0, 3.0, 1.0)), "fast" to listOf(c(2.0, 4.0, 2.0)), "fast-first" to listOf(c(4.0, 6.0, 1.0), c(2.0, 4.0, 2.0)), "slow" to listOf(c(4.0, 6.0, 1.0), c(2.0, 2.5, 0.5)))) {
+      val one = clips.size == 1
+      val o = run(n, (if (one) spec("look") - "look" else k) + mapOf("video" to mapOf("uri" to asset("a.mp4"), "audio" to (n != "fast-first"), "clips" to clips), "bitmaps" to listOf(asset("mark.png"))))
+      if (one) look(n, o, 0.6, Triple(180, 320, g)) else { look(n, o, 0.5, Triple(180, 320, Color.BLUE)); look(n, o, 2.6, Triple(180, 320, g)) }
+    }
+    end()
+  }
   @Test fun look() {
     val s = spec("look"); val o = run("look", s + mapOf("video" to video(s, "a.mp4"), "music" to mapOf("uri" to asset("m.m4a"), "start" to 0.5, "vol" to 0.6, "fade" to 0.4)))
     length("look", o, 1.0, true)
