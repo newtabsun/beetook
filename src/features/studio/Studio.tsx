@@ -7,7 +7,7 @@ import { Icon, type IconName } from '../../components/Icons';
 import { uploadAudio } from '../../lib/api';
 import { friendlyError } from '../../lib/errors';
 import { notify } from '../../lib/notify';
-import { useKeyboardHeight } from '../../components/KeyboardInset';
+import { useKeyboardPad } from '../../components/KeyboardInset';
 import { colors } from '../../theme';
 import { CropOverlay, CropPanel, cropOf } from '../editor/CropTool';
 import { uid, type MediaEdit, type ObjOverlay, type Seg } from '../editor/edit';
@@ -181,15 +181,15 @@ export function Studio({ post, update, busy, onBack, onNext, onDraft, active }: 
   ];
 
   // The back button of the phone closes the panel, then the selection, and only then asks about leaving.
-  const back = useRef(() => false); back.current = () => { if (!active) return false; if (work) return true; if (panel) { close(); return true; } if (sel) { setSel(null); return true; } onBack(); return true; };
+  const back = useRef<() => boolean>(() => false); back.current = () => { if (!active) return false; if (work) return true; if (panel) { close(); return true; } if (sel) { setSel(null); return true; } onBack(); return true; };
   useEffect(() => { if (Platform.OS !== 'android') return undefined; const h = BackHandler.addEventListener('hardwareBackPress', () => back.current()); return () => h.remove(); }, []);
 
   /* ---- layout ---- */
-  const [box, setBox] = useState({ w: 0, h: 0 }); const [wide, setWide] = useState(0); const kb = useKeyboardHeight();
+  const [box, setBox] = useState({ w: 0, h: 0 }); const [wide, setWide] = useState(0); const { pad, open: typing, onLayout: onRoot } = useKeyboardPad();
   const k = Math.min(box.w / FW, box.h / FH); const cropping = panel === 'format';
   // While cropping the whole picture is shown, with the frame to pull over it.
   const seen = useMemo(() => (cropping ? { ...edit, cropRect: undefined, crop: undefined, fx: undefined } : edit), [edit, cropping]);
-  const LOW = kb > 0 && panel ? 190 : 262;
+  const LOW = typing && panel ? 190 : 262;
   const sheet = panel && (
     <View style={{ height: LOW, paddingTop: 10 }} testID={`panel-${panel}`}>
       {panel === 'style' && (photos ? <ThemePanel edit={edit} pics={post.sources} onPick={(id) => { set(applyTheme(edit, id, post.sources.length)); seek(0, true); setPlaying(true); }} />
@@ -225,7 +225,7 @@ export function Studio({ post, update, busy, onBack, onNext, onDraft, active }: 
   );
 
   return (
-    <View style={st.root} onLayout={(e) => setWide(e.nativeEvent.layout.width)}>
+    <View style={[st.root, pad ? { paddingBottom: pad } : null]} onLayout={(e) => { setWide(e.nativeEvent.layout.width); onRoot(e); }}>
       <View style={st.top}>
         <Pressable accessibilityLabel="Back to camera" onPress={onBack} style={st.round}><Icon name="back" size={20} /></Pressable>
         <View style={{ flexDirection: 'row', gap: 4 }}>

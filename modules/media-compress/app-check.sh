@@ -15,7 +15,7 @@ at() { adb shell input tap $((W*$1/1000)) $((H*$2/1000)); }
 swp() { adb shell input swipe $((W*$1/1000)) $((H*$2/1000)) $((W*$3/1000)) $((H*$4/1000)) 600; sleep 1; }
 at 107 930; sleep 3; at 723 770; sleep 2; shot hype; at 520 637; sleep 1; at 870 637; sleep 1; shot line
 swp 750 830 250 830; swp 250 830 600 830; shot scrubbed
-tap Split; sleep 1; shot split; tap "All tools"; tap Text; sleep 2; shot text; tap Neon; sleep 1; adb shell input keyevent 4; sleep 1; adb shell input keyevent 4; sleep 1; shot texted
+tap Split; sleep 1; shot split; tap "All tools"; tap Text; sleep 4; shot text; tap Neon; sleep 1; adb shell input keyevent 4; sleep 1; adb shell input keyevent 4; sleep 1; shot texted
 dump | tr '>' '\n' | grep -oE '(content-desc="(Overlay|Your|Clip|Resize)[^"]*"|bounds="[^"]*")' | grep -A1 content-desc | tr '\n' ' ' | cut -c1-900; echo
-swp 500 320 600 420; shot moved
+swp 500 320 600 420; shot moved; swp 750 811 900 811; shot longer; tap Next; sleep 1
 adb logcat -d -v time -s ReactNativeJS:V AndroidRuntime:E | sed 's/^.*ReactNativeJS([ 0-9]*): //' | grep -E "studio\]|IMG|rror|FATAL|at |Exception" | cut -c1-3200
