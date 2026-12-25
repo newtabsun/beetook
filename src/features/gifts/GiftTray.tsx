@@ -1,8 +1,8 @@
 // The one gift tray used by every gift entry point (feed, profile, live seats and the live gift box):
 // filter and sound switch on top, three gifts in a row that scroll, quantity and Send always visible at the bottom.
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Image as ExpoImage } from 'expo-image';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GiftEmblem } from '../../components/GiftEmblem';
 import { TIERS, formatCoins, formatGiftCount, giftPicture, useGiftCatalog, type GiftItem } from '../../lib/gifts';
 import { Icon } from '../../components/Icons';
@@ -15,6 +15,20 @@ const FILTERS: { k: string; label: string; from: number; to: number }[] = [
   { k: 'super', label: 'Super', from: 1001, to: 2000 }, { k: 'royal', label: 'Royal', from: 2001, to: 5999 }, { k: 'elite', label: 'Elite', from: 6000, to: 30000 }, { k: 'legendary', label: 'Legendary', from: 30001, to: Infinity },
 ];
 const QTY = [1, 5, 10, 50, 99];
+
+const ROW = 122; const ROW_GAP = 10;
+/** Three gifts in a row. Rows appear shortly before they scroll into view, so pictures load only when needed. This is not a
+ *  FlatList on purpose: opened from the feed (itself a list) a FlatList turns into a plain box that neither scrolls nor keeps its gaps. */
+function GiftRows({ list, height, render }: { list: GiftItem[]; height: number; render: (x: GiftItem) => ReactNode }) {
+  const total = Math.ceil(list.length / 3); const until = (y: number) => Math.ceil((y + height * 2) / (ROW + ROW_GAP)) + 1;
+  const [rows, setRows] = useState(() => until(0));
+  return (
+    <ScrollView testID="gift-list" style={{ height, flexGrow: 0, flexShrink: 1 }} showsVerticalScrollIndicator={false} nestedScrollEnabled keyboardShouldPersistTaps="handled" scrollEventThrottle={32}
+      onScroll={(e) => { const n = until(e.nativeEvent.contentOffset.y); if (n > rows) setRows(n + 2); }} contentContainerStyle={{ gap: ROW_GAP, minHeight: total * (ROW + ROW_GAP) - ROW_GAP }}>
+      {Array.from({ length: Math.min(rows, total) }, (_, i) => <View key={i} style={{ flexDirection: 'row', gap: 8, height: ROW }}>{list.slice(i * 3, i * 3 + 3).map(render)}</View>)}
+    </ScrollView>
+  );
+}
 
 export function GiftTray({ onSend, coins, busy, onRecharge, height = 300 }: {
   onSend: (gift: GiftItem, qty: number) => void; coins?: number | null; busy?: boolean; onRecharge?: () => void; height?: number;
@@ -45,12 +59,10 @@ export function GiftTray({ onSend, coins, busy, onRecharge, height = 300 }: {
           {mute && <View style={t.slash} />}
         </Pressable>
       </View>
-      <FlatList key={filter} testID="gift-list" data={list} extraData={id} numColumns={3} keyExtractor={(x) => x.id} style={{ height, flexGrow: 0, flexShrink: 1 }} showsVerticalScrollIndicator={false} nestedScrollEnabled keyboardShouldPersistTaps="handled"
-        initialNumToRender={4} windowSize={5} columnWrapperStyle={{ gap: 8 }} contentContainerStyle={{ gap: 8 }}
-        renderItem={({ item: x }) => {
+      <GiftRows key={filter} list={list} height={height} render={(x) => {
           const on = id === x.id;
           return (
-            <Pressable testID={`gift-${x.id}`} accessibilityLabel={`${x.name} ${x.coins} coins`} accessibilityState={{ selected: on }} onPress={() => { if (!on) setQty(1); setId(x.id); if (x.art && x.tier >= 3) void ExpoImage.prefetch(giftPicture(x.art, 'l'), 'memory-disk'); }}
+            <Pressable key={x.id} testID={`gift-${x.id}`} accessibilityLabel={`${x.name} ${x.coins} coins`} accessibilityState={{ selected: on }} onPress={() => { if (!on) setQty(1); setId(x.id); if (x.art && x.tier >= 3) void ExpoImage.prefetch(giftPicture(x.art, 'l'), 'memory-disk'); }}
               style={[t.card, on && { borderColor: TIERS[x.tier].c1, backgroundColor: 'rgba(255,255,255,0.15)' }]}>
               <View style={{ transform: [{ scale: on ? 1.08 : 1 }] }}><GiftEmblem gift={x} size={x.art ? 70 : 56} wide={1.35} /></View>
               <Text numberOfLines={1} style={t.name}>{x.name}</Text>
@@ -83,7 +95,7 @@ const t = StyleSheet.create({
   chipT: { color: '#fff', fontSize: 12, fontWeight: '800' },
   sound: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
   slash: { position: 'absolute', width: 22, height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.7)', transform: [{ rotate: '-45deg' }] },
-  card: { width: '31.5%', height: 122, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 4, borderRadius: 14, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.05)' },
+  card: { width: '31.5%', height: ROW, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 4, borderRadius: 14, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.05)' },
   name: { color: '#fff', fontSize: 12, fontWeight: '700' },
   price: { color: '#FFD36B', fontSize: 11, fontWeight: '800' },
   qty: { flex: 1, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent', backgroundColor: 'rgba(255,255,255,0.1)' },
