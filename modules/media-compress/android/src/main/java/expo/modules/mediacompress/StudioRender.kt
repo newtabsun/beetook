@@ -43,7 +43,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sqrt
 
-class MediaFacts(val w: Int, val h: Int, val ms: Long, val audio: Boolean)
+class MediaFacts(val w: Int, val h: Int, val ms: Long, val audio: Boolean, val fps: Double = 0.0)
 
 /** Turns an edited post into ONE MP4: cuts, order, speed, transitions, effects, text, stickers, duet partner, colours, sound. */
 @UnstableApi
@@ -58,11 +58,15 @@ object StudioRender {
       fun n(k: Int) = r.extractMetadata(k)?.toLongOrNull() ?: 0L
       var w = n(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt(); var h = n(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
       if (n(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 == 90L) { val t = w; w = h; h = t }
-      return MediaFacts(w, h, n(MediaMetadataRetriever.METADATA_KEY_DURATION), r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != null)
+      val ms = n(MediaMetadataRetriever.METADATA_KEY_DURATION)
+      val count = if (android.os.Build.VERSION.SDK_INT >= 28) n(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT) else 0L
+      return MediaFacts(w, h, ms, r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != null, if (ms > 0) count * 1000.0 / ms else 0.0)
     } finally { try { r.release() } catch (_: Exception) {} }
   }
 
   private fun num(v: Any?, d: Double) = (v as? Number)?.toDouble() ?: d
+  /** 60 fps or sped-up video: every second (third ...) frame is enough. By count, because media3's default dropper runs out of textures in a duet. */
+  private fun drop(from: Double, to: Int): List<Effect> = if (Math.round(from / to) >= 2) listOf(FrameDropEffect.createSimpleFrameDropEffect(from.toFloat(), to.toFloat())) else emptyList()
   @Suppress("UNCHECKED_CAST") private fun map(v: Any?) = v as? Map<String, Any?>
   private fun gain(v: Double): List<AudioProcessor> = if (v == 1.0) emptyList() else listOf(ChannelMixingAudioProcessor().apply {
     putChannelMixingMatrix(ChannelMixingMatrix.create(1, 1).scaleBy(v.toFloat()))
@@ -93,7 +97,6 @@ object StudioRender {
         val sequences = ArrayList<EditedMediaItemSequence>()
         // In a duet both videos are put side by side in one double-wide picture; the drawing step takes them apart again.
         val cell: List<Effect> = if (duet != null) listOf(Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_STRETCH_TO_FIT)) else emptyList()
-        val drop: List<Effect> = listOf(FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat()))
         if (video != null) {
           val uri = video["uri"] as String
           val f = facts(ctx, uri); aspects.add(if (f.h > 0) f.w.toFloat() / f.h else 0.5625f)
@@ -102,7 +105,7 @@ object StudioRender {
             val sp = num(c["sp"], 1.0).toFloat()
             val b = EditedMediaItem.Builder(clip(uri, num(c["s"], 0.0), num(c["e"], 0.0)))
               .setRemoveAudio(!keep || !f.audio)
-              .setEffects(Effects(gain(num(c["vol"], 1.0)), drop + cell))
+              .setEffects(Effects(gain(num(c["vol"], 1.0)), drop(f.fps * sp, fps) + cell))
             if (sp != 1f) b.setSpeed(object : SpeedProvider { override fun getSpeed(timeUs: Long) = sp; override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET })
             b.build()
           }
@@ -116,7 +119,7 @@ object StudioRender {
           val f = facts(ctx, uri); aspects.add(if (f.h > 0) f.w.toFloat() / f.h else 0.5625f)
           val end = if (f.ms > 0) minOf(dur, f.ms / 1000.0) else dur
           val vol = num(duet["vol"], 1.0)
-          val item = EditedMediaItem.Builder(clip(uri, 0.0, end)).setRemoveAudio(!f.audio || vol <= 0.0).setEffects(Effects(gain(vol), drop + cell)).build()
+          val item = EditedMediaItem.Builder(clip(uri, 0.0, end)).setRemoveAudio(!f.audio || vol <= 0.0).setEffects(Effects(gain(vol), drop(f.fps, fps) + cell)).build()
           sequences.add(if (f.audio && vol > 0.0) EditedMediaItemSequence.withAudioAndVideoFrom(listOf(item)) else EditedMediaItemSequence.withVideoFrom(listOf(item)))
         }
         if (music != null) {
@@ -178,7 +181,7 @@ object StudioRender {
     main.post {
       try {
         val w = 720; val h = 1280; val lens = ArrayList<Double>()
-        val fit: List<Effect> = listOf(FrameDropEffect.createDefaultFrameDropEffect(30f), Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT))
+        val fit: List<Effect> = listOf(Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT))
         val items = parts.map { p ->
           val uri = p["uri"] as String
           if (p["photo"] == true) {
@@ -188,8 +191,8 @@ object StudioRender {
             val sec = num(p["sec"], 3.0); lens.add(sec)
             still(Uri.fromFile(f).toString(), sec, 30).setEffects(Effects(emptyList(), fit)).build()
           } else {
-            lens.add(facts(ctx, uri).ms / 1000.0)
-            EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(uri))).setEffects(Effects(emptyList(), fit)).build()
+            val f = facts(ctx, uri); lens.add(f.ms / 1000.0)
+            EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(uri))).setEffects(Effects(emptyList(), drop(f.fps, 30) + fit)).build()
           }
         }
         val comp = Composition.Builder(listOf(EditedMediaItemSequence.withAudioAndVideoFrom(items))).setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()

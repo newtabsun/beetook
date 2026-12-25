@@ -253,7 +253,7 @@ object Pictures {
   fun load(ctx: Context, uri: String, max: Int): Bitmap? {
     fun open() = if (uri.startsWith("http")) java.net.URL(uri).openStream() else ctx.contentResolver.openInputStream(Uri.parse(uri))
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    open()?.use { BitmapFactory.decodeStream(it, null, o) } ?: return null
+    (open() ?: return null).use { BitmapFactory.decodeStream(it, null, o) } // answers null by design, fills o
     if (o.outWidth <= 0) return null
     var k = 1; while (maxOf(o.outWidth, o.outHeight) / (k * 2) >= max) k *= 2
     val b = open()?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = k }) } ?: return null
