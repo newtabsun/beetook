@@ -5,7 +5,7 @@ export const PLAY_APP_ID = 'com.beetook.app';
 export interface StoreFacts {
   install: { id: string; from: string; store: string } | null;
   connected: boolean; connectError: string;
-  wanted: string[]; found: string[]; queryError: string;
+  wanted: string[]; found: string[]; /** Why the others are missing, in Google's words. */ reasons: string[]; queryError: string;
 }
 
 export function reportStore(f: StoreFacts): StoreCheck {
@@ -18,8 +18,8 @@ export function reportStore(f: StoreFacts): StoreCheck {
     `Installed by: ${f.install ? (fromPlay ? 'Google Play' : f.install.from || 'a file (not Google Play)') : 'unknown'}`,
     `Play Store on this phone: ${f.install ? f.install.store || 'missing' : 'unknown'}`,
     `Connection to Google Play Billing: ${f.connected ? 'OK' : `failed (${f.connectError || 'no reason given'})`}`,
-    ...(f.connected ? [f.queryError ? `Product list: failed (${f.queryError})` : `Products found: ${f.found.length} of ${f.wanted.length}`] : []),
-    ...(f.connected && missing.length ? [`Not found: ${missing.join(', ')}`] : []),
+    ...(f.connected ? [f.queryError ? `Product list: failed (${f.queryError})` : `Products for sale: ${f.found.length} of ${f.wanted.length}`] : []),
+    ...(f.connected && missing.length ? [`Not for sale here: ${missing.join(', ')}`, `Google's reason: ${f.reasons.join(', ') || 'none given'}`] : []),
   ];
   const todo: string[] = [];
   if (!ok) {

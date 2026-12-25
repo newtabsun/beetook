@@ -25,11 +25,20 @@ const connect = () => {
   return connection;
 };
 
+/** The library also returns a placeholder for every product Google does NOT sell here, with the reason in its status. */
+type Listed = { id: string; productStatusAndroid?: string | null };
+const statusOf = (x: Listed) => x.productStatusAndroid ?? 'ok';
+const listProducts = async (skus: string[]) => ((await fetchProducts({ skus, type: 'in-app' })) ?? []) as unknown as Listed[];
+
 /** Asks Google Play about this phone and these products. Nothing is bought and no order is created. */
 export async function checkGooglePlay(skus: string[]): Promise<StoreCheck> {
-  const f: StoreFacts = { install: installInfo(), connected: await connect(), connectError, wanted: skus, found: [], queryError: '' };
+  const f: StoreFacts = { install: installInfo(), connected: await connect(), connectError, wanted: skus, found: [], reasons: [], queryError: '' };
   if (f.connected) {
-    try { f.found = ((await fetchProducts({ skus, type: 'in-app' })) ?? []).map((x) => (x as { id: string }).id); } catch (e) { f.queryError = why(e); }
+    try {
+      const list = await listProducts(skus);
+      f.found = list.filter((x) => statusOf(x) === 'ok').map((x) => x.id);
+      f.reasons = [...new Set(list.map(statusOf).filter((x) => x !== 'ok'))];
+    } catch (e) { f.queryError = why(e); }
   }
   return reportStore(f);
 }
@@ -87,10 +96,10 @@ export async function buyWithGooglePlay(productId: string, orderId: string, veri
       }
       finish({ status: 'failed', message: code === 'network-error' || code === 'service-timeout' ? 'No connection to Google Play. Try again.' : 'Google Play could not complete the payment.', detail: why(e) });
     });
-    void Promise.resolve(fetchProducts({ skus: [productId], type: 'in-app' }))
+    void listProducts([productId])
       .then((list) => {
-        if (!list || list.length === 0) {
-          finish({ status: 'failed', message: 'This pack is not available in Google Play right now.', detail: `Google Play returned nothing for "${productId}"` });
+        if (!list.some((x) => x.id === productId && statusOf(x) === 'ok')) {
+          finish({ status: 'failed', message: 'This pack is not available in Google Play right now.', detail: `Google Play does not sell "${productId}" to this app (${list.map(statusOf).join(', ') || 'no answer'})` });
           return undefined;
         }
         return requestPurchase({ request: { google: { skus: [productId], obfuscatedProfileId: orderId } }, type: 'in-app' });
