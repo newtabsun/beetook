@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioQuality, createAudioPlayer, IOSOutputFormat, setAudioModeAsync, useAudioRecorder, type AudioPlayer, type RecordingOptions } from 'expo-audio';
+import * as Speech from 'expo-speech';
 import { ensureMicPermission, type MicPermission } from '../permissions';
 import { SpeechGate } from './speechGate';
 
@@ -22,6 +23,19 @@ async function uriToBase64(uri: string): Promise<RecordedVoiceClip> {
   return { base64: url.slice(url.indexOf(',') + 1), mimeType: (blob.type || 'audio/mp4').split(';')[0]! };
 }
 
+async function speakOnDevice(text: string, end: () => void) {
+  let started = false; let over = false;
+  const done = () => { if (!over) { over = true; end(); } };
+  // A phone voice that never starts or never reports its end must not leave Desu "speaking".
+  setTimeout(() => { if (!started) done(); }, 4000); setTimeout(done, 5000 + text.length * 160);
+  try {
+    const am = /[\u1200-\u137F]/.test(text); const all = await Speech.getAvailableVoicesAsync();
+    const v = all.find((x) => x.language.toLowerCase().startsWith(am ? 'am' : 'en'));
+    if (!v) { done(); return; }
+    Speech.speak(text, { language: v.language, voice: v.identifier, onStart: () => { started = true; }, onDone: done, onError: done, onStopped: done });
+  } catch { done(); }
+}
+
 /**
  * The ears and the mouth of Desu.
  * listen(): records and stops by itself when the person has finished speaking.
@@ -38,8 +52,8 @@ export function useVoiceSession(on: { heard: (clip: RecordedVoiceClip) => void; 
 
   // ---- speaking ----
   const player = useRef<AudioPlayer | null>(null);
-  const queue = useRef<{ next: number; total: number | null; parts: Map<number, { b64: string; mime: string }>; talking: boolean } | null>(null);
-  const drop = () => { const p = player.current; player.current = null; if (p) try { p.pause(); p.remove(); } catch { /* already released */ } };
+  const queue = useRef<{ next: number; total: number | null; parts: Map<number, { b64: string; mime: string; text?: string }>; talking: boolean } | null>(null);
+  const drop = () => { void Speech.stop().catch(() => undefined); const p = player.current; player.current = null; if (p) try { p.pause(); p.remove(); } catch { /* already released */ } };
   const stopPlayback = useCallback(() => { queue.current = null; drop(); setSpeaking(false); }, []);
 
   const step = useCallback(() => {
@@ -49,9 +63,12 @@ export function useVoiceSession(on: { heard: (clip: RecordedVoiceClip) => void; 
     const part = q.parts.get(q.next);
     if (!part) return; // not here yet
     q.parts.delete(q.next); q.next++;
-    if (!part.b64) { step(); return; } // this piece has no voice, the text is on the screen
+    if (!part.b64 && !part.text) { step(); return; }
     q.talking = true; setSpeaking(true);
     const over = () => { if (queue.current !== q || !q.talking) return; q.talking = false; drop(); step(); };
+    if (!part.b64) { // the voice service did not answer: the voice of the phone reads it, when it knows the language
+      void speakOnDevice(part.text!, over); return;
+    }
     try {
       const p = createAudioPlayer({ uri: `data:${part.mime};base64,${part.b64}` }, { updateInterval: 200 });
       player.current = p;
@@ -69,7 +86,7 @@ export function useVoiceSession(on: { heard: (clip: RecordedVoiceClip) => void; 
     queue.current = { next: 0, total: null, parts: new Map(), talking: false };
     void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
   }, [stopPlayback]);
-  const addVoice = useCallback((i: number, b64: string, mime: string) => { queue.current?.parts.set(i, { b64, mime }); step(); }, [step]);
+  const addVoice = useCallback((i: number, b64: string, mime: string, text?: string) => { queue.current?.parts.set(i, { b64, mime, text }); step(); }, [step]);
   const endAnswer = useCallback((total: number) => { if (queue.current) { queue.current.total = total; step(); } }, [step]);
   const playClip = useCallback((b64: string, mime: string) => { startAnswer(); addVoice(0, b64, mime); endAnswer(1); }, [addVoice, endAnswer, startAnswer]);
 

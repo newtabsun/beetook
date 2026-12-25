@@ -1,6 +1,9 @@
 // Admin → Desu AI: switch, limits, use and cost, questions he could not answer, and what the team teaches him.
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import { uploadMedia } from '../../lib/api';
 import { Btn, Chip, Field, O, reportFail, Row, u } from '../profile/menuUi';
 import * as A from '../../lib/admin';
 import { notify } from '../../lib/notify';
@@ -18,9 +21,11 @@ export function DesuAdmin() {
   const [packs, setPacks] = useState([NO_PACK, NO_PACK, NO_PACK]);
   const [note, setNote] = useState(EMPTY);
   const [failed, setFailed] = useState(false);
+  const [health, setHealth] = useState<A.DesuHealth[]>([]);
+  const [bg, setBg] = useState<string | null>(null); // chosen, not saved yet
   const load = useCallback(async () => {
     try {
-      const x = await A.desuAdmin(); setD(x); setFailed(false);
+      const x = await A.desuAdmin(); setD(x); void A.desuHealth().then(setHealth).catch(() => undefined); setFailed(false);
       setPacks([0, 1, 2].map((i) => { const p = x.settings.packs?.[i]; return p ? { n: String(p.n), coins: String(p.coins) } : NO_PACK; }));
       setLim({ daily_free: String(x.settings.daily_free), daily_vip: String(x.settings.daily_vip), daily_guest: String(x.settings.daily_guest), daily_total: String(x.settings.daily_total) });
     } catch (e) { setFailed(true); bad(e); }
@@ -43,6 +48,19 @@ export function DesuAdmin() {
   // Average cost of one answer in coins (1,600 coins = 1 USD, 15 % store fee), from the last 30 days.
   const paidFor = d.month.answers - d.month.cached;
   const perCoin = paidFor >= 5 ? Number(d.month.usd) / paidFor * 1600 / 0.85 : 0;
+  const pickBackground = async () => {
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+    const a = r.canceled ? null : r.assets[0];
+    if (!a) return;
+    if (a.width && a.height && a.height < a.width * 1.2) notify('A tall picture fits best (9:16)');
+    setBg(a.uri);
+  };
+  const saveBackground = async (uri: string | null) => {
+    const url = uri ? await uploadMedia(uri, 'photo', 1920) : null;
+    await A.desuBackground(url); setBg(null); notify(url ? 'New background is live' : 'First background is back'); await load();
+  };
+  const shown = bg ?? d.settings.background ?? null;
+  const tired = health.filter((h) => h.now);
   const s = d[span];
   const cells: [string, string][] = [
     ['People', String(s.people)], ['Answers', String(s.answers)], ['From store (free)', String(s.cached)], ['Failed', String(s.failed)],
@@ -54,6 +72,25 @@ export function DesuAdmin() {
         <Row icon="comment" label="Desu is on" toggle={d.settings.enabled} onPress={() => void set({ enabled: !d.settings.enabled })} />
         <Row icon="mic" label="Voice answers" hint="Voice is most of the cost" toggle={d.settings.voice} onPress={() => void set({ voice: !d.settings.voice })} />
         <Row icon="coin" label="Free mode" hint="No coins taken, bought answers stay" toggle={d.settings.free_mode} last onPress={() => void set({ free_mode: !d.settings.free_mode })} />
+      </View>
+
+      {!!tired.length && (
+        <View style={[u.card, { marginTop: 10, borderColor: '#f59e0b' }]} testID="desu-health">
+          <Text style={u.rowT}>AI service limit reached</Text>
+          <Text style={u.hint}>Desu uses a backup now. Turn on billing in Google AI Studio for full speed and voice.</Text>
+          {tired.map((h) => <Text key={h.model} style={u.hint}>{h.model}: {h.why} · until {new Date(h.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>)}
+        </View>
+      )}
+
+      <Text style={[u.h3, { marginTop: 18 }]}>Background of Desu's page</Text>
+      <View style={{ flexDirection: 'row', gap: 12, marginTop: 8 }}>
+        <Image source={shown ? { uri: shown } : require('../aiHost/assets/desu-bg.jpg')} contentFit="cover" style={{ width: 108, height: 192, borderRadius: 12, backgroundColor: '#111' }} testID="desu-bg-preview" />
+        <View style={{ flex: 1, justifyContent: 'center' }}>
+          <Text style={u.hint}>{bg ? 'Not saved yet' : 'Best size 1080 × 1920'}</Text>
+          <Btn label="Choose picture" onPress={() => pickBackground().catch(bad)} />
+          {bg ? <Btn label="Save background" onPress={() => saveBackground(bg).catch(bad)} /> : null}
+          {bg ? <Btn label="Cancel" onPress={() => setBg(null)} /> : d.settings.background ? <Btn label="Use first picture" onPress={() => saveBackground(null).catch(bad)} /> : null}
+        </View>
       </View>
 
       <Text style={[u.h3, { marginTop: 18 }]}>Use and cost</Text>

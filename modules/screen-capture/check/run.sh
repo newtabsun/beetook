@@ -27,3 +27,4 @@ tap "Talk to Desu"; sleep 1; tap "Send now"; for i in 1 2 3; do adb shell dumpsy
 tap "Stop sharing and close Desu"; sleep 2; echo "closed:"; say; adb shell dumpsys media_projection | head -5; adb shell dumpsys activity services $APP | grep -c ScreenCaptureService
 cat server.log
 adb logcat -d -v time -s ReactNativeJS:V AndroidRuntime:E | tail -40 | cut -c1-400
+# Last reason to run: expo-speech (voice of the phone) was added.

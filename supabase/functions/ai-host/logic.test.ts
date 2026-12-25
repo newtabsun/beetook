@@ -12,3 +12,5 @@ Deno.test('speech pieces', () => {
 });
 Deno.test('same question', () => eq(sameQuestion(' How do I  go LIVE?? '), sameQuestion('how do i go live')));
 Deno.test('wav + cost', () => { eq(wav(new Uint8Array(10), 16000).length, 54); eq(cost('gemini-3.8-flash-lite-tts', 0, 1e6), 12); });
+import { fromB64, joinClips, toB64 } from './logic.ts';
+Deno.test('join clips', () => { const a = { b64: toB64(wav(new Uint8Array([1, 2, 3, 4]), 16000)), mime: 'audio/wav' }; const j = joinClips([a, a])!; const b = fromB64(j.b64); eq(b.length, 52); eq([...b.slice(44)], [1, 2, 3, 4, 1, 2, 3, 4]); const m = { b64: toB64(new Uint8Array([9])), mime: 'audio/mpeg' }; eq([...fromB64(joinClips([m, m])!.b64)], [9, 9]); eq(joinClips([a, m]), null); eq(joinClips([]), null); });

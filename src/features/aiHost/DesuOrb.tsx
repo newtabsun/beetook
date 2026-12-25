@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { DesuLogoSvg } from './components/DesuLogoSvg';
 import { CloseIcon, ExpandIcon, MicIcon, VolumeIcon } from './components/Icons';
+import { FlowText } from './FlowText';
 import { PacksCard } from './DesuPacks';
 import type { Desu } from './useDesu';
 
@@ -12,7 +13,7 @@ let props: OrbProps | null = null; let places: number[] = []; let seq = 0; let v
 const subs = new Set<() => void>();
 const emit = () => { version++; subs.forEach((f) => f()); };
 let old = ''; // the answer that was already read on the full page
-export function setOrb(p: OrbProps | null) { if (p === props) return; if (p && !props) old = p.d.answer; props = p; emit(); }
+export function setOrb(p: OrbProps | null) { if (p === props) return; if (p && !props) old = p.d.answer; if (p && (p.d.thinking || p.d.isRecording)) old = ''; props = p; emit(); }
 /** Put once at the app root and once inside every sheet. */
 export function OrbPlace() {
   const [id] = useState(() => ++seq);
@@ -55,7 +56,7 @@ function DesuOrb({ d, onExpand, onClose, onShare }: OrbProps) {
   const waiting = d.isRecording || d.thinking || d.isSpeaking || !!d.team || d.needScreen || !!d.offer;
   const key = `${status}|${body}|${d.team?.state ?? ''}|${d.needScreen}|${d.offer ? 'offer' : ''}`;
   useEffect(() => { if (key !== gone) { gone = ''; setOpen(true); } else setOpen(false); }, [key]);
-  useEffect(() => { if (waiting || !open) return undefined; const t = setTimeout(() => { gone = key; setOpen(false); }, Math.max(6000, body.length * 60)); return () => clearTimeout(t); }, [waiting, open, body, key]);
+  useEffect(() => { if (waiting || !open) return undefined; const t = setTimeout(() => { gone = key; setOpen(false); }, Math.max(6000, body.length * 95)); return () => clearTimeout(t); }, [waiting, open, body, key]);
   const hint = d.sharing ? 'Open any page, tap me and speak.' : 'Tap me and speak.';
 
   return (
@@ -66,8 +67,9 @@ function DesuOrb({ d, onExpand, onClose, onShare }: OrbProps) {
             <View style={[o.bubble, { maxWidth: Math.min(270, box.w - SIZE - EDGE * 4) }]} testID="desu-bubble">
               <Pressable onPress={onExpand} accessibilityLabel="Open Desu">
                 {status ? <Text style={o.status}>{status}</Text> : null}
-                {body ? <Text numberOfLines={9} style={d.error ? o.err : o.text}>{body}</Text> : !status && !d.team && !d.needScreen && !d.offer ? <Text style={o.status}>{hint}</Text> : null}
+                {d.error ? <Text style={o.err}>{d.error}</Text> : body ? null : !status && !d.team && !d.needScreen && !d.offer ? <Text style={o.status}>{hint}</Text> : null}
               </Pressable>
+              {!d.error && !!body && <FlowText text={body} speaking={d.isSpeaking} height={170} style={o.text} onPress={onExpand} />}
               {d.needScreen && !status && (
                 <View style={o.row}>
                   <Pressable onPress={onShare} style={o.yes}><Text style={o.yesT}>Show my screen</Text></Pressable>

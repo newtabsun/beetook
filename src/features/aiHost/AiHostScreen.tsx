@@ -1,11 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, BackHandler, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { BeeTookGuideModal } from './components/BeeTookGuideModal';
 import { DesuLogoSvg } from './components/DesuLogoSvg';
 import { HistoryPanel } from './components/HistoryPanel';
 import { BookOpenIcon, CloseIcon, ExitIcon, ImageIcon, KeyboardIcon, MenuIcon, MicIcon, MinimizeIcon, MonitorIcon, MuteIcon, SendIcon, VolumeIcon } from './components/Icons';
 import { TeamCard } from './DesuOrb';
+import { FlowText } from './FlowText';
+import { useDesuLook } from './look';
 import { PacksCard } from './DesuPacks';
 import type { Desu } from './useDesu';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +20,16 @@ const IDLE_MS = 60_000;
 /** Ready-made questions: answered at once and free, because the answer is kept. */
 const COMMON = ['How do I earn coins?', 'How do I go Live?', 'How do I withdraw my earnings?', 'What does VIP give me?'];
 
+/** Soft dark edge, so the buttons stay readable on any background the admin chooses. */
+const Shade = ({ top }: { top?: boolean }) => (
+  <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, height: top ? 150 : 400, ...(top ? { top: 0 } : { bottom: 0 }) }}>
+    <Svg width="100%" height="100%">
+      <Defs><LinearGradient id={top ? 'desuTop' : 'desuBottom'} x1="0" y1={top ? '0' : '1'} x2="0" y2={top ? '1' : '0'}><Stop offset="0" stopColor="#000" stopOpacity="0.7" /><Stop offset="1" stopColor="#000" stopOpacity="0" /></LinearGradient></Defs>
+      <Rect width="100%" height="100%" fill={`url(#${top ? 'desuTop' : 'desuBottom'})`} />
+    </Svg>
+  </View>
+);
+
 /** Desu's own page. All of his work happens in useDesu, so the page can close while the talk goes on. English-only UI. */
 export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: () => void; onShare: () => void }> = ({ d, onClose, onMinimize, onShare }) => {
   const [typing, setTyping] = useState(false);
@@ -25,7 +38,7 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
   const [history, setHistory] = useState(false);
   const kb = useKeyboardPad();
   const inset = useSafeAreaInsets(); // the picture fills the whole screen, the buttons stay clear of the system bars
-  const box = useRef<ScrollView>(null);
+  const look = useDesuLook();
   const { sharing } = d;
 
   useEffect(() => {
@@ -47,9 +60,9 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
 
   return (
     <View style={styles.root} testID="desu-page" onLayout={kb.onLayout}>
-      <Image source={BG_IMAGE} contentFit="cover" contentPosition="center" style={StyleSheet.absoluteFill} />
-      <View pointerEvents="none" style={styles.topScrim} />
-      <View pointerEvents="none" style={styles.bottomScrim} />
+      <Image source={look ? { uri: look } : BG_IMAGE} placeholder={BG_IMAGE} placeholderContentFit="cover" transition={200} contentFit="cover" contentPosition="center" style={StyleSheet.absoluteFill} />
+      <Shade top />
+      <Shade />
 
       <View style={[styles.flex, { paddingTop: inset.top, paddingBottom: Math.max(kb.pad, inset.bottom) }]}>
         <View style={styles.header}>
@@ -83,9 +96,7 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
             <View style={styles.captionCard}>
               {!!d.question && <Text numberOfLines={2} style={styles.userCaption}>{d.question}</Text>}
               {!!d.answer && (
-                <ScrollView ref={box} style={styles.answerBox} onContentSizeChange={() => { if (d.isSpeaking || d.thinking) box.current?.scrollToEnd({ animated: true }); }}>
-                  <Text selectable style={styles.desuCaption} testID="desu-answer">{d.answer}</Text>
-                </ScrollView>
+                <FlowText text={d.answer} speaking={d.isSpeaking} height={typing || d.offer || d.team ? 130 : 210} style={styles.desuCaption} testID="desu-answer" />
               )}
               {!!d.error && <Text style={styles.errorText}>{d.error}</Text>}
               <TeamCard d={d} />
@@ -148,8 +159,6 @@ const BTN = 60;
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFill, backgroundColor: '#000000', zIndex: 50, elevation: 20 },
   flex: { flex: 1 },
-  topScrim: { position: 'absolute', top: 0, left: 0, right: 0, height: 120, backgroundColor: 'rgba(0,0,0,0.42)' },
-  bottomScrim: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 260, backgroundColor: 'rgba(0,0,0,0.52)' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -225,7 +234,6 @@ const styles = StyleSheet.create({
   },
   userCaption: { color: 'rgba(255,255,255,0.72)', fontSize: 12, textAlign: 'center' },
   desuCaption: { color: '#fde68a', fontSize: 14, lineHeight: 21, textAlign: 'center' },
-  answerBox: { maxHeight: 230 },
   smallRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 },
   chip: { backgroundColor: 'rgba(0,0,0,0.6)', borderWidth: 1, borderColor: 'rgba(251,191,36,0.45)', borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 },
   chipT: { color: '#fde68a', fontSize: 13, fontWeight: '600' },

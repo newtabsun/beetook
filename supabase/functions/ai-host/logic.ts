@@ -62,6 +62,21 @@ export function wav(pcm: Uint8Array, rate: number): Uint8Array {
   const out = new Uint8Array(44 + pcm.length); out.set(new Uint8Array(h.buffer)); out.set(pcm, 44); return out;
 }
 
+export const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export function toB64(b: Uint8Array): string { let s = ''; for (let k = 0; k < b.length; k += 0x8000) s += String.fromCharCode(...b.subarray(k, k + 0x8000)); return btoa(s); }
+const glue = (l: Uint8Array[]) => { const out = new Uint8Array(l.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of l) { out.set(x, at); at += x.length; } return out; };
+/** Pieces of speech → one file, for apps that can play only one. Null when they do not fit together. */
+export function joinClips(clips: { b64: string; mime: string }[]): { b64: string; mime: string } | null {
+  if (clips.length < 2) return clips[0] ?? null;
+  if (clips.some((c) => c.mime !== clips[0].mime)) return null;
+  const raw = clips.map((c) => fromB64(c.b64));
+  if (clips[0].mime === 'audio/mpeg') return { b64: toB64(glue(raw)), mime: 'audio/mpeg' };
+  if (!/wav/.test(clips[0].mime)) return null;
+  const rate = new DataView(raw[0].buffer).getUint32(24, true);
+  const body = raw.map((b) => { for (let i = 12; i + 8 <= b.length;) { const n = new DataView(b.buffer).getUint32(i + 4, true); if (b[i] === 100 && b[i + 1] === 97 && b[i + 2] === 116) return b.subarray(i + 8, Math.min(b.length, i + 8 + n)); i += 8 + n + (n % 2); } return b.subarray(44); });
+  return { b64: toB64(wav(glue(body), rate)), mime: 'audio/wav' };
+}
+
 /** US dollars per million tokens (Google price list, standard tier, from 1 January 2027 for speech). */
-const PRICE: [RegExp, number, number][] = [[/tts/, 1, 12], [/3\.5-flash-lite/, 0.3, 2.5], [/3\.1-flash-lite/, 0.25, 1.5], [/2\.5-flash-lite/, 0.1, 0.4], [/./, 0.5, 3]];
+const PRICE: [RegExp, number, number][] = [[/flash-lite-tts/, 1, 12], [/tts/, 1, 20], [/3\.5-flash-lite/, 0.3, 2.5], [/3\.1-flash-lite/, 0.25, 1.5], [/2\.5-flash-lite/, 0.1, 0.4], [/./, 0.5, 3]];
 export function cost(model: string, input: number, output: number): number { const p = PRICE.find(([r]) => r.test(model))!; return (input * p[1] + output * p[2]) / 1e6; }

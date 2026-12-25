@@ -41,7 +41,8 @@ export interface TurnEnd {
 }
 export interface TurnEvents {
   onText: (all: string) => void;
-  onVoice: (index: number, base64: string, mimeType: string) => void;
+  /** Empty base64: this piece has no voice; `text` is what should have been said. */
+  onVoice: (index: number, base64: string, mimeType: string, text?: string) => void;
   onEnd: (end: TurnEnd) => void;
 }
 
@@ -148,7 +149,7 @@ export async function askDesu(params: TurnParams, on: TurnEvents, signal: AbortS
     const e = JSON.parse(raw) as { t: string; text?: string; i?: number; b64?: string; mime?: string; error?: string; code?: string } & TurnEnd;
     if (e.t === 'delta') { text += e.text ?? ''; on.onText(text); }
     else if (e.t === 'replace') { text = e.text ?? ''; on.onText(text); }
-    else if (e.t === 'audio') on.onVoice(e.i ?? 0, e.b64 ?? '', e.mime || 'audio/wav');
+    else if (e.t === 'audio') on.onVoice(e.i ?? 0, e.b64 ?? '', e.mime || 'audio/wav', e.text);
     else if (e.t === 'end') { ended = true; on.onEnd(e); }
     else if (e.t === 'error') throw hostError(503, e);
   };
@@ -187,6 +188,13 @@ export async function readAloud(text: string, voicePersona: VoicePersona, option
   const data = (await res.json().catch(() => ({}))) as { audioBase64?: string; audioMimeType?: string; error?: string };
   if (!res.ok) throw new Error('The voice is not available right now.');
   return data.audioBase64 ? { base64: data.audioBase64, mimeType: data.audioMimeType || 'audio/wav' } : null;
+}
+
+/** The background picture of Desu's page, chosen by the admin. Null = the built-in one. */
+export async function fetchLook(): Promise<string | null> {
+  const { data, error } = await supabase.rpc('app_9e1318caf6_ai_host_look');
+  if (error) throw new Error(error.message);
+  return (data as { background?: string | null } | null)?.background ?? null;
 }
 
 export interface Pack { n: number; coins: number }

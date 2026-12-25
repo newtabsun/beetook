@@ -12,7 +12,7 @@
 import { GoogleGenAI } from 'npm:@google/genai@^2.4.0';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { instructions, KNOWLEDGE_VERSION } from './knowledge.ts';
-import { cost, type Meta, sameQuestion, Speaker, Splitter, wav } from './logic.ts';
+import { cost, fromB64, joinClips, type Meta, sameQuestion, Speaker, Splitter, toB64, wav } from './logic.ts';
 
 type Persona = 'young_male' | 'elder_male' | 'young_female' | 'elder_female';
 interface Media { base64: string; mimeType: string }
@@ -35,13 +35,14 @@ const BUSY = 'A temporary problem. Please try again a little later.';
 
 // First = best balance of Amharic, speed and price; the next one is used when a model is not available.
 const CHAT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3-flash-preview'];
-const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'];
+const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
 const MODERATE_MODELS = ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-2.5-pro'];
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-device-id',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Max-Age': '86400', // browsers ask for permission once, not before every question
 };
 
 const env = (k: string) => (Deno.env.get(k) ?? '').trim();
@@ -51,11 +52,11 @@ const ai = new GoogleGenAI({ apiKey, httpOptions });
 const audioAi = new GoogleGenAI({ apiKey, apiVersion: 'v1beta', httpOptions });
 const admin = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 
-const VOICES: Record<Persona, { voice: string; style: string }> = {
-  young_male: { voice: 'am-et-assistant-1', style: 'Warm, charming, articulate, welcoming voice of a courteous young Ethiopian male host.' },
-  elder_male: { voice: 'Charon', style: 'Deep, calm, dignified, wise tone of an elder Ethiopian man.' },
-  young_female: { voice: 'Zephyr', style: 'Bright, warm, natural, expressive voice of a young woman.' },
-  elder_female: { voice: 'Kore', style: 'Calm, gracious, wise, respectful tone of an elder woman.' },
+const VOICES: Record<Persona, { voice: string; older: string; style: string }> = {
+  young_male: { voice: 'am-et-assistant-1', older: 'Puck', style: 'Warm, charming, articulate, welcoming voice of a courteous young Ethiopian male host.' },
+  elder_male: { voice: 'Charon', older: 'Charon', style: 'Deep, calm, dignified, wise tone of an elder Ethiopian man.' },
+  young_female: { voice: 'Zephyr', older: 'Zephyr', style: 'Bright, warm, natural, expressive voice of a young woman.' },
+  elder_female: { voice: 'Kore', older: 'Kore', style: 'Calm, gracious, wise, respectful tone of an elder woman.' },
 };
 const personaOf = (raw: unknown): Persona => { const v = String(raw ?? '').toLowerCase().trim(); return v in VOICES ? v as Persona : 'young_male'; };
 
@@ -73,89 +74,105 @@ function isQuotaError(err: unknown): boolean {
 // deno-lint-ignore no-explicit-any
 type Any = any;
 type Params = Record<string, unknown>;
-const create = (client: GoogleGenAI, p: Params) => (client.interactions.create as (p: Params) => Promise<Any>).call(client.interactions, p);
+// The library repeats refused requests four times without telling, which took 20 seconds and more. We decide that ourselves.
+const create = (client: GoogleGenAI, p: Params) => (client.interactions.create as (p: Params, o: Params) => Promise<Any>).call(client.interactions, p, { retries: { strategy: 'none' }, maxRetries: 0 });
 const within = <T>(ms: number, job: Promise<T>): Promise<T> => {
   let t: ReturnType<typeof setTimeout> | undefined; const late = new Promise<T>((_, no) => { t = setTimeout(() => no(new Error('The model took too long')), ms); });
   return Promise.race([job, late]).finally(() => clearTimeout(t));
 };
 
-/** Models that just failed are asked last for a while, so nobody waits for the same failure again. */
+/**
+ * Models that are at their limit rest, so nobody waits for the same refusal again. A function lives only about a minute,
+ * so the database keeps the list; it is read once when the function starts and written when something is refused.
+ */
 const resting = new Map<string, number>();
-const rested = (models: string[]) => { const now = Date.now(); return [...models].sort((a, b) => Number((resting.get(a) ?? 0) > now) - Number((resting.get(b) ?? 0) > now)); };
-const rest = (model: string, err: unknown) => {
-  const m = String((err as Error)?.message ?? err);
-  resting.set(model, Date.now() + (isQuotaError(err) ? 60_000 : /404|not.?found|not supported/i.test(m) ? 600_000 : 30_000));
-  console.error('model failed', model, m.slice(0, 200));
-};
-
-async function ask(client: GoogleGenAI, models: string[], params: Params, ms = 25_000): Promise<{ model: string; res: Any }> {
-  let last: unknown; let quota: unknown = null;
-  for (const model of rested(models)) {
-    try { return { model, res: await within(ms, create(client, { ...params, model })) }; }
-    catch (err) { rest(model, err); last = err; if (isQuotaError(err)) quota = err; }
-  }
-  throw quota ?? last;
+const restsNow = (m: string) => (resting.get(m) ?? 0) > Date.now();
+const known = rpc<Record<string, number>>('ai_host_resting', {}).then((r) => { for (const [m, s] of Object.entries(r ?? {})) resting.set(m, Date.now() + s * 1000); }).catch(() => undefined);
+const rested = (models: string[]) => { const ok = models.filter((m) => !restsNow(m)); return ok.length ? ok : [...models].sort((x, y) => (resting.get(x) ?? 0) - (resting.get(y) ?? 0)).slice(0, 2); };
+/** Daily limits of the service start again at midnight Pacific time. */
+const untilPacificMidnight = () => { const p = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })); return 86400 - (p.getHours() * 3600 + p.getMinutes() * 60 + p.getSeconds()); };
+const messageOf = (e: unknown) => { const x = e as Any; return String(x?.message ?? x?.error?.message ?? (typeof x === 'object' ? JSON.stringify(x) : x)).slice(0, 400); };
+function rest(model: string, err: unknown) {
+  const m = messageOf(err); const quota = isQuotaError(err); const day = quota && /per.?day|daily|PerDay/i.test(m);
+  const secs = day ? untilPacificMidnight() : quota ? 60 : /404|not.?found|not supported/i.test(m) ? 3600 : /too long/.test(m) ? 120 : 30;
+  resting.set(model, Date.now() + secs * 1000);
+  console.error('model failed', model, day ? 'daily limit' : quota ? 'limit' : '', m.slice(0, 260));
+  later(rpc('ai_host_tired', { p_model: model, p_seconds: secs, p_why: day ? 'Daily limit reached' : quota ? 'Too many requests in one minute' : m.slice(0, 160) }));
 }
 
-/** Opens a streamed answer. Moves on to the next model only while nothing has been said yet. */
+/**
+ * Asks the first model; when it refuses the next one is asked at once, and when it is only slow the next one starts beside it.
+ * The first good result wins, `drop` ends the others.
+ */
+async function first<T>(models: string[], start: (model: string) => Promise<T>, o: { slow: number; cap: number; drop?: (t: T) => void }): Promise<{ model: string; res: T }> {
+  await known;
+  const list = rested(models);
+  return await new Promise((ok, no) => {
+    const busy = new Set<string>(); let next = 0; let running = 0; let over = false; let last: unknown = new Error('No model'); let quota: unknown = null; let slow: ReturnType<typeof setTimeout> | undefined;
+    const end = (f: () => void) => { if (over) return; over = true; clearTimeout(slow); clearTimeout(cap); f(); };
+    const cap = setTimeout(() => { list.slice(0, next).forEach((m) => { if (!restsNow(m)) rest(m, new Error('The model took too long')); }); end(() => no(quota ?? new Error('The model took too long'))); }, o.cap);
+    const go = () => {
+      clearTimeout(slow);
+      if (over || next >= list.length) { if (!running) end(() => no(quota ?? last)); return; }
+      const model = list[next++]; running++; busy.add(model);
+      slow = setTimeout(go, o.slow);
+      start(model).then((res) => {
+        running--; busy.delete(model); if (over) { o.drop?.(res); return; }
+        end(() => ok({ model, res }));
+        for (const m of busy) if (list.indexOf(m) < list.indexOf(model) && !restsNow(m)) rest(m, new Error('The model took too long')); // overtaken by a later one
+      },
+        (err) => { running--; busy.delete(model); if (over) return; rest(model, err); last = err; if (isQuotaError(err)) quota = err; go(); });
+    };
+    go();
+  });
+}
+const ask = (client: GoogleGenAI, models: string[], params: Params, cap = 25_000) => first(models, (model) => create(client, { ...params, model }), { slow: 8000, cap });
+
+/** Opens a streamed answer: ready as soon as one model says its first words. */
 async function open(models: string[], params: Params): Promise<{ model: string; events: AsyncGenerator<Any> }> {
-  let last: unknown; let quota: unknown = null;
-  for (const model of rested(models)) {
-    try {
-      const it: AsyncIterator<Any> = (await within(8000, create(ai, { ...params, model, stream: true })))[Symbol.asyncIterator]();
-      const early: Any[] = [];
-      for (;;) { // wait for the first real words
-        const n = await within(8000, it.next());
-        if (n.done) throw new Error('Empty answer');
-        if (n.value?.event_type === 'error') throw n.value;
-        early.push(n.value);
-        if (n.value?.event_type === 'step.delta' && n.value.delta?.type === 'text') break;
-      }
-      const events = async function* () {
-        yield* early;
-        for (;;) { const n = await within(15_000, it.next()); if (n.done) return; if (n.value?.event_type === 'error') throw n.value; yield n.value; }
-      };
-      return { model, events: events() };
-    } catch (err) { rest(model, err); last = err; if (isQuotaError(err)) quota = err; }
-  }
-  throw quota ?? last;
+  type Open = { it: AsyncIterator<Any>; early: Any[] };
+  const { model, res } = await first<Open>(models, async (m) => {
+    const it: AsyncIterator<Any> = (await create(ai, { ...params, model: m, stream: true }))[Symbol.asyncIterator]();
+    const early: Any[] = [];
+    for (;;) {
+      const n = await it.next();
+      if (n.done) throw new Error('Empty answer');
+      if (n.value?.event_type === 'error') throw n.value;
+      early.push(n.value);
+      if (n.value?.event_type === 'step.delta' && n.value.delta?.type === 'text') return { it, early };
+    }
+  }, { slow: 2200, cap: 14_000, drop: (r) => { void r.it.return?.()?.catch?.(() => undefined); } });
+  const events = async function* () {
+    yield* res.early;
+    for (;;) { const n = await within(12_000, res.it.next()); if (n.done) return; if (n.value?.event_type === 'error') throw n.value; yield n.value; }
+  };
+  return { model, events: events() };
 }
 
 const usage = { chatModel: '', in: 0, out: 0, voice: 0, usd: 0 };
 type Used = typeof usage;
-let compressed = true; // MP3 is ten times smaller than WAV; turned off when the service refuses it
 
 async function speak(text: string, persona: Persona, used: Used): Promise<Voice | null> {
   const clean = text.trim();
   if (!clean) return null;
-  const cfg = VOICES[persona];
-  const params = (small: boolean): Params => ({
-    input: [{ type: 'text', text: clean, annotations: [{ type: 'speech_metadata', style: cfg.style }] }],
-    response_format: small ? { type: 'audio', mime_type: 'audio/mp3' } : { type: 'audio' },
-    generation_config: { speech_config: [{ language: /[\u1200-\u137F]/.test(clean) ? 'am-ET' : 'en-US', voice: cfg.voice }] },
-    store: false,
-  });
-  let got: { model: string; res: Any } | null = null;
-  const model = TTS_MODELS[0];
-  if (compressed && (resting.get(model) ?? 0) <= Date.now()) {
-    try { got = { model, res: await within(20_000, create(audioAi, { ...params(true), model })) }; }
-    catch (err) {
-      if (/mime|format|bit_?rate|invalid.?argument|\b400\b/i.test(String((err as Error)?.message ?? err))) compressed = false; else rest(model, err);
-      console.error('small voice failed', String((err as Error)?.message ?? err).slice(0, 200));
-    }
-  }
-  got ??= await ask(audioAi, TTS_MODELS, params(false), 20_000);
-  const res = got.res; const out = res.output_audio;
+  const cfg = VOICES[persona]; const language = /[\u1200-\u137F]/.test(clean) ? 'am-ET' : 'en-US';
+  // The models of the 3.8 family take a style and MP3; the older ones refuse both and do not have the Amharic voice.
+  const { model, res } = await first(TTS_MODELS, async (m) => {
+    const now = /3\.8/.test(m);
+    const r = await create(audioAi, {
+      model: m, store: false,
+      input: [now ? { type: 'text', text: clean, annotations: [{ type: 'speech_metadata', style: cfg.style }] } : { type: 'text', text: clean }],
+      response_format: now ? { type: 'audio', mime_type: 'audio/mp3' } : { type: 'audio' },
+      generation_config: { speech_config: [{ language, voice: now ? cfg.voice : cfg.older }] },
+    });
+    if (!r.output_audio?.data) throw new Error('No voice in the answer');
+    return r;
+  }, { slow: 5000, cap: 13_000 });
+  const out = res.output_audio;
   const i = Number(res.usage?.total_input_tokens ?? 0); const o = Number(res.usage?.total_output_tokens ?? 0);
-  used.voice += o; used.usd += cost(got.model, i, o);
-  if (!out?.data) return null;
+  used.voice += o; used.usd += cost(model, i, o);
   const mime = String(out.mime_type || 'audio/wav').toLowerCase();
-  if (/l16|pcm/.test(mime)) { // raw samples have to be wrapped before a phone can play them
-    const raw = Uint8Array.from(atob(out.data), (c) => c.charCodeAt(0));
-    const file = wav(raw, Number(/rate=(\d+)/.exec(mime)?.[1] ?? out.sample_rate ?? 24000));
-    let s = ''; for (let k = 0; k < file.length; k += 0x8000) s += String.fromCharCode(...file.subarray(k, k + 0x8000));
-    return { b64: btoa(s), mime: 'audio/wav' };
-  }
+  if (/l16|pcm/.test(mime)) return { b64: toB64(wav(fromB64(out.data), Number(/rate=(\d+)/.exec(mime)?.[1] ?? out.sample_rate ?? 24000))), mime: 'audio/wav' };
   return { b64: out.data, mime: mime.includes('mp3') || mime.includes('mpeg') ? 'audio/mpeg' : mime.split(';')[0] };
 }
 
@@ -200,10 +217,12 @@ async function answer(o: { p: Payload; who: { user: string; ip: string }; day: s
   const text = String(p.text ?? '').trim().slice(0, 2000); const audio = p.audio?.base64 && p.audio.mimeType ? p.audio : null; const image = p.image?.base64 && p.image.mimeType ? p.image : null;
   const split = new Splitter(); const pieces = new Speaker(); const voices: Promise<Voice | null>[] = [];
   let meta: Meta = split.meta(); let said = ''; let heard = text;
+  // Near the limit of the voice service one request per answer is better than a quicker start.
+  await known; const pieces2 = o.pieces && !TTS_MODELS.slice(0, 2).some(restsNow);
   const say = (part: string) => {
     const i = voices.length;
     voices.push(speak(part, persona, used).then((v) => { if (v) emit({ t: 'audio', i, b64: v.b64, mime: v.mime }); return v; })
-      .catch((e) => { console.error('voice failed', String(e?.message ?? e).slice(0, 200)); emit({ t: 'audio', i, b64: '' }); return null; }));
+      .catch((e) => { console.error('voice failed', String(e?.message ?? e).slice(0, 200)); emit({ t: 'audio', i, b64: '', text: part }); return null; }));
   };
   try {
     const content: Params[] = [];
@@ -234,7 +253,7 @@ async function answer(o: { p: Payload; who: { user: string; ip: string }; day: s
         const add = split.push(ev.delta.text);
         if (LEAK.test(split.text)) { said = SAFE; break; }
         if (add) { first ||= Date.now() - started; emit({ t: 'delta', text: add }); }
-        if (loud && o.pieces) pieces.next(split.text, false).forEach(say);
+        if (loud && pieces2) pieces.next(split.text, false).forEach(say);
       } else if (ev.event_type === 'interaction.completed') {
         const g = ev.interaction?.usage ?? {}; const i = Number(g.total_input_tokens ?? 0); const c = Number(g.total_cached_tokens ?? 0); const n = Number(g.total_output_tokens ?? 0) + Number(g.total_thought_tokens ?? 0);
         used.in += i; used.out += n; used.usd += cost(model, i - c * 0.9, n);
@@ -244,7 +263,7 @@ async function answer(o: { p: Payload; who: { user: string; ip: string }; day: s
     else { const add = split.push('', true); if (add) emit({ t: 'delta', text: add }); said = split.text; meta = split.meta(); }
     if (!said) throw new Error('Empty answer');
     heard = text || meta.heard;
-    if (loud) { if (o.pieces) (said === SAFE ? [SAFE] : pieces.next(said, true)).forEach(say); else say(said); }
+    if (loud) { if (pieces2) (said === SAFE ? [SAFE] : pieces.next(said, true)).forEach(say); else say(said); }
     ok = true;
     if (meta.unknown) gap = hidden(heard);
     emit({ t: 'end', replyText: said, userTranscript: text ? undefined : meta.heard || undefined, voicePersona: meta.voice ? personaOf(meta.voice) : persona,
@@ -320,11 +339,15 @@ Deno.serve(async (req: Request) => {
   try {
     const p = (await req.json()) as Payload;
     const action = p.action || 'chat'; const persona = personaOf(p.voicePersona); const day = ethiopiaDay();
+    const web = Boolean(req.headers.get('origin'));
+    const typed = action === 'chat' && !p.audio?.base64 && !p.image?.base64 ? sameQuestion(String(p.text ?? '')) : '';
+    // Who asks and whether the answer is already stored are looked up at the same time.
+    const stored = typed.length >= 8 ? hash([KNOWLEDGE_VERSION, p.platform ?? (web ? 'web' : 'app'), Number(p.build ?? 0) >= 2, persona, p.topic ? p.language ?? 'en' : /[\u1200-\u137F]/.test(typed) ? 'am' : 'en', typed].join('|'))
+      .then(async (key) => ({ key, kept: await rpc<{ reply: string; audio: Voice[] | null; voice: boolean } | null>('ai_host_kept', { p_key: key }).catch(() => null) })) : null;
     const who = await whoIs(req);
     if (action === 'moderate') return await moderate(p, who.user);
 
     const begin = (count: boolean) => rpc<Begin>('ai_host_begin', { p_user_key: who.user, p_ip_key: who.ip, p_day: day, p_count: count });
-    const web = Boolean(req.headers.get('origin'));
 
     // The greeting is the same for everybody: spoken once, then kept.
     if (action === 'greet') {
@@ -335,7 +358,7 @@ Deno.serve(async (req: Request) => {
       const text = p.language === 'en' ? GREETING.en : GREETING.am; const key = `hello|${await hash(`${text}|${persona}`)}`;
       let clip: Voice | undefined;
       if (b.voice && p.includeAudio !== false) {
-        const kept = await rpc<{ audio: Voice[] | null } | null>('ai_host_cached', { p_key: key });
+        const kept = await rpc<{ audio: Voice[] | null } | null>('ai_host_kept', { p_key: key });
         clip = kept?.audio?.[0];
         if (!clip) { clip = await speak(text, persona, { ...usage }).catch(() => null) ?? undefined; if (clip) later(rpc('ai_host_cache_put', { p_key: key, p_question: 'Greeting', p_reply: text, p_audio: [clip] })); }
       }
@@ -358,22 +381,16 @@ Deno.serve(async (req: Request) => {
     if ((p.audio?.base64?.length ?? 0) > 8_000_000 || (p.image?.base64?.length ?? 0) > 6_000_000) return json({ error: 'This is too large. Please send a shorter one.' }, 413);
 
     // Common questions are answered from the store: at once, free for the person and for us.
-    let cacheKey = '';
-    const q = media ? '' : sameQuestion(text);
-    if (q.length >= 8) {
-      const b = await begin(false);
-      if (b.stop) return stopped(b.stop);
-      cacheKey = await hash([KNOWLEDGE_VERSION, b.notes_at, p.platform ?? (web ? 'web' : 'app'), Number(p.build ?? 0) >= 2, persona, p.topic ? p.language ?? 'en' : /[\u1200-\u137F]/.test(text) ? 'am' : 'en', q].join('|'));
-      const kept = await rpc<{ reply: string; audio: Voice[] | null } | null>('ai_host_cached', { p_key: cacheKey });
-      if (kept && !(b.voice && p.includeAudio !== false && !kept.audio)) {
-        const clips = b.voice && p.includeAudio !== false ? kept.audio ?? [] : [];
-        later(rpc('ai_host_finish', { p_user_key: who.user, p_ip_key: '', p_day: day, p_user_text: text, p_reply: kept.reply, p_gap: null, p_turn: { ok: true, kind: 'cached' } }));
-        if (p.stream) {
-          const lines = [{ t: 'delta', text: kept.reply }, { t: 'end', replyText: kept.reply, voicePersona: persona, left: null, limit: b.limit, cached: true, voices: clips.length }, ...clips.map((c, i) => ({ t: 'audio', i, b64: c.b64, mime: c.mime }))];
-          return new Response(lines.map((l) => JSON.stringify(l) + '\n').join(''), { headers: { ...CORS_HEADERS, 'Content-Type': 'application/x-ndjson' } });
-        }
-        if (clips.length <= 1) return json({ replyText: kept.reply, voicePersona: persona, audioBase64: clips[0]?.b64, audioMimeType: clips[0]?.mime });
+    const { key: cacheKey, kept } = (await stored) ?? { key: '', kept: null };
+    if (kept && !(kept.voice && p.includeAudio !== false && !kept.audio)) {
+      const clips = p.includeAudio !== false ? kept.audio ?? [] : [];
+      later(rpc('ai_host_finish', { p_user_key: who.user, p_ip_key: '', p_day: day, p_user_text: text, p_reply: kept.reply, p_gap: null, p_turn: { ok: true, kind: 'cached' } }));
+      if (p.stream) {
+        const lines = [{ t: 'delta', text: kept.reply }, { t: 'end', replyText: kept.reply, voicePersona: persona, left: null, cached: true, voices: clips.length }, ...clips.map((c, i) => ({ t: 'audio', i, b64: c.b64, mime: c.mime }))];
+        return new Response(lines.map((l) => JSON.stringify(l) + '\n').join(''), { headers: { ...CORS_HEADERS, 'Content-Type': 'application/x-ndjson' } });
       }
+      const one = joinClips(clips);
+      return json({ replyText: kept.reply, voicePersona: persona, audioBase64: one?.b64, audioMimeType: one?.mime });
     }
 
     const b = await begin(true);
@@ -383,7 +400,10 @@ Deno.serve(async (req: Request) => {
     if (!p.stream) {
       const out: Record<string, unknown> = {};
       try {
-        await answer({ ...base, pieces: false, emit: (e) => { if (e.t === 'end') Object.assign(out, e); if (e.t === 'audio' && e.b64) { out.audioBase64 = e.b64; out.audioMimeType = e.mime; } } });
+        const clips: Voice[] = []; let lost = false;
+        await answer({ ...base, pieces: true, emit: (e) => { if (e.t === 'end') Object.assign(out, e); if (e.t === 'audio') { if (e.b64) clips[Number(e.i)] = { b64: String(e.b64), mime: String(e.mime) }; else lost = true; } } });
+        const one = lost ? null : joinClips(clips); // a voice with a missing middle would confuse; the whole text is there
+        if (one) { out.audioBase64 = one.b64; out.audioMimeType = one.mime; }
       } catch (err) { console.error('answer failed', String((err as Error)?.message ?? err)); return stopped('busy'); }
       delete out.t; delete out.voices;
       return json(out);

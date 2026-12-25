@@ -137,7 +137,7 @@ export function useDesu() {
         { language: lang.current, voicePersona: live.current.persona, user: live.current.user, text: q.text, image, screenFrame: frame, audio: q.audio, includeAudio: loud, topic: q.topic },
         {
           onText: (t) => { if (mine()) { shown = t; setThinking(false); setAnswer(t); } },
-          onVoice: (i, b64, mime) => { if (mine()) addVoice(i, b64, mime); },
+          onVoice: (i, b64, mime, words) => { if (mine()) addVoice(i, b64, mime, words); },
           onEnd: (e) => {
             if (!mine()) return;
             shown = e.replyText; setThinking(false); setAnswer(e.replyText); setQuestion(''); endAnswer(e.voices);
