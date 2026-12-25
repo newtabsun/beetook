@@ -50,10 +50,8 @@
   {"id": "my_sister", "name": "My Sister", "coins": 650, "file": "1798090159396.png"},
   {"id": "honey", "name": "Honey", "coins": 700, "file": "file_0000000039d082118a6934ec57ceb888.png", "live": true, "art": "honey_1", "fx": "honey", "ribbon": [0.47, 0.8, 0.4, -7]},
   {"id": "stay_strong", "name": "Stay Strong", "coins": 700, "file": "1798079075269.png"},
-  {"id": "be_strong", "name": "Be Strong", "coins": 750, "file": "1797983894572.png"},
-  {"id": "be_strong_rose", "name": "Be Strong Rose", "coins": 750, "file": "1798090048123.png"},
-  {"id": "be_strong_gold", "name": "Be Strong Gold", "coins": 800, "file": "1798079005594.png"},
-  {"id": "be_strong_pink", "name": "Be Strong Pink", "coins": 800, "file": "1797983930410.png"},
+  {"id": "you_go_girl", "name": "You Go Girl", "coins": 750, "file": "1798090048123.png"},
+  {"id": "be_strong", "name": "Be Strong", "coins": 800, "file": "1798079005594.png"},
   {"id": "my_wish", "name": "My Wish", "coins": 850, "file": "1797987515482.png"},
   {"id": "joker", "name": "Joker", "coins": 900, "file": "1797987487036.png"},
   {"id": "i_miss_you", "name": "I Miss You", "coins": 900, "file": "1797987171782.png"},
@@ -88,7 +86,6 @@
   {"id": "you_are_rare", "name": "You Are Rare", "coins": 2600, "file": "1797984495566.png"},
   {"id": "perfect", "name": "Perfect", "coins": 2700, "file": "1798070651913.png"},
   {"id": "magical", "name": "Magical", "coins": 2800, "file": "1798070740841.png"},
-  {"id": "super", "name": "Super", "coins": 2800, "file": "1798070400452.png", "note": "S shield looks like a protected film sign: replace the picture"},
   {"id": "victory", "name": "Victory", "coins": 3000, "file": "1798070891833.png"},
   {"id": "master", "name": "Master", "coins": 3000, "file": "1797989836063.png"},
   {"id": "honor", "name": "Honor", "coins": 3200, "file": "1797989799043.png"},
@@ -104,6 +101,5 @@
   {"id": "the_king", "name": "The King", "coins": 4200, "file": "1797984378638.png"},
   {"id": "king", "name": "King", "coins": 4500, "file": "1797988785381.png"},
   {"id": "legend", "name": "Legend", "coins": 4600, "file": "1797988773978.png"},
-  {"id": "legend_wings", "name": "Legend Wings", "coins": 4800, "file": "1798070522376.png"},
   {"id": "emperor_2", "name": "Emperor", "coins": 5000, "file": "1797989743240.png"}
 ]

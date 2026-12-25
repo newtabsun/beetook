@@ -602,7 +602,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     const seatIdx = seats.find((q) => q.user_id === last.recipient_id)?.idx ?? -1;
     const key = Date.now();
     if (seatIdx >= 0) { setGiftFx({ idx: seatIdx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
-    if (giftById(last.gift)?.art) return; // the animation already says who sent what
+    if (giftById(last.gift)) return; // the animation already says who sent what
     setGiftBanner(`🎁 ${nameOf(people[last.sender_id])} sent ${formatNum(Number(last.coins))} coins`);
     setTimeout(() => setGiftBanner(null), 2500);
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
@@ -712,7 +712,6 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     sendGift(target, gid, giftQty, room.id).then((r) => {
       const g = giftById(gid); setGiftCoins(Number(r.coins));
       if (!g) return load();
-      if (!g.art) notify(`${g.name} ×${giftQty} sent to ${handleOf(people[target])} · ${r.spent} coins`);
       playGift({ gift: g, qty: giftQty, from: 'You', to: nameOf(people[target]) });
       if (idx >= 0) { const key = Date.now(); setGiftFx({ idx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
       if (g.tier >= 3) setPanel((v) => (v === 'gift' ? null : v)); // the big ones are worth a free view

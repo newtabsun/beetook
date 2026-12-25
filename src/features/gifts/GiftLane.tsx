@@ -6,13 +6,13 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { GiftEmblem } from '../../components/GiftEmblem';
 import { TIERS } from '../../lib/gifts';
 import type { GiftPlay } from '../../lib/giftFx';
-import { LANE, LANE_LOOP } from './motions';
+import { fxOf, LANE, LANE_LOOP } from './motions';
 import { Particles } from './Particles';
 
 const PIC = 74;
 export function GiftLane({ play, count, slot, seed, leaving, onGone }: { play: GiftPlay; count: number; slot: number; seed: number; leaving: boolean; onGone: () => void }) {
   const into = useRef(new Animated.Value(0)).current; const loop = useRef(new Animated.Value(0)).current; const hit = useRef(new Animated.Value(0)).current; const lift = useRef(new Animated.Value(slot)).current;
-  const { move, swarm } = LANE[play.gift.art?.fx ?? 'pop'] ?? LANE.pop; const t = TIERS[play.gift.tier];
+  const { move, swarm } = LANE[fxOf(play.gift)] ?? LANE.pop; const t = TIERS[play.gift.tier];
   const gone = useRef(onGone); gone.current = onGone;
   useEffect(() => {
     Animated.spring(into, { toValue: 1, stiffness: 170, damping: 17, mass: 0.9, useNativeDriver: true }).start();
@@ -35,7 +35,7 @@ export function GiftLane({ play, count, slot, seed, leaving, onGone }: { play: G
       </View>
       <View style={l.pic}>
         <Animated.View style={{ width: PIC, height: PIC, transform: [{ scale: hit.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }] }}>
-          <Animated.View style={{ transform: move(loop, PIC) as never }}><GiftEmblem gift={play.gift} size={PIC} /></Animated.View>
+          <Animated.View style={{ transform: move(loop, PIC) as never }}><View style={l.mid}><GiftEmblem gift={play.gift} size={play.gift.art ? PIC : 60} /></View></Animated.View>
         </Animated.View>
         {swarm && <View style={StyleSheet.absoluteFill}><Particles p={loop} swarm={swarm} w={PIC} h={PIC} seed={seed} /></View>}
       </View>
@@ -50,5 +50,6 @@ const l = StyleSheet.create({
   from: { color: '#fff', fontSize: 13, fontWeight: '900' },
   name: { color: 'rgba(255,255,255,0.88)', fontSize: 11, fontWeight: '700' },
   pic: { width: PIC, height: PIC, marginLeft: -64, marginTop: -14 },
+  mid: { width: PIC, height: PIC, alignItems: 'center', justifyContent: 'center' },
   count: { fontSize: 26, fontWeight: '900', fontStyle: 'italic', marginLeft: 6, paddingRight: 6, textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 5, textShadowOffset: { width: 0, height: 2 } },
 });

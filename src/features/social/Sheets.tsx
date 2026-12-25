@@ -38,7 +38,6 @@ export function GiftSheet({ recipient, recipientName, roomId, postId, onClose, o
     try {
       const r = await sendGift(recipient, g.id, qty, roomId, postId);
       setCoins(Number(r.coins)); onSent?.(`${g.name} ×${qty}`, qty);
-      if (!g.art) notify('Gift sent', `${g.emoji} ${g.name} ×${qty} — 🪙 ${formatCoins(Number(r.spent))}`);
       playGift({ gift: g, qty, from: 'You', to: recipientName });
       onClose();
     } catch (e) { notify('Error', friendlyError(e)); }
