@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
-import { askDesu, fetchNewUserGreeting, readAloud } from './api/aiHostClient';
+import { askDesu, buyAnswers, DAILY_LIMIT_MESSAGE, fetchNewUserGreeting, fetchOffer, readAloud, type Offer, type Pack } from './api/aiHostClient';
+import { setDesuMode } from './desuStore';
+import { openWallet } from '../../lib/walletNav';
+import { formatCoins } from '../../lib/wallet';
+import { friendlyError } from '../../lib/errors';
 import { useVoiceSession } from './hooks/useVoiceRecorder';
 import { canShareScreen, createScreenShareSession } from './screenShare';
 import { historyOwner, loadConversations, saveConversation, titleOf, type AiHostConversation } from './history';
@@ -19,6 +23,8 @@ const KEY = { consent: 'beetook.aiHost.screenConsent', voice: 'beetook.aiHost.vo
 const makeId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const say = (e: unknown) => (e instanceof Error ? e.message : 'Unable to reach Desu right now.');
 
+type Ask = { text?: string; image?: AiHostImageInput | null; audio?: { base64: string; mimeType: string }; topic?: boolean };
+
 /** Everything Desu does, independent of how he is shown (full page or small button). */
 export function useDesu() {
   const vip = useMyVip();
@@ -32,6 +38,10 @@ export function useDesu() {
   const [canRead, setCanRead] = useState(false); // a written answer without voice: offer to read it
   const [error, setError] = useState<string | null>(null);
   const [left, setLeft] = useState<number | null>(null);
+  const [credits, setCredits] = useState(0);
+  const [offer, setOffer] = useState<Offer | 'guest' | null>(null);
+  const [buying, setBuying] = useState(false);
+  const blocked = useRef<Ask | null>(null); // the question that met the limit: asked again by itself after buying
   const [team, setTeam] = useState<{ text: string; state: 'ask' | 'sending' | 'sent' } | null>(null);
   const [needScreen, setNeedScreen] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -50,7 +60,7 @@ export function useDesu() {
   const [pendingImage, setPendingImage0] = useState<AiHostImageInput | null>(null);
   const setPendingImage = useCallback((i: AiHostImageInput | null) => { pending.current = i; setPendingImage0(i); }, []);
 
-  const askRef = useRef<(q: { text?: string; image?: AiHostImageInput | null; audio?: { base64: string; mimeType: string }; topic?: boolean }) => Promise<void>>(async () => undefined);
+  const askRef = useRef<(q: Ask) => Promise<void>>(async () => undefined);
   const voice = useVoiceSession({
     heard: (clip) => { const image = pending.current; setPendingImage(null); void askRef.current({ audio: clip, image }); },
     silence: () => setError("I didn't hear anything. Tap the mic and speak."),
@@ -89,11 +99,31 @@ export function useDesu() {
     if (o) void saveConversation(o, { id, title: titleOf(all), updatedAt: now, messages: all }).then(setConversations).catch(() => undefined);
   }, []);
 
+  // ---- more answers ----
+  const openOffer = useCallback(async () => {
+    if (isGuest()) { setOffer('guest'); return; }
+    try { const o = await fetchOffer(); setCredits(o.credits); setOffer(o.packs.length ? o : null); } catch { /* the message about the limit is enough */ }
+  }, []);
+  const buyLock = useRef(false);
+  const buyPack = useCallback(async (p: Pack) => {
+    if (buyLock.current || !offer || offer === 'guest') return;
+    if (p.coins > offer.coins) { setError(`You need ${formatCoins(p.coins - offer.coins)} more coins.`); return; }
+    buyLock.current = true;
+    try {
+      if (!await showConfirm({ title: `Buy ${p.n} answers?`, message: `${formatCoins(p.coins)} coins will be taken from your wallet.`, ok: 'Buy', cancel: 'Cancel' })) return;
+      setBuying(true); setError(null);
+      const r = await buyAnswers(p); setCredits(r.credits); setOffer(null);
+      const q = blocked.current; blocked.current = null;
+      if (q) void askRef.current(q); else setAnswer(`Done. You have ${r.credits} answers.`);
+    } catch (e) { const m = (e as Error).message; setError(/coins|price|Desu/i.test(m) ? m : friendlyError(e)); void fetchOffer().then((o) => setOffer(o.packs.length ? o : null)).catch(() => undefined); }
+    finally { buyLock.current = false; setBuying(false); }
+  }, [offer]);
+
   // ---- one question ----
   askRef.current = async (q) => {
     turn.current?.abort();
     const ctl = new AbortController(); turn.current = ctl; const mine = () => turn.current === ctl;
-    setActed(true); setError(null); setTeam(null); setNeedScreen(false); setCanRead(false); setAnswer(''); setThinking(true);
+    setActed(true); setError(null); setTeam(null); setNeedScreen(false); setCanRead(false); setOffer(null); blocked.current = null; setAnswer(''); setThinking(true);
     let image = q.image ?? null; let frame = false;
     if (!image && !q.topic && live.current.sharing && isAppActive()) { image = await share.captureFrame().catch(() => null); frame = !!image; }
     if (!mine()) return;
@@ -116,6 +146,7 @@ export function useDesu() {
             if (l !== lang.current && !q.topic) { lang.current = l; void AsyncStorage.setItem(KEY.lang, l).catch(() => undefined); }
             if (e.voicePersona) setPersona(e.voicePersona);
             if (typeof e.left === 'number') setLeft(e.left);
+            if (typeof e.credits === 'number') setCredits(e.credits);
             setCanRead(!e.voices);
             if (e.askTeam) setTeam({ text: e.askTeam, state: 'ask' });
             else if (e.needsScreenHelp && !live.current.sharing) setNeedScreen(true);
@@ -124,6 +155,7 @@ export function useDesu() {
     } catch (e) {
       if (!mine() || ctl.signal.aborted) return;
       stopPlayback(); setQuestion(''); if (!shown) setAnswer(''); setError(say(e));
+      if (say(e) === DAILY_LIMIT_MESSAGE) { blocked.current = { ...q, image: q.image ?? null }; void openOffer(); }
     } finally { if (mine()) { setThinking(false); turn.current = null; } }
   };
   const ask = useCallback((text: string, o: { image?: AiHostImageInput | null; topic?: boolean } = {}) => askRef.current({ text, ...o }), []);
@@ -182,6 +214,8 @@ export function useDesu() {
   }, [stopPlayback]);
 
   return {
+    credits, offer, buying, openOffer, buyPack, closeOffer: () => setOffer(null),
+    toWallet: () => { setOffer(null); setDesuMode('mini'); openWallet(); }, signUp: () => { setOffer(null); requireSignIn('action'); },
     user, messages, thinking, question, answer, error, left, team, needScreen, sharing, voiceOn, acted, conversations, convId, pendingImage, canRead: canRead && voiceOn && !!answer,
     isRecording, isSpeaking, level: voice.level, canShare: canShareScreen(), needsConsent: () => !consent.current,
     ask, mic, startShare, stopShare, pickImage, setPendingImage, sendTeam, dropTeam: () => setTeam(null), dropNeedScreen: () => setNeedScreen(false), read, toggleVoice, stopPlayback, cancelListening,

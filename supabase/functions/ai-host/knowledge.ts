@@ -1,6 +1,6 @@
 // What Desu knows about Bee Took. Taken from the real screens of the app: keep it in step with them.
 // Changing a fact here (or an admin note) also empties the answer cache, because its key contains KNOWLEDGE_VERSION.
-export const KNOWLEDGE_VERSION = '2026-12-25b';
+export const KNOWLEDGE_VERSION = '2026-12-25c';
 
 /** Facts for every version of the app. Written short: every word is paid for on every question. */
 const CORE = `
@@ -46,7 +46,7 @@ const NEW_APP = `
 EDITOR (after recording or upload). The video stays on top, the timeline is below; drag the strip to move the needle. Tools: Templates (one tap edits the whole video), Split, Music (finds the beat and puts cuts on it), Text, Stickers, Effects, Picture, Filters, Adjust, Format (crop, turn, whole picture with blurred sides). Tap a clip: Split, Speed, Volume, Transition, Copy, Earlier/Later, Delete; pull its ends to trim. Photos: Themes, length of every photo, transitions. Undo and Redo at the top. Android: + at the end of the strip adds clips.
 DOWNLOAD saves the video with all its texts, effects and music. DUET: Side, Top, Window or React; Mic on/off; both volumes can be changed later in the editor.
 OFFLINE. Videos you watched can play again without internet: Settings → Offline videos.
-DESU can stay with you: share your screen and Desu becomes a small round button on every page; tap it and speak.`;
+DESU can stay with you: share your screen and Desu becomes a small round button on every page; tap it and speak. Free answers are limited per day, VIP members get more. When they are used up, more can be bought with coins on Desu's page (tap Get more); the price is shown before paying and bought answers never expire.`;
 
 const BUY = {
   web: 'Buy coins: Wallet → Buy coins, pay with Chapa (telebirr, CBE Birr, M-Pesa, cards) or USDT on BEP20.',

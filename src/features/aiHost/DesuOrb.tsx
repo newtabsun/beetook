@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { DesuLogoSvg } from './components/DesuLogoSvg';
 import { CloseIcon, ExpandIcon, MicIcon, VolumeIcon } from './components/Icons';
+import { PacksCard } from './DesuPacks';
 import type { Desu } from './useDesu';
 
 export type OrbProps = { d: Desu; onExpand: () => void; onClose: () => void; onShare: () => void };
@@ -51,8 +52,8 @@ function DesuOrb({ d, onExpand, onClose, onShare }: OrbProps) {
   const status = d.isRecording ? 'Listening… just speak' : d.thinking ? 'Thinking…' : '';
   const body = d.error || (status || d.answer === old ? '' : d.answer);
   // The bubble leaves by itself when Desu is done, unless he is waiting for a decision.
-  const waiting = d.isRecording || d.thinking || d.isSpeaking || !!d.team || d.needScreen;
-  const key = `${status}|${body}|${d.team?.state ?? ''}|${d.needScreen}`;
+  const waiting = d.isRecording || d.thinking || d.isSpeaking || !!d.team || d.needScreen || !!d.offer;
+  const key = `${status}|${body}|${d.team?.state ?? ''}|${d.needScreen}|${d.offer ? 'offer' : ''}`;
   useEffect(() => { if (key !== gone) { gone = ''; setOpen(true); } else setOpen(false); }, [key]);
   useEffect(() => { if (waiting || !open) return undefined; const t = setTimeout(() => { gone = key; setOpen(false); }, Math.max(6000, body.length * 60)); return () => clearTimeout(t); }, [waiting, open, body, key]);
   const hint = d.sharing ? 'Open any page, tap me and speak.' : 'Tap me and speak.';
@@ -65,7 +66,7 @@ function DesuOrb({ d, onExpand, onClose, onShare }: OrbProps) {
             <View style={[o.bubble, { maxWidth: Math.min(270, box.w - SIZE - EDGE * 4) }]} testID="desu-bubble">
               <Pressable onPress={onExpand} accessibilityLabel="Open Desu">
                 {status ? <Text style={o.status}>{status}</Text> : null}
-                {body ? <Text numberOfLines={9} style={d.error ? o.err : o.text}>{body}</Text> : !status && !d.team && !d.needScreen ? <Text style={o.status}>{hint}</Text> : null}
+                {body ? <Text numberOfLines={9} style={d.error ? o.err : o.text}>{body}</Text> : !status && !d.team && !d.needScreen && !d.offer ? <Text style={o.status}>{hint}</Text> : null}
               </Pressable>
               {d.needScreen && !status && (
                 <View style={o.row}>
@@ -74,6 +75,7 @@ function DesuOrb({ d, onExpand, onClose, onShare }: OrbProps) {
                 </View>
               )}
               {d.team && !status && <TeamCard d={d} />}
+              {!status && <PacksCard d={d} />}
             </View>
           </View>
         )}

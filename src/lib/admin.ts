@@ -34,9 +34,9 @@ export const adjustCoins = (user: string, amount: number, note: string) => rpc('
 export const notify = (user: string | null, title: string, body: string) => rpc<number>('adm_notify', { p_user: user, p_title: title, p_body: body });
 export const regCounts = () => rpc<Record<string, number>>('adm_reg');
 // ---- Desu AI ----
-export type DesuSum = { people: number; answers: number; cached: number; failed: number; usd: number; voice_sec: number; first_ms: number; total_ms: number };
+export type DesuSum = { people: number; answers: number; cached: number; failed: number; usd: number; coins?: number; voice_sec: number; first_ms: number; total_ms: number };
 export type DesuNote = { id: number; title: string; body: string; enabled: boolean; updated_at: string };
-export type DesuSettings = { enabled: boolean; voice: boolean; daily_free: number; daily_guest: number; daily_total: number };
+export type DesuSettings = { enabled: boolean; voice: boolean; daily_free: number; daily_guest: number; daily_total: number; daily_vip: number; free_mode: boolean; packs: { n: number; coins: number }[] };
 export type DesuAdminData = { settings: DesuSettings; today: DesuSum; week: DesuSum; month: DesuSum; notes: DesuNote[]; gaps: { key: string; question: string; asks: number; last_at: string }[]; top: { question: string; hits: number }[] };
 export const desuAdmin = () => rpc<DesuAdminData>('adm_ai_host');
 export const desuSet = (p: Partial<DesuSettings>) => rpc('adm_ai_host_set', { p });

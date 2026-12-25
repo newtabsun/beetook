@@ -6,6 +6,7 @@ import { DesuLogoSvg } from './components/DesuLogoSvg';
 import { HistoryPanel } from './components/HistoryPanel';
 import { BookOpenIcon, CloseIcon, ExitIcon, ImageIcon, KeyboardIcon, MenuIcon, MicIcon, MinimizeIcon, MonitorIcon, MuteIcon, SendIcon, VolumeIcon } from './components/Icons';
 import { TeamCard } from './DesuOrb';
+import { PacksCard } from './DesuPacks';
 import type { Desu } from './useDesu';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardPad } from '../../components/KeyboardInset';
@@ -78,7 +79,7 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
             {d.thinking ? <ActivityIndicator size="small" color="#22d3ee" /> : d.isRecording ? <View style={[styles.liveDot, { transform: [{ scale: 1 + d.level }] }]} /> : d.isSpeaking ? <VolumeIcon size={15} color="#fbbf24" /> : null}
             <Text style={styles.statusText}>{status}</Text>
           </Pressable>
-          {!!(d.error || d.question || d.answer) && (
+          {!!(d.error || d.question || d.answer || d.offer) && (
             <View style={styles.captionCard}>
               {!!d.question && <Text numberOfLines={2} style={styles.userCaption}>{d.question}</Text>}
               {!!d.answer && (
@@ -88,6 +89,7 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
               )}
               {!!d.error && <Text style={styles.errorText}>{d.error}</Text>}
               <TeamCard d={d} />
+              <PacksCard d={d} />
               {(d.canRead || d.needScreen) && (
                 <View style={styles.smallRow}>
                   {d.canRead && <Pressable onPress={() => void d.read()} style={styles.chip}><Text style={styles.chipT}>Listen</Text></Pressable>}
@@ -104,7 +106,11 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
         </View>
 
         <View style={styles.dock}>
-          {!d.error && d.left !== null && d.left <= 3 && <Text style={styles.leftT}>{d.left === 0 ? 'That was your last free answer today' : `${d.left} free ${d.left === 1 ? 'answer' : 'answers'} left today`}</Text>}
+          {!d.error && !d.offer && d.left !== null && d.left <= 3 && (
+            <Pressable onPress={() => void d.openOffer()} hitSlop={8} testID="desu-left">
+              <Text style={styles.leftT}>{d.left > 0 ? `${d.left} free ${d.left === 1 ? 'answer' : 'answers'} left today` : d.credits > 0 ? `${d.credits} bought ${d.credits === 1 ? 'answer' : 'answers'} left` : 'That was your last free answer today'} · <Text style={{ color: '#fde68a', fontWeight: '800' }}>Get more</Text></Text>
+            </Pressable>
+          )}
           {typing && (
             <View style={styles.textSection}>
               {d.pendingImage && (

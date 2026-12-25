@@ -8,18 +8,21 @@ import { showConfirm } from '../../components/DialogHost';
 
 const bad = (e: unknown) => { reportFail(); notify(e instanceof Error ? e.message : String(e)); };
 const sec = (ms: number) => (ms ? `${(ms / 1000).toFixed(1)} s` : '–');
+const NO_PACK = { n: '', coins: '' };
 const EMPTY = { id: null as number | null, title: '', body: '', enabled: true, gap: null as string | null };
 
 export function DesuAdmin() {
   const [d, setD] = useState<A.DesuAdminData | null>(null);
   const [span, setSpan] = useState<'today' | 'week' | 'month'>('today');
-  const [lim, setLim] = useState({ daily_free: '', daily_guest: '', daily_total: '' });
+  const [lim, setLim] = useState({ daily_free: '', daily_vip: '', daily_guest: '', daily_total: '' });
+  const [packs, setPacks] = useState([NO_PACK, NO_PACK, NO_PACK]);
   const [note, setNote] = useState(EMPTY);
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     try {
       const x = await A.desuAdmin(); setD(x); setFailed(false);
-      setLim({ daily_free: String(x.settings.daily_free), daily_guest: String(x.settings.daily_guest), daily_total: String(x.settings.daily_total) });
+      setPacks([0, 1, 2].map((i) => { const p = x.settings.packs?.[i]; return p ? { n: String(p.n), coins: String(p.coins) } : NO_PACK; }));
+      setLim({ daily_free: String(x.settings.daily_free), daily_vip: String(x.settings.daily_vip), daily_guest: String(x.settings.daily_guest), daily_total: String(x.settings.daily_total) });
     } catch (e) { setFailed(true); bad(e); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -28,18 +31,29 @@ export function DesuAdmin() {
   const set = async (p: Partial<A.DesuSettings>) => { setD({ ...d, settings: { ...d.settings, ...p } }); try { await A.desuSet(p); } catch (e) { bad(e); await load(); } };
   const saveLimits = async () => {
     const n = (v: string, max: number) => { const k = Number(v); if (!Number.isInteger(k) || k < 0 || k > max) throw new Error(`Enter a whole number from 0 to ${max.toLocaleString()}`); return k; };
-    await A.desuSet({ daily_free: n(lim.daily_free, 500), daily_guest: n(lim.daily_guest, 100), daily_total: n(lim.daily_total, 1_000_000) }); notify('Saved'); await load();
+    await A.desuSet({ daily_free: n(lim.daily_free, 500), daily_vip: n(lim.daily_vip, 500), daily_guest: n(lim.daily_guest, 100), daily_total: n(lim.daily_total, 1_000_000) }); notify('Saved'); await load();
   };
+  const savePacks = async () => {
+    const list = packs.filter((p) => p.n.trim() || p.coins.trim()).map((p) => ({ n: Number(p.n), coins: Number(p.coins) }));
+    if (!list.length || list.some((p) => !Number.isInteger(p.n) || !Number.isInteger(p.coins) || p.n < 1 || p.coins < 1)) throw new Error('Every pack needs answers and a price in coins');
+    const cheap = perCoin ? list.find((p) => p.coins / p.n < perCoin * 1.2) : undefined;
+    if (cheap && !await showConfirm({ title: 'You may lose money', message: `${cheap.n} answers for ${cheap.coins} coins is close to or below your cost (about ${Math.ceil(perCoin * cheap.n)} coins).`, ok: 'Save anyway', cancel: 'Cancel' })) return;
+    await A.desuSet({ packs: list }); notify('Saved'); await load();
+  };
+  // Average cost of one answer in coins (1,600 coins = 1 USD, 15 % store fee), from the last 30 days.
+  const paidFor = d.month.answers - d.month.cached;
+  const perCoin = paidFor >= 5 ? Number(d.month.usd) / paidFor * 1600 / 0.85 : 0;
   const s = d[span];
   const cells: [string, string][] = [
     ['People', String(s.people)], ['Answers', String(s.answers)], ['From store (free)', String(s.cached)], ['Failed', String(s.failed)],
-    ['First words', sec(s.first_ms)], ['Whole answer', sec(s.total_ms)], ['Voice', `${Math.round(s.voice_sec / 60)} min`], ['Cost (estimate)', `$${Number(s.usd).toFixed(Number(s.usd) < 1 ? 3 : 2)}`],
+    ['First words', sec(s.first_ms)], ['Whole answer', sec(s.total_ms)], ['Voice', `${Math.round(s.voice_sec / 60)} min`], ['Coins earned', (s.coins ?? 0).toLocaleString()], ['Cost (estimate)', `$${Number(s.usd).toFixed(Number(s.usd) < 1 ? 3 : 2)}`],
   ];
   return (
     <View>
       <View style={[u.gbox, { marginTop: 8 }]}>
         <Row icon="comment" label="Desu is on" toggle={d.settings.enabled} onPress={() => void set({ enabled: !d.settings.enabled })} />
-        <Row icon="mic" label="Voice answers" hint="Voice is most of the cost" toggle={d.settings.voice} last onPress={() => void set({ voice: !d.settings.voice })} />
+        <Row icon="mic" label="Voice answers" hint="Voice is most of the cost" toggle={d.settings.voice} onPress={() => void set({ voice: !d.settings.voice })} />
+        <Row icon="coin" label="Free mode" hint="No coins taken, bought answers stay" toggle={d.settings.free_mode} last onPress={() => void set({ free_mode: !d.settings.free_mode })} />
       </View>
 
       <Text style={[u.h3, { marginTop: 18 }]}>Use and cost</Text>
@@ -50,9 +64,19 @@ export function DesuAdmin() {
 
       <Text style={[u.h3, { marginTop: 18 }]}>Answers per day</Text>
       <Field label="Signed-in user" keyboardType="number-pad" value={lim.daily_free} onChangeText={(v) => setLim({ ...lim, daily_free: v })} />
+      <Field label="VIP member" keyboardType="number-pad" value={lim.daily_vip} onChangeText={(v) => setLim({ ...lim, daily_vip: v })} />
       <Field label="Guest" keyboardType="number-pad" value={lim.daily_guest} onChangeText={(v) => setLim({ ...lim, daily_guest: v })} />
-      <Field label="All users together (cost ceiling)" keyboardType="number-pad" value={lim.daily_total} onChangeText={(v) => setLim({ ...lim, daily_total: v })} />
+      <Field label="All free answers together (cost ceiling)" keyboardType="number-pad" value={lim.daily_total} onChangeText={(v) => setLim({ ...lim, daily_total: v })} />
       <Btn label="Save limits" onPress={() => saveLimits().catch(bad)} />
+
+      <Text style={[u.h3, { marginTop: 18 }]}>Answer packs</Text>
+      <Text style={u.hint}>{perCoin ? `One answer costs you about ${perCoin.toFixed(1)} coins.` : 'Your real cost shows after 5 answers.'}</Text>
+      {packs.map((p, i) => (
+        <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flex: 1 }}><Field label="Answers" keyboardType="number-pad" value={p.n} onChangeText={(v) => setPacks(packs.map((x, k) => (k === i ? { ...x, n: v } : x)))} /></View>
+          <View style={{ flex: 1 }}><Field label="Price in coins" keyboardType="number-pad" value={p.coins} onChangeText={(v) => setPacks(packs.map((x, k) => (k === i ? { ...x, coins: v } : x)))} /></View>
+        </View>))}
+      <Btn label="Save packs" onPress={() => savePacks().catch(bad)} />
 
       <Text style={[u.h3, { marginTop: 18 }]}>Could not answer ({d.gaps.length})</Text>
       {d.gaps.map((g) => (

@@ -6,6 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { setInboxNavigator } from './src/lib/inboxNav';
 import { startUnread } from './src/lib/unread';
+import { setWalletNavigator } from './src/lib/walletNav';
 import { setLiveNavigator, startPresence } from './src/lib/presence';
 import { LiveRoomView } from './src/features/live/LiveRoom';
 import { IncomingGameInvites } from './src/features/games/LiveGame';
@@ -114,6 +115,7 @@ function Main({ userId }: { userId: string }) {
     return () => l.remove();
   }, []);
   useEffect(() => setLiveNavigator(setLiveRoom), []);
+  useEffect(() => setWalletNavigator(() => { setShared(null); setLiveRoom(null); setSound(null); setViewUser(null); setSub('wallet'); }), []);
   useEffect(() => setInboxNavigator((peer, draft) => {
     setChatReturn({ tab, sub }); setViewUser(null); setSound(null); setSub(null); setNotesOpen(false);
     setChatDraft(draft); setChatPeer(peer); setTab('inbox');

@@ -121,6 +121,7 @@ const PERKS: [IconName, string, string][] = [
   ['palette', 'Colored text', 'Write your posts and messages in color (everyone can read colored text)'],
   ['crown', 'Premium badge', 'Golden crown badge next to your name'],
   ['sparkles', 'Profile ring', 'Glowing gradient ring around your photo'],
+  ['comment', 'More Desu answers', 'More free answers from Desu every day'],
 ];
 
 function VipPage({ onBack }: { onBack: () => void }) {

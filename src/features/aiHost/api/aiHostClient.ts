@@ -37,7 +37,7 @@ export interface TurnParams {
 export interface TurnEnd {
   replyText: string; userTranscript?: string; voicePersona: VoicePersona; needsScreenHelp?: boolean;
   /** A short summary when a person of the team has to answer. */
-  askTeam?: string; left?: number | null; limit?: number; voices: number;
+  askTeam?: string; left?: number | null; limit?: number; credits?: number; voices: number;
 }
 export interface TurnEvents {
   onText: (all: string) => void;
@@ -45,7 +45,7 @@ export interface TurnEvents {
   onEnd: (end: TurnEnd) => void;
 }
 
-export const DAILY_LIMIT_MESSAGE = "You've used today's free answers. Come back tomorrow.";
+export const DAILY_LIMIT_MESSAGE = "You've used today's free answers.";
 
 /** The app's own Supabase project serves the ai-host Edge Function. */
 export function resolveAiHostUrl(override?: string): string {
@@ -187,6 +187,21 @@ export async function readAloud(text: string, voicePersona: VoicePersona, option
   const data = (await res.json().catch(() => ({}))) as { audioBase64?: string; audioMimeType?: string; error?: string };
   if (!res.ok) throw new Error('The voice is not available right now.');
   return data.audioBase64 ? { base64: data.audioBase64, mimeType: data.audioMimeType || 'audio/wav' } : null;
+}
+
+export interface Pack { n: number; coins: number }
+export interface Offer { packs: Pack[]; daily_vip: number; vip: boolean; credits: number; coins: number }
+const P = 'app_9e1318caf6_';
+export async function fetchOffer(): Promise<Offer> {
+  const { data, error } = await supabase.rpc(`${P}ai_host_offer`);
+  if (error) throw new Error(error.message);
+  return data as Offer;
+}
+/** The price the person saw goes along: the server takes nothing when it has changed. */
+export async function buyAnswers(p: Pack): Promise<{ credits: number; coins: number }> {
+  const { data, error } = await supabase.rpc(`${P}ai_host_buy`, { p_n: p.n, p_coins: p.coins });
+  if (error) throw new Error(error.message);
+  return data as { credits: number; coins: number };
 }
 
 export type ModerationResult = { verdict: 'clean' | 'sexual' | 'unchecked'; blockedUntil?: string | null };
