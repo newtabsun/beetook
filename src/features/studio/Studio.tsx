@@ -184,7 +184,7 @@ export function Studio({ post, update, busy, onBack, onNext, onDraft, active }: 
   const [box, setBox] = useState({ w: 0, h: 0 }); const [wide, setWide] = useState(0); const kb = useKeyboardHeight();
   const k = Math.min(box.w / FW, box.h / FH); const cropping = panel === 'format';
   // While cropping the whole picture is shown, with the frame to pull over it.
-  const seen = useMemo(() => (cropping ? { ...edit, cropRect: undefined, crop: undefined } : edit), [edit, cropping]);
+  const seen = useMemo(() => (cropping ? { ...edit, cropRect: undefined, crop: undefined, fx: undefined } : edit), [edit, cropping]);
   const LOW = kb > 0 && panel ? 190 : 262;
   const sheet = panel && (
     <View style={{ height: LOW, paddingTop: 10 }} testID={`panel-${panel}`}>
