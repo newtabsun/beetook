@@ -24,7 +24,7 @@ interface Payload {
   /** Sent by newer apps. `topic`: a ready-made question from the guide, its answer may be stored for everybody. */
   stream?: boolean; platform?: 'web' | 'app'; build?: number; topic?: boolean;
 }
-interface Begin { stop: string | null; left: number; limit: number; voice: boolean; notes: string; notes_at: string; history: { role: string; text: string }[]; known: boolean }
+interface Begin { stop: string | null; left: number; limit: number; voice: boolean; notes: string; notes_at: string; history: { role: string; text: string }[]; known: boolean; paid?: boolean; credits?: number }
 interface Voice { b64: string; mime: string }
 type Emit = (o: Record<string, unknown>) => void;
 
@@ -131,7 +131,7 @@ async function speak(text: string, persona: Persona, used: Used): Promise<Voice 
   const cfg = VOICES[persona];
   const params = (small: boolean): Params => ({
     input: [{ type: 'text', text: clean, annotations: [{ type: 'speech_metadata', style: cfg.style }] }],
-    response_format: small ? { type: 'audio', mime_type: 'audio/mp3', bit_rate: 48000 } : { type: 'audio' },
+    response_format: small ? { type: 'audio', mime_type: 'audio/mp3' } : { type: 'audio' },
     generation_config: { speech_config: [{ language: /[\u1200-\u137F]/.test(clean) ? 'am-ET' : 'en-US', voice: cfg.voice }] },
     store: false,
   });
@@ -248,7 +248,7 @@ async function answer(o: { p: Payload; who: { user: string; ip: string }; day: s
     ok = true;
     if (meta.unknown) gap = hidden(heard);
     emit({ t: 'end', replyText: said, userTranscript: text ? undefined : meta.heard || undefined, voicePersona: meta.voice ? personaOf(meta.voice) : persona,
-      needsScreenHelp: meta.screen && !image, askTeam: meta.askTeam || undefined, left: begin.left, limit: begin.limit, voices: voices.length });
+      needsScreenHelp: meta.screen && !image, askTeam: meta.askTeam || undefined, left: begin.left, limit: begin.limit, credits: begin.credits, voices: voices.length });
     const spoken = await Promise.all(voices);
     if (o.cacheKey && p.topic && !meta.askTeam && !meta.unknown && said !== SAFE) {
       const clips = spoken.every(Boolean) && spoken.length ? spoken as Voice[] : null;
@@ -257,7 +257,7 @@ async function answer(o: { p: Payload; who: { user: string; ip: string }; day: s
     }
   } finally {
     await later(rpc('ai_host_finish', { p_user_key: who.user, p_ip_key: who.ip, p_day: day, p_user_text: heard || (image ? '(picture)' : ''), p_reply: said, p_gap: gap || null,
-      p_turn: { ok, counted: true, kind: audio ? 'voice' : p.screenFrame ? 'screen' : image ? 'picture' : 'text', model: used.chatModel || null, first_ms: first || null, total_ms: Date.now() - started, in: used.in, out: used.out, voice: used.voice, usd: used.usd } }));
+      p_turn: { ok, counted: true, paid: begin.paid ?? false, kind: audio ? 'voice' : p.screenFrame ? 'screen' : image ? 'picture' : 'text', model: used.chatModel || null, first_ms: first || null, total_ms: Date.now() - started, in: used.in, out: used.out, voice: used.voice, usd: used.usd } }));
   }
 }
 
