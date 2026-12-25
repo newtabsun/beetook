@@ -2,7 +2,8 @@
 # Gift animations on a real Android system: sends each gift, takes pictures while it plays, looks for crashes and leftovers.
 set -u
 APK=$PWD/$1; APP=com.beetook.app; sudo apt-get install -y -q imagemagick >/dev/null 2>&1
-(cd public && python3 -m http.server 8123 > /tmp/web.log 2>&1 &)
+python3 -m http.server 8123 --directory public > /tmp/web.log 2>&1 < /dev/null &
+trap 'kill %1' EXIT  # a server left behind keeps the whole job waiting
 dump() { for _ in 1 2 3; do adb shell uiautomator dump /sdcard/ui.xml 2>/dev/null | grep -q dumped && break; done; adb shell cat /sdcard/ui.xml; }
 where() { dump | tr '>' '\n' | grep -m1 -F "text=\"$1\"" | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}'; }
 shot() { adb exec-out screencap -p > "s-$1.png"; }
