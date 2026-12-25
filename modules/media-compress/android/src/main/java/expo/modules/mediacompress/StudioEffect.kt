@@ -89,22 +89,11 @@ private class StudioProgram(private val ctx: Context, useHdr: Boolean, private v
       GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
       for (k in 0 until n) layer(start + k * DrawList.STRIDE, inputTexId)
       GLES20.glDisable(GLES20.GL_BLEND)
-      if (tick % 15 == 1L) probe(inputTexId, presentationTimeUs, n)
       GLES20.glDisableVertexAttribArray(pos)
       GlUtil.checkGlError()
     } catch (e: Exception) { throw VideoFrameProcessingException(e, presentationTimeUs) }
   }
 
-  private fun probe(input: Int, t: Long, n: Int) {
-    val b = ByteBuffer.allocateDirect(4); GLES20.glReadPixels(w / 2, h / 2, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, b)
-    val back = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, back, 0)
-    val f = IntArray(1); GLES20.glGenFramebuffers(1, f, 0); GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f[0])
-    GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, input, 0)
-    val a = ByteBuffer.allocateDirect(4); GLES20.glReadPixels(50, 50, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, a)
-    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, back[0]); GLES20.glDeleteFramebuffers(1, f, 0)
-    fun s(x: ByteBuffer) = (0..3).joinToString(",") { (x.get(it).toInt() and 255).toString() }
-    android.util.Log.i("STUDIO", "probe ${hashCode()} t=$t layers=$n in=${s(a)} out=${s(b)}")
-  }
   private fun layer(p: Int, input: Int) {
     val kind = list[p].toInt(); val t = list[p + 1].toInt(); val opacity = list[p + 2]
     val m = FloatArray(9) { list[p + 4 + it] }

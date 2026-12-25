@@ -22,12 +22,14 @@ import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.SpeedChangingAudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.TimestampAdjustment
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -101,13 +103,21 @@ object StudioRender {
           val uri = video["uri"] as String
           val f = facts(ctx, uri); aspects.add(if (f.h > 0) f.w.toFloat() / f.h else 0.5625f)
           val keep = video["audio"] as? Boolean ?: true
+          var begin = 0L // where the clip starts in the finished video
           val items = (video["clips"] as List<*>).mapNotNull { map(it) }.map { c ->
-            val sp = num(c["sp"], 1.0).toFloat()
-            val b = EditedMediaItem.Builder(clip(uri, num(c["s"], 0.0), num(c["e"], 0.0)))
-              .setRemoveAudio(!keep || !f.audio)
-              .setEffects(Effects(gain(num(c["vol"], 1.0)), drop(f.fps * sp, fps) + cell))
-            if (sp != 1f) b.setSpeed(object : SpeedProvider { override fun getSpeed(timeUs: Long) = sp; override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET })
-            b.build()
+            val sp = num(c["sp"], 1.0); val s0 = num(c["s"], 0.0); val s1 = num(c["e"], 0.0)
+            val sound = ArrayList<AudioProcessor>(); val picture = ArrayList<Effect>()
+            if (sp != 1.0) {
+              // Not EditedMediaItem.setSpeed: media3 1.9.0 applies it to the time since the start of the whole video, so a fast clip
+              // that is not the first one lands on top of the clips before it.
+              val at = begin
+              val p = object : SpeedProvider { override fun getSpeed(timeUs: Long) = sp.toFloat(); override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET }
+              sound.add(SpeedChangingAudioProcessor(p))
+              picture.add(TimestampAdjustment({ t, out -> out.onTimestamp(at + ((t - at) / sp).toLong()) }, p))
+            }
+            begin += ((s1 - s0) * 1e6 / sp).toLong()
+            EditedMediaItem.Builder(clip(uri, s0, s1)).setRemoveAudio(!keep || !f.audio)
+              .setEffects(Effects(sound + gain(num(c["vol"], 1.0)), picture + drop(f.fps * sp, fps) + cell)).build()
           }
           sequences.add(if (keep && f.audio) EditedMediaItemSequence.withAudioAndVideoFrom(items) else EditedMediaItemSequence.withVideoFrom(items))
         } else {
