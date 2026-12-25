@@ -30,9 +30,14 @@ export function toLocal(url: string, ext: string): Promise<string> {
   if (!p) {
     p = (async () => {
       const src = await asFile(url);
-      const r = await FileSystem.downloadAsync(src, `${FileSystem.cacheDirectory}bee-f-${Date.now()}-${Math.round(Math.random() * 1e6)}.${src.match(/\.([a-z0-9]{3,4})(?:\?|$)/i)?.[1] ?? ext}`);
-      if (r.status !== 200) throw new Error(`File not available (HTTP ${r.status})`);
-      return r.uri;
+      const to = `${FileSystem.cacheDirectory}bee-f-${Date.now()}-${Math.round(Math.random() * 1e6)}.${src.match(/\.([a-z0-9]{3,4})(?:\?|$)/i)?.[1] ?? ext}`;
+      // Weak lines and busy servers: a few tries before giving up on the whole video.
+      for (let n = 0; ; n++) {
+        const r = await FileSystem.downloadAsync(src, to).catch((e: Error) => ({ status: 0, uri: '', why: e.message }));
+        if (r.status === 200) return r.uri;
+        if (n >= 3 || (r.status >= 400 && r.status < 500)) throw new Error(r.status ? `File not available (HTTP ${r.status})` : 'No connection. Please try again.');
+        await sleep(1500 * (n + 1));
+      }
     })();
     p.catch(() => kept.delete(url));
     kept.set(url, p);

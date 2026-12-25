@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the studio test build and prints its log; pictures are printed as text because the log is all that can be read from outside.
-set -u
+set -u # test files come from raw.githubusercontent.com
 APP=com.beetook.app; sudo apt-get install -y -q imagemagick >/dev/null 2>&1
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
 tap() { local b; b=$(dump | tr '>' '\n' | grep -m1 -E "(text|content-desc)=\"$1\"" | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/'); [ -z "$b" ] && { echo "NOT FOUND: $1"; return 1; }; set -- $b; adb shell input tap $((($1+$3)/2)) $((($2+$4)/2)); }
