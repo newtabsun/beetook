@@ -1,40 +1,28 @@
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 
-export interface RenderSpec {
-  segments?: { s: number; e: number }[];
-  speed?: number;
-  volume?: number;
-  /** false = original video audio removed ("Use this sound"). */
-  keepOriginal?: boolean;
-  soundUrl?: string;
-  soundVolume?: number;
-  bitrate?: number;
-  /** GPU beauty strength 0..1 (skin smoothing). */
-  beauty?: number;
-  /** Filter skin params [skinWarm, skinLift, clarity] (shader-side). */
-  skin?: number[] | null;
-  /** Filter bake (see colorSpecOf in editor/motion.ts). */
-  color?: { brightness: number; contrast: number; saturation: number; hue: number; r: number; g: number; b: number } | null;
+/** One finished video, see StudioRender.kt. Built by src/features/studio/render.ts. */
+export interface StudioSpec {
+  w: number; h: number; fps: number; dur: number; bitrate: number;
+  /** Drawing list (bake.ts), base64 of 32-bit floats. */ frames: string;
+  bitmaps: string[];
+  look: { b: number; c: number; s: number; tint: number[]; vignette: number };
+  video: { uri: string; audio: boolean; clips: { s: number; e: number; sp: number; vol: number }[] } | null;
+  duet: { uri: string; vol: number } | null;
+  music: { uri: string; start: number; vol: number; loop: boolean; fade: number; max?: number } | null;
 }
+export interface MediaFacts { w: number; h: number; sec: number; audio: boolean }
+export type JoinPart = { uri: string; photo?: boolean; sec?: number };
 interface Native {
   compress(uri: string, bitrate: number): Promise<string>;
-  render(uri: string, spec: RenderSpec): Promise<string>;
-  slideshow?(uris: string[], spec: SlideshowSpec): Promise<string>;
+  studio?(spec: StudioSpec): Promise<string>;
+  cancelStudio?(): void;
+  join?(parts: JoinPart[]): Promise<{ uri: string; lengths: number[] }>;
+  loudness?(uri: string, maxSec: number): Promise<{ rate: number; all: string; low: string }>;
+  facts?(uri: string): Promise<MediaFacts>;
   saveToGallery?(path: string, mime: string): Promise<string>;
   openUri?(uri: string, mime: string): Promise<boolean>;
-}
-export interface SlideshowSpec {
-  seconds: number;
-  soundUrl?: string;
-  soundVolume?: number;
-  color?: RenderSpec['color'];
-}
-
-/** Android-only: photos → one 1080x1920 H.264/AAC MP4 (sound trimmed to the slideshow). Throws the real error. */
-export async function renderSlideshow(uris: string[], spec: SlideshowSpec): Promise<string> {
-  if (!native?.slideshow) throw new Error('Slideshow export needs the latest Android app');
-  return native.slideshow(uris, spec);
+  addListener?(ev: 'onRenderProgress', f: (e: { pct: number }) => void): { remove(): void };
 }
 const native = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('MediaCompress') : null;
 
@@ -51,17 +39,19 @@ export async function compressVideoLow(uri: string): Promise<string> {
   try { return await native.compress(uri, 700_000); } catch { return uri; }
 }
 
-/** Android-only on-device mux (segments + speed + sound → one MP4). Returns null when unavailable or failed. */
-export async function renderVideo(uri: string, spec: RenderSpec): Promise<string | null> {
-  if (!native?.render) return null;
-  try { return await native.render(uri, { bitrate: 2_500_000, ...spec }); } catch { return null; }
+const need = <T,>(f: T | undefined | null): T => { if (!f) throw new Error('This needs the latest Android app'); return f; };
+async function withProgress<T>(run: () => Promise<T>, onPct?: (pct: number) => void): Promise<T> {
+  const sub = onPct ? native?.addListener?.('onRenderProgress', (e) => onPct(e.pct)) : undefined;
+  try { return await run(); } finally { sub?.remove(); }
 }
-
-/** Same as renderVideo but rejects with the native error message (download step diagnostics). */
-export async function renderVideoStrict(uri: string, spec: RenderSpec): Promise<string> {
-  if (!native?.render) throw new Error('Render needs the latest Android app');
-  return native.render(uri, { bitrate: 8_000_000, ...spec });
-}
+export const canRender = !!native?.studio;
+/** Android: draws the edited post into one MP4. Rejects with the real reason. */
+export const renderStudio = (spec: StudioSpec, onPct?: (pct: number) => void) => withProgress(() => { need(native?.studio); return native!.studio!(spec); }, onPct);
+export const cancelStudio = () => { try { native?.cancelStudio?.(); } catch { /* nothing runs */ } };
+/** Android: several videos and photos become one video. */
+export const joinMedia = (parts: JoinPart[], onPct?: (pct: number) => void) => withProgress(() => { need(native?.join); return native!.join!(parts); }, onPct);
+export const mediaFacts = (uri: string) => { need(native?.facts); return native!.facts!(uri); };
+export const mediaLoudness = (uri: string, maxSec: number) => { need(native?.loudness); return native!.loudness!(uri, maxSec); };
 
 /** Android: MediaStore insert into Pictures/BeeTook or Movies/BeeTook; returns content:// URI. */
 export async function saveToMediaStore(path: string, mime: string): Promise<string> {

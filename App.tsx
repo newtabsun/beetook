@@ -36,6 +36,7 @@ import { usernameFromUrl } from './src/lib/username';
 import { findUser } from './src/lib/api';
 import { SoundScreen, stopSoundPreview, type PickedSound } from './src/features/sound/SoundScreen';
 import type { Post } from './src/lib/api';
+import { MarkStudio } from './src/features/studio/markShots';
 import { DownloadOverlay } from './src/lib/download';
 import { GiftFxHost } from './src/features/gifts/GiftFxHost';
 import { initMediaCache } from './src/lib/offline';
@@ -73,7 +74,9 @@ function Main({ userId }: { userId: string }) {
   const startDuet = (p: Post) => {
     if (p.kind !== 'video' || !p.media_urls[0]) return;
     stopSoundPreview(); setSound(null); setUseSound(null);
-    setDuetSrc({ postId: p.id, url: p.media_urls[0], username: p.author?.username ?? 'user', soundId: p.sound_id ?? p.edit?.soundId ?? null });
+    setDuetSrc({ postId: p.id, url: p.media_urls[0], username: p.author?.username ?? 'user', soundId: p.sound_id ?? p.edit?.soundId ?? null,
+      // The original keeps its music in a separate file (posted from the web): that sound has to play in the duet too.
+      ...(p.edit?.soundUrl ? { music: { url: p.edit.soundUrl, title: p.edit.soundTitle, vol: p.edit.soundVolume, mix: !!p.edit.mix && !p.edit.muted } } : {}) });
     setCreateOpen(true);
   };
   const [postMode, setPostMode] = useState<PostMode>('upload');
@@ -154,7 +157,7 @@ function Main({ userId }: { userId: string }) {
         <IncomingGameInvites userId={userId || null} />
         <GiftFxHost />
       </View>
-      {!kbOpen && !shared && !liveRoom && !notesOpen && !sub && !viewUser && !sound && !groupFull && !(tab === 'live' && liveFull) && (
+      {!kbOpen && !shared && !liveRoom && !notesOpen && !sub && !viewUser && !sound && !groupFull && !(tab === 'live' && liveFull) && tab !== 'post' && (
         <BottomNav tab={tab} onTab={(t) => { if (t === 'post') { setDuetSrc(null); setCaptured(null); return setCreateOpen(true); } if (t === 'live') setLiveCreate(0); setCaptured(null); setChatReturn(null); setTab(t); }} />
       )}
       {createOpen && (
@@ -181,7 +184,12 @@ function GuestMain() {
   );
 }
 
+const STUDIO_TEST = process.env.EXPO_PUBLIC_STUDIO_TEST === '1';
 export default function App() {
+  if (STUDIO_TEST) { const { SelfTest } = require('./src/features/studio/SelfTest') as typeof import('./src/features/studio/SelfTest'); return <SelfTest />; }
+  return <RealApp />;
+}
+function RealApp() {
   const [splash, setSplash] = useState(true);
   const session = useSession();
   const guest = useIsGuest();
@@ -218,6 +226,7 @@ export default function App() {
         {session.session ? <Main key={session.session.user.id} userId={session.session.user.id} /> : guest ? <GuestMain /> : <AuthScreen session={session} onGuest={() => setGuest(true)} />}
         </KeyboardAvoidingView>
         <DialogHost />
+        <MarkStudio />
         <CrashNotice />
       </SafeAreaView>
     </SafeAreaProvider>

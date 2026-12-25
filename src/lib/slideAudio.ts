@@ -64,7 +64,7 @@ export function useAudioDebug(on: boolean): AudioDebug {
   return d;
 }
 
-export type SoundCtl = { seek: (t: number) => void; time: () => number };
+export type SoundCtl = { seek: (t: number) => void; time: () => number; /** Seconds of the file, 0 = not known yet. */ length: () => number };
 /** seek(t) moves the soundtrack to t (wrapped); time() = current position (-1 = unknown). `volume` is 0–2. */
 export function useSlideshowAudio(url: string | null, playing: boolean, muted: boolean, volume = 1, loop = true): SoundCtl {
   const web = Platform.OS === 'web';
@@ -142,5 +142,9 @@ export function useSlideshowAudio(url: string | null, playing: boolean, muted: b
     if (web) { const a = el.current; return a && a.readyState >= 1 ? a.currentTime : -1; }
     try { return player.isLoaded ? player.currentTime : -1; } catch { return -1; }
   };
-  return { seek, time };
+  const length = () => {
+    if (web) { const d = el.current?.duration ?? 0; return Number.isFinite(d) ? d : 0; }
+    try { return player.duration || 0; } catch { return 0; }
+  };
+  return { seek, time, length };
 }

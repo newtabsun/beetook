@@ -15,6 +15,7 @@ import { loadFollowing, useFollowingIds, useIsFollowing } from '../../lib/follow
 import { FeedCaption } from '../../components/FeedCaption';
 import { RichTextInput, RichTextView, richToPlain } from '../../components/RichText';
 import { colors } from '../../theme';
+import { lengthOf, photoClips } from '../studio/model';
 import { PostMedia, VideoPreloader } from '../editor/PostMedia';
 import { getNetwork, useEffectiveDataSaver, useNetwork } from '../../lib/network';
 import { isLowMemoryDevice } from '../../lib/device';
@@ -213,9 +214,9 @@ export const Card = memo(function Card({ p: initial, height, onUser, onSound, me
             <Text style={s.partnerT}>Partner</Text>
           </Pressable>
         )}
-        {p.edit?.duet && (
-          <Text testID="duet-link" style={s.duetT} onPress={() => void fetchPostById(p.edit!.duet!.postId).then((o) => (o ? setOrig(o) : notify('The original video is no longer available'))).catch((e: Error) => notify('Error', friendlyError(e)))}>
-            Duet with {handleOf(p.edit.duet.username)}
+        {(p.edit?.duet ?? p.edit?.duetOf) && (
+          <Text testID="duet-link" style={s.duetT} onPress={() => void fetchPostById((p.edit!.duet ?? p.edit!.duetOf)!.postId).then((o) => (o ? setOrig(o) : notify('The original video is no longer available'))).catch((e: Error) => notify('Error', friendlyError(e)))}>
+            Duet with {handleOf((p.edit!.duet ?? p.edit!.duetOf)!.username)}
           </Text>
         )}
         <FeedCaption html={p.caption_html || p.caption} onMention={(n) => void userIdByHandle(n).then((id) => { if (id) onUser(id); else notify('User not found', `@${n} does not exist.`); }).catch(() => undefined)} />
@@ -240,7 +241,7 @@ function useWatch(p: Post, active: boolean) {
   const w = useRef({ ms: 0, last: -1, dur: 0, end: false, viewed: false });
   const { id, kind } = p;
   const e = p.edit;
-  const span = (dur: number) => (e?.segments?.length ? e.segments.reduce((n, g) => n + g.e - g.s, 0) : (e?.trimEnd || dur) - (e?.trimStart ?? 0));
+  const span = (dur: number) => dur; // the player reports seconds of the finished video
   const view = () => { if (w.current.viewed) return; w.current.viewed = true; recordView(id).catch(() => undefined); };
   const viewRef = useRef(view); viewRef.current = view;
   useEffect(() => {
@@ -248,7 +249,7 @@ function useWatch(p: Post, active: boolean) {
     const viewed = w.current.viewed;
     w.current = { ms: 0, last: -1, dur: 0, end: false, viewed };
     const t0 = Date.now();
-    const slides = kind === 'photos' ? Math.max(0.3, e?.seconds ?? 2) * Math.max(1, p.media_urls.length) : 0;
+    const slides = kind === 'photos' ? lengthOf(photoClips(e, p.media_urls.length)) : 0;
     const t = slides ? setTimeout(() => viewRef.current(), VIEW_MS) : null;
     return () => {
       if (t) clearTimeout(t);

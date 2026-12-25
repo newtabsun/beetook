@@ -1,17 +1,19 @@
-// In-app post download: always ONE playable MP4 with video + audio, saved to the gallery, with a % overlay.
-// Stream posts → Cloudflare Stream MP4 download (stream-download Edge Function, waits until ready).
-// Storage posts → the MP4 itself. Posts whose added sound is a separate file → muxed on device (Android Media3);
-// if that is impossible the download is refused instead of saving a silent/wrong file.
+// In-app post download: always ONE playable video with everything the feed shows, saved to the gallery, with a % overlay.
+// Finished file on the server → that file. Post whose edit is only stored as data (made on the web, older posts, photos) → drawn
+// now, on the phone (render.ts) or in the browser (webRender.ts).
 import * as FileSystem from 'expo-file-system/legacy';
 import type * as MediaLibraryT from 'expo-media-library';
 // Loaded lazily: the native module does not exist on web and throws at import time.
 const ml = (): typeof MediaLibraryT => require('expo-media-library');
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { openMediaUri, renderSlideshow, renderVideoStrict as renderVideo, saveToMediaStore } from '../../modules/media-compress';
+import { cancelStudio, openMediaUri, saveToMediaStore } from '../../modules/media-compress';
 import type { Post } from './api';
 import { notify } from './notify';
-import { supabase } from './supabase';
+import { canRender, renderPost } from '../features/studio/render';
+import { renderWeb } from '../features/studio/webRender';
+import { isEdited } from '../features/studio/model';
+import { streamFile } from '../features/studio/files';
 
 type State = { label: string; pct: number } | null;
 let state: State = null;
@@ -19,25 +21,14 @@ let cancelFn: (() => void) | null = null;
 const subs = new Set<(s: State) => void>();
 const set = (s: State) => { state = s; subs.forEach((f) => f(s)); };
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const streamUidOf = (p: Post): string | null =>
   (p as Post & { stream_uid?: string | null }).stream_uid ?? p.media_urls[0]?.match(/videodelivery\.net\/([a-f0-9]{32})\//)?.[1] ?? null;
 
 class Cancelled extends Error {}
 
 /** Asks Stream for the MP4 rendition and waits (≤3 min) until it is ready. */
-async function streamMp4(uid: string, isCancelled: () => boolean): Promise<string> {
-  for (let i = 0; i < 90; i++) {
-    if (isCancelled()) throw new Cancelled();
-    const { data, error } = await supabase.functions.invoke('stream-download', { body: { uid } });
-    if (error || !data?.status) throw new Error(data?.error || error?.message || 'Could not prepare the download');
-    if (data.status === 'ready' && data.url) return data.url as string;
-    if (data.status === 'error') throw new Error('The video could not be prepared for download');
-    set({ label: 'Preparing video', pct: Math.round((data.percent ?? 0) * 0.3) });
-    await sleep(2000);
-  }
-  throw new Error('Preparing the download took too long. Please try again.');
-}
+const streamMp4 = (uid: string, isCancelled: () => boolean) => streamFile(uid, isCancelled, (p) => set({ label: 'Preparing video', pct: Math.round(p * 0.3) }))
+  .catch((e: Error) => { throw isCancelled() ? new Cancelled() : e; });
 
 /** Checks the saved file is a real MP4/MOV (ftyp box) and not an HLS manifest / HTML / empty file. */
 async function assertMp4(uri: string) {
@@ -99,142 +90,96 @@ async function ensurePermission() {
   if (!perm.granted) throw new Error('Allow photo/video access in Settings to save downloads');
 }
 
-/** Photo posts: 1 photo without sound → JPEG; otherwise a 1080p MP4 slideshow (Android, sound trimmed to length). */
-async function downloadPhotos(p: Post, isCancelled: () => boolean, files: string[]) {
-  const e = p.edit ?? undefined;
-  const urls = p.media_urls.filter(Boolean);
-  const local: string[] = [];
-  for (let i = 0; i < urls.length; i++) {
-    if (isCancelled()) throw new Cancelled();
-    const ext = urls[i].match(/\.(png|webp|jpe?g)(\?|$)/i)?.[1]?.toLowerCase() ?? 'jpg';
-    const to = `${FileSystem.cacheDirectory}bee-dl-${p.id}-${i}-${Date.now()}.${ext}`;
-    files.push(to);
-    const r = await FileSystem.downloadAsync(urls[i], to);
-    if (r.status !== 200) throw new Error(`Fetch failed: HTTP ${r.status} ${urls[i].slice(0, 80)}`);
-    await assertImage(r.uri);
-    local.push(r.uri);
-    set({ label: 'Downloading photos', pct: Math.round(((i + 1) / urls.length) * 40) });
+/** Runs one download with the shared overlay, cancel button and messages. */
+async function job(run: (cancelled: () => boolean, tmp: (ext: string) => string, onStop: (f: () => void) => void) => Promise<void>) {
+  let cancelled = false; const files: string[] = []; const stops: (() => void)[] = [];
+  cancelFn = () => { cancelled = true; stops.forEach((f) => f()); };
+  set({ label: 'Starting', pct: 0 });
+  try {
+    await run(() => cancelled, (ext) => { const f = `${FileSystem.cacheDirectory}bee-dl-${Date.now()}-${files.length}.${ext}`; files.push(f); return f; }, (f) => stops.push(f));
+    if (cancelled) throw new Cancelled();
+  } catch (err) {
+    if (err instanceof Cancelled || cancelled) notify('Download cancelled');
+    else notify('Download failed', (err as Error).message || 'Check your connection and try again');
+  } finally {
+    if (Platform.OS !== 'web') files.forEach((f) => void FileSystem.deleteAsync(f, { idempotent: true }).catch(() => undefined));
+    cancelFn = null; set(null);
   }
-  const sound = e?.soundUrl && /^https?:/.test(e.soundUrl) ? e.soundUrl : undefined;
-  if (local.length === 1 && !sound) { set({ label: 'Saving', pct: 99 }); await saveToGallery(local[0]); return; }
-  if (Platform.OS !== 'android') throw new Error('Slideshows can be downloaded in the Android app');
-  set({ label: 'Making video', pct: 50 });
-  const c = undefined;
-  const mp4 = await renderSlideshow(local, { seconds: Math.max(0.3, e?.seconds ?? 2), soundUrl: sound, soundVolume: e?.soundVolume, color: c })
-    .catch(async (er) => { notify('Slideshow: retrying without filter', (er as Error).message.slice(0, 120)); return renderSlideshow(local, { seconds: Math.max(0.3, e?.seconds ?? 2), soundUrl: sound, soundVolume: e?.soundVolume }); })
-    .catch((er) => { throw new Error(`Render: ${(er as Error).message}`); });
-  if (isCancelled()) throw new Cancelled();
-  files.push(mp4);
-  await assertMp4(mp4).catch((er) => { throw new Error(`Render: ${(er as Error).message}`); });
-  set({ label: 'Saving', pct: 99 });
-  await saveToGallery(mp4);
+}
+
+function saveBlob(blob: Blob, name: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  notify('Download complete');
 }
 
 export async function downloadPost(p: Post): Promise<void> {
   if (state) return notify('A download is already running');
   if (p.allow_download === false) return notify('The creator turned off downloads for this post');
   if (!p.media_urls[0]) return notify('Nothing to download');
-  if (p.edit?.dlUid) { await downloadBaked(p, p.edit.dlUid); return; }
-  if (p.kind === 'photos') {
-    let cancelled = false;
-    const files: string[] = [];
-    cancelFn = () => { cancelled = true; };
-    set({ label: 'Starting', pct: 0 });
-    try {
-      if (Platform.OS === 'web') { await webDownload(p.media_urls[0], `beetook-${p.id}.jpg`, () => cancelled, true); return; }
-      await downloadPhotos(p, () => cancelled, files);
+  const photos = p.kind === 'photos';
+  const urls = p.media_urls.filter(Boolean);
+  const e = p.edit ?? undefined;
+  const show = photos ? urls.length > 1 || !!e?.soundUrl || isEdited(e) : isEdited(e);
+  // A stored file of an older version may lack texts, themes or the duet partner: those are drawn again.
+  if (e?.dlUid && (photos ? e.v === 2 || Platform.OS !== 'android' : !show)) { await downloadBaked(p, e.dlUid); return; }
+  if (show) {
+    await job(async (cancelled, _tmp, onStop) => {
+      if (Platform.OS === 'web') {
+        set({ label: 'Making video', pct: 0 });
+        const r = await renderWeb({ kind: p.kind, sources: urls, edit: e }, (n) => set({ label: 'Making video', pct: Math.round(n) }), cancelled);
+        saveBlob(r.blob, `beetook-${p.id}.${r.ext}`); return;
+      }
+      if (!canRender) throw new Error('This edited video can only be saved in the latest Android app');
+      onStop(cancelStudio);
+      set({ label: 'Preparing video', pct: 1 });
+      const out = await renderPost({ kind: p.kind, sources: urls, edit: e }, (n) => set({ label: 'Making video', pct: Math.min(98, Math.round(n)) }));
+      try {
+        if (cancelled()) throw new Cancelled();
+        await assertMp4(out); set({ label: 'Saving', pct: 99 }); await saveToGallery(out);
+      } finally { void FileSystem.deleteAsync(out, { idempotent: true }).catch(() => undefined); }
       completed();
-    } catch (err) {
-      if (err instanceof Cancelled || cancelled) notify('Download cancelled');
-      else notify('Download failed', (err as Error).message || 'Check your connection and try again');
-    } finally {
-      files.forEach((f) => void FileSystem.deleteAsync(f, { idempotent: true }).catch(() => undefined));
-      cancelFn = null; set(null);
-    }
+    });
     return;
   }
-  const e = p.edit ?? undefined;
-  const separateSound = !!e?.soundUrl && /^https?:/.test(e.soundUrl);
-  if (separateSound && Platform.OS !== 'android') return notify('This video uses a separate sound and can only be downloaded in the Android app');
-  let cancelled = false;
-  let task: FileSystem.DownloadResumable | null = null;
-  cancelFn = () => { cancelled = true; void task?.cancelAsync().catch(() => undefined); };
-  set({ label: 'Starting', pct: 0 });
-  const tmp = `${FileSystem.cacheDirectory}bee-dl-${p.id}-${Date.now()}.mp4`;
-  try {
-    const uid = streamUidOf(p);
-    const src = uid ? await streamMp4(uid, () => cancelled) : p.media_urls[0];
-    if (/\.m3u8(\?|$)/.test(src)) throw new Error('This video is not available as a file yet');
-    if (cancelled) throw new Cancelled();
-    if (Platform.OS === 'web') { await webDownload(src, `beetook-${p.id}.mp4`, () => cancelled); return; }
-    const base = uid ? 30 : 0;
-    task = FileSystem.createDownloadResumable(src, tmp, {}, ({ totalBytesWritten: w, totalBytesExpectedToWrite: t }) => {
-      if (t > 0) set({ label: 'Downloading', pct: Math.min(99, Math.round(base + (w / t) * (separateSound ? 60 : 100 - base))) });
-    });
-    const res = await task.downloadAsync();
-    if (cancelled || !res) throw new Cancelled();
-    if (res.status !== 200) throw new Error(`Download failed (HTTP ${res.status})`);
-    await assertMp4(res.uri);
-    let final = res.uri;
-    if (separateSound && e) {
-      set({ label: 'Adding sound', pct: 92 });
-      // T29: full edit render → plain sound mux → original file. A post never ends without a saved file.
-      const keep = !e.muted && !!e.mix;
-      const tries: [string, Parameters<typeof renderVideo>[1]][] = [
-        ['render', { segments: e.segments?.length ? e.segments : undefined, speed: e.speed, volume: e.volume, keepOriginal: keep, soundUrl: e.soundUrl, soundVolume: e.soundVolume }],
-        ['mux', { keepOriginal: keep, soundUrl: e.soundUrl, soundVolume: e.soundVolume }],
-      ];
-      const errs: string[] = [];
-      for (const [step, spec] of tries) {
-        try {
-          const out = await renderVideo(res.uri, spec);
-          await assertMp4(out); final = out; break;
-        } catch (er) { errs.push(`${step}: ${(er as Error).message}`); }
-      }
-      if (final === res.uri) notify('Saved without the edit', errs.join(' | ').slice(0, 160));
+  await job(async (cancelled, tmp, onStop) => {
+    if (photos) {
+      if (Platform.OS === 'web') { await webDownload(urls[0], `beetook-${p.id}.jpg`, cancelled, true); return; }
+      const r = await FileSystem.downloadAsync(urls[0], tmp(urls[0].match(/\.(png|webp|jpe?g)(\?|$)/i)?.[1]?.toLowerCase() ?? 'jpg'));
+      if (r.status !== 200) throw new Error(`Download failed (HTTP ${r.status})`);
+      await assertImage(r.uri); set({ label: 'Saving', pct: 99 }); await saveToGallery(r.uri); completed(); return;
     }
-    set({ label: 'Saving', pct: 99 });
-    await saveToGallery(final);
-    if (final !== res.uri) void FileSystem.deleteAsync(final, { idempotent: true }).catch(() => undefined);
-    completed();
-  } catch (err) {
-    if (err instanceof Cancelled || cancelled) notify('Download cancelled');
-    else notify('Download failed', (err as Error).message || 'Check your connection and try again');
-  } finally {
-    if (Platform.OS !== 'web') void FileSystem.deleteAsync(tmp, { idempotent: true }).catch(() => undefined);
-    cancelFn = null; set(null);
-  }
+    const uid = streamUidOf(p);
+    const src = uid ? await streamMp4(uid, cancelled) : urls[0];
+    if (/\.m3u8(\?|$)/.test(src)) throw new Error('This video is not available as a file yet');
+    if (cancelled()) throw new Cancelled();
+    if (Platform.OS === 'web') { await webDownload(src, `beetook-${p.id}.mp4`, cancelled); return; }
+    const base = uid ? 30 : 0;
+    const task = FileSystem.createDownloadResumable(src, tmp('mp4'), {}, ({ totalBytesWritten: w, totalBytesExpectedToWrite: t }) => {
+      if (t > 0) set({ label: 'Downloading', pct: Math.min(99, Math.round(base + (w / t) * (100 - base))) });
+    });
+    onStop(() => void task.cancelAsync().catch(() => undefined));
+    const res = await task.downloadAsync();
+    if (cancelled() || !res) throw new Cancelled();
+    if (res.status !== 200) throw new Error(`Download failed (HTTP ${res.status})`);
+    await assertMp4(res.uri); set({ label: 'Saving', pct: 99 }); await saveToGallery(res.uri); completed();
+  });
 }
 
-/** T32: pre-baked MP4 (picture + final audio already mixed) → saved exactly as stored. Steps are named in errors. */
-async function downloadBaked(p: Post, uid: string) {
-  let cancelled = false;
-  let task: FileSystem.DownloadResumable | null = null;
-  cancelFn = () => { cancelled = true; void task?.cancelAsync().catch(() => undefined); };
-  set({ label: 'Starting', pct: 0 });
-  const tmp = `${FileSystem.cacheDirectory}bee-dl-${p.id}-${Date.now()}.mp4`;
-  let step = 'Prepare';
-  try {
-    const src = await streamMp4(uid, () => cancelled);
-    if (Platform.OS === 'web') { step = 'Download'; await webDownload(src, `beetook-${p.id}.mp4`, () => cancelled); return; }
-    step = 'Download';
-    task = FileSystem.createDownloadResumable(src, tmp, {}, ({ totalBytesWritten: w, totalBytesExpectedToWrite: t }) => {
-      if (t > 0) set({ label: 'Downloading', pct: Math.min(98, Math.round(30 + (w / t) * 68)) });
-    });
-    const res = await task.downloadAsync();
-    if (cancelled || !res) throw new Cancelled();
-    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
-    step = 'Check file'; await assertMp4(res.uri);
-    step = 'Save'; set({ label: 'Saving', pct: 99 }); await saveToGallery(res.uri);
-    completed();
-  } catch (err) {
-    if (err instanceof Cancelled || cancelled) notify('Download cancelled');
-    else notify('Download failed', `${step}: ${(err as Error).message || 'Check your connection and try again'}`);
-  } finally {
-    if (Platform.OS !== 'web') void FileSystem.deleteAsync(tmp, { idempotent: true }).catch(() => undefined);
-    cancelFn = null; set(null);
-  }
-}
+/** Finished file on the server: saved exactly as it is. */
+const downloadBaked = (p: Post, uid: string) => job(async (cancelled, tmp, onStop) => {
+  const src = await streamMp4(uid, cancelled);
+  if (Platform.OS === 'web') { await webDownload(src, `beetook-${p.id}.mp4`, cancelled); return; }
+  const task = FileSystem.createDownloadResumable(src, tmp('mp4'), {}, ({ totalBytesWritten: w, totalBytesExpectedToWrite: t }) => {
+    if (t > 0) set({ label: 'Downloading', pct: Math.min(98, Math.round(30 + (w / t) * 68)) });
+  });
+  onStop(() => void task.cancelAsync().catch(() => undefined));
+  const res = await task.downloadAsync();
+  if (cancelled() || !res) throw new Cancelled();
+  if (res.status !== 200) throw new Error(`Download failed (HTTP ${res.status})`);
+  await assertMp4(res.uri); set({ label: 'Saving', pct: 99 }); await saveToGallery(res.uri); completed();
+});
 
 async function webDownload(src: string, name: string, isCancelled: () => boolean, image = false) {
   const r = await fetch(src);
@@ -253,10 +198,7 @@ async function webDownload(src: string, name: string, isCancelled: () => boolean
   const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
   if (!image && String.fromCharCode(...head.slice(4, 8)) !== 'ftyp') throw new Error('The server did not return a video file');
   if (image && blob.size < 1_000) throw new Error('The downloaded photo is empty');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-  notify('Download complete');
+  saveBlob(blob, name);
 }
 
 /** Small % overlay shown while a download runs (mounted once in App). */

@@ -5,8 +5,10 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import type { MediaEdit } from '../features/editor/edit';
 import { BUCKET, RPC, supabase, T } from './supabase';
 import { videoThumb } from './videoThumb';
+import { canRender, renderPost } from '../features/studio/render';
+import { isEdited } from '../features/studio/model';
 import { assertVideoAllowed, PostingPausedError } from './videoModeration';
-import { compressVideo, compressVideoLow, renderSlideshow, renderVideo } from '../../modules/media-compress';
+import { compressVideo, compressVideoLow } from '../../modules/media-compress';
 import { withRetry } from './retry';
 import { invalidate } from './swr';
 import { colorSpecOf } from '../features/editor/motion';
@@ -334,6 +336,8 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   const media_urls: string[] = [];
   let stream_uid: string | null = null;
   let baked = false;
+  /** The rendered file: the cover is taken from it. */
+  let finished: string | null = null;
   /** Set when the video went to Storage (no Stream ABR): a low-bitrate copy is uploaded too. */
   let lowSrc: string | null = null;
   for (const s of p.sources) {
@@ -341,22 +345,16 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
       // Safety check runs in parallel with the render/upload and is awaited before the post is created.
       const check = assertVideoAllowed(s);
       check.catch(() => undefined); // reported by the await below
-      // Android: on-device Media3 mux of segments/speed/sound into one MP4 (falls back to compression only).
-      const e = p.edit;
-      // Filter + brightness/contrast/saturation are baked into the uploaded file (Android render).
-      const color = e ? colorSpecOf(e.filter, { brightness: e.brightness, contrast: e.contrast, saturation: e.saturation }) : null;
-      const beauty = 0;
-      const skin = null;
-      const needsMux = !!e && !e.duet && (!!color || !!skin || beauty > 0 || !!e.segments?.length || e.trimStart || e.trimEnd || (e.speed && e.speed !== 1) || !!e.soundUrl || e.muted);
-      const muxed = needsMux && e ? await renderVideo(s, {
-        segments: e.segments?.length ? e.segments : (e.trimStart || e.trimEnd) ? [{ s: e.trimStart ?? 0, e: e.trimEnd ?? 1e6 }] : undefined,
-        speed: e.speed, volume: e.volume, keepOriginal: !e.muted && (!e.soundUrl || !!e.mix),
-        soundUrl: e.soundUrl, soundVolume: e.soundVolume, color, beauty, skin,
-      }) : null;
-      if (muxed) baked = true;
-      const small = muxed ?? await compressVideo(s);
+      // Android: everything made in the editor is drawn into the file. If that fails the person hears it: posting the unedited
+      // recording instead (as before) is never what was wanted.
       const base = done;
-      try { stream_uid = await uploadToStream(small, (f) => onProgress?.(base + f * 0.98, total)); media_urls.push(streamHls(stream_uid)); }
+      let small: string;
+      if (canRender && isEdited(p.edit)) {
+        small = await renderPost(p, (n) => onProgress?.(base + n * 0.004, total)).catch((e: Error) => { throw new Error(`The edited video could not be made: ${e.message}`); });
+        baked = true; finished = small;
+      } else small = await compressVideo(s);
+      const from = baked ? 0.4 : 0;
+      try { stream_uid = await uploadToStream(small, (f) => onProgress?.(base + from + f * (0.98 - from), total)); media_urls.push(streamHls(stream_uid)); }
       catch (e) { if (/1 GB|10 minutes|1080p/.test((e as Error).message)) throw e; media_urls.push(await uploadMedia(small, 'video')); lowSrc = small; }
       await check;
     } else {
@@ -368,21 +366,24 @@ export async function savePost(p: PostInput, mode: 'draft' | 'publish', onProgre
   }
   let thumbnail_url = p.settings.thumbnail ? await uploadMedia(p.settings.thumbnail, 'photo', PHOTO_MAX.cover) : null;
   if (!thumbnail_url && p.kind === 'video') {
-    const frame = await videoThumb(p.sources[0]).catch(() => null);
+    const frame = await videoThumb(finished ?? p.sources[0]).catch(() => null);
     if (frame) thumbnail_url = await uploadMedia(frame, 'photo', PHOTO_MAX.cover).catch(() => null);
   }
   if (p.settings.thumbnail) tick();
   // Local audio (blob:/file:/content:) must live in Storage, otherwise the feed can never play it.
   let edit = p.edit ?? null;
-  // Muxed file already contains cuts, speed and sound: drop them so players don't apply them twice.
-  if (edit && baked) edit = { ...edit, segments: undefined, trimStart: undefined, trimEnd: undefined, speed: undefined, muted: undefined, volume: undefined, soundUrl: undefined, soundVolume: undefined, mix: undefined, filter: undefined, beauty: undefined, brightness: undefined, contrast: undefined, saturation: undefined };
+  // The file already shows all of it: only what the feed displays next to the video is kept.
+  if (edit && baked) edit = { v: 2, ...(edit.soundId ? { soundId: edit.soundId } : {}), ...(edit.soundTitle ? { soundTitle: edit.soundTitle } : {}), ...(edit.duet ? { duetOf: { postId: edit.duet.postId, username: edit.duet.username } } : {}), ...(edit.template ? { template: edit.template } : {}) };
+  // Pictures laid on top must be online too, or only this phone could show them.
+  if (edit?.overlays?.some((o) => o.kind === 'media' && !/^https?:/.test(o.content))) {
+    const overlays = [];
+    for (const o of edit.overlays) overlays.push(o.kind === 'media' && !/^https?:/.test(o.content) ? { ...o, content: await uploadStickerImage(o.content) } : o);
+    edit = { ...edit, overlays };
+  }
   if (edit?.soundUrl && !/^https?:/.test(edit.soundUrl)) edit = { ...edit, soundUrl: await uploadAudio(edit.soundUrl, edit.soundTitle) };
-  // T32: bake the download file at post time (one MP4 with picture + final audio). Never blocks posting.
-  if (Platform.OS === 'android' && mode === 'publish' && p.kind === 'photos' && edit?.soundUrl && !edit.muted) {
-    try {
-      const mp4 = await renderSlideshow(p.sources, { seconds: Math.max(0.3, edit.seconds ?? 2), soundUrl: edit.soundUrl, soundVolume: edit.soundVolume });
-      edit = { ...edit, dlUid: await uploadToStream(mp4) };
-    } catch { /* download falls back to the on-device path */ }
+  // Photo posts stay photos in the feed; the finished video for downloads is made now. Never blocks posting.
+  if (canRender && mode === 'publish' && p.kind === 'photos' && (p.sources.length > 1 || edit?.soundUrl || edit?.overlays?.length)) {
+    try { edit = { ...(edit ?? {}), dlUid: await uploadToStream(await renderPost({ kind: 'photos', sources: p.sources, edit })) }; } catch { /* made on the phone when somebody downloads it */ }
   }
   if (baked && stream_uid && edit) edit = { ...edit, dlUid: stream_uid };
   // Storage videos have no adaptive streams: add a ~700 kbps copy for weak networks / Data Saver. Never blocks posting.

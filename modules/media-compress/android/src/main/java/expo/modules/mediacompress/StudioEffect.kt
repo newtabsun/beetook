@@ -138,7 +138,7 @@ private class StudioProgram(private val ctx: Context, useHdr: Boolean, private v
       GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, back[0])
       GLES20.glViewport(view[0], view[1], view[2], view[3])
       GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, small[0])
-      set(ID, DrawList.FW, DrawList.FH, 0f, 1f, 1f, 1f, 0f, opacity, true); GLES20.glUniform2f(u["uBlur"]!!, 0.05f, 0.03f); draw()
+      set(ID, DrawList.FW, DrawList.FH, 0f, 1f, 1f, 1f, 0f, opacity, true); GLES20.glUniform2f(u["uBlur"]!!, 0.05f, 0.03f); look(); draw()
       GLES20.glUniform3f(u["uColor"]!!, 0f, 0f, 0f); set(ID, DrawList.FW, DrawList.FH, 0f, 1f, 1f, 1f, 3f, extra); draw()
       return
     }
@@ -147,12 +147,14 @@ private class StudioProgram(private val ctx: Context, useHdr: Boolean, private v
     val blur = list[p + 3]
     GLES20.glUniform2f(u["uBlur"]!!, blur / bw * sx * uw, blur / bh * sy)
     GLES20.glUniform1f(u["uRadius"]!!, radius)
-    if (kind != 2) {
-      GLES20.glUniform3f(u["uLook"]!!, look.b, look.c, look.s)
-      GLES20.glUniform4f(u["uTint"]!!, look.tint[0], look.tint[1], look.tint[2], look.tint[3])
-      GLES20.glUniform1f(u["uVig"]!!, look.vignette)
-    }
+    // The other video of a duet keeps its own colours.
+    if (kind != 2 && !(video && two && t == -2)) look()
     draw()
+  }
+  private fun look() {
+    GLES20.glUniform3f(u["uLook"]!!, look.b, look.c, look.s)
+    GLES20.glUniform4f(u["uTint"]!!, look.tint[0], look.tint[1], look.tint[2], look.tint[3])
+    GLES20.glUniform1f(u["uVig"]!!, look.vignette)
   }
 
   private fun set(m: FloatArray, bw: Float, bh: Float, ux: Float, uw: Float, sx: Float, sy: Float, mode: Float, opacity: Float, flip: Boolean = false) {

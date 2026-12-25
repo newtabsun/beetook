@@ -74,6 +74,7 @@ export interface MediaEdit {
   soundVolume?: number;
   /** Added in the editor: original video sound keeps playing (mixed) and the added sound loops. */
   mix?: boolean;
+  /** Duet that is already inside the video file: only for the link to the original. */ duetOf?: { postId: string; username: string };
   /** Duet: original post shown as a floating video; x/y/scale normalized to the frame (0–1). */
   duet?: { postId: string; url: string; username: string; soundId?: string | null; x: number; y: number; scale: number;
     mode?: 'pip' | 'side' | 'stack' | 'react'; /** Loudness of the original video (0-1); my own is `volume`. */ vol?: number };

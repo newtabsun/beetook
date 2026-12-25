@@ -35,7 +35,7 @@ const layer = (kind: number, tex: number, opacity: number, blur: number, h: numb
 const ID = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const at = (b: Box) => ({ translateX: b.x, translateY: b.y });
 
-export interface BakeInput { edit: MediaEdit; clips: Clip[]; photos: boolean; /** First bitmap that is a text/sticker picture. */ marks0: number; /** Picture number of an overlay. */ markIds: string[]; otherAspect?: number }
+export interface BakeInput { edit: MediaEdit; clips: Clip[]; photos: boolean; /** First bitmap that is a text/sticker picture. */ marks0: number; /** Picture number of an overlay. */ markIds: string[]; /** Width/height of picture overlays; these are drawn as they are, not as a photo of the whole frame. */ ratio?: Record<string, number>; otherAspect?: number }
 
 /** Layers of the finished picture at time t, back to front. */
 export function layersAt(b: BakeInput, t: number, total: number): Layer[] {
@@ -61,8 +61,12 @@ export function layersAt(b: BakeInput, t: number, total: number): Layer[] {
   for (const { o, fx } of marksAt(edit, t, total)) {
     const k = b.markIds.indexOf(o.id);
     if (k < 0) continue;
-    const cx = (o.x / 100 - 0.5) * FW; const cy = (o.y / 100 - 0.5) * FH;
-    out.push(layer(2, b.marks0 + k, fx.opacity ?? 1, 0, flat(matrixOf([{ translateX: cx }, { translateY: cy }, ...((fx.transform ?? []) as object[]), { translateX: -cx }, { translateY: -cy }]))));
+    const cx = (o.x / 100 - 0.5) * FW; const cy = (o.y / 100 - 0.5) * FH; const a = (fx.opacity ?? 1) * (o.opacity / 100);
+    const r = b.ratio?.[o.id];
+    if (r) {
+      const side = (FW * o.size) / 100;
+      out.push(layer(2, b.marks0 + k, a, 0, flat(matrixOf([{ translateX: cx }, { translateY: cy }, ...((fx.transform ?? []) as object[]), { rotate: `${o.rotate}deg` }])), 0, r >= 1 ? side : side * r, r >= 1 ? side / r : side));
+    } else out.push(layer(2, b.marks0 + k, a, 0, flat(matrixOf([{ translateX: cx }, { translateY: cy }, ...((fx.transform ?? []) as object[]), { translateX: -cx }, { translateY: -cy }]))));
   }
   return out;
 }

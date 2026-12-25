@@ -1,7 +1,7 @@
 // Renders a post's media with every edit applied (filters/adjust/crop/text/stickers/overlays/transitions, trim/speed/sound, 105 photo themes).
 import { useAudioPlayer } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { createElement, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '../../components/Icons';
 import { useAudible } from '../../lib/media';
@@ -13,30 +13,38 @@ import { isStream, lineSample, lineSpeed, lineStalled, playAddress, stepOf, with
 import { isLowMemoryDevice } from '../../lib/device';
 import { applyGain, useSlideshowAudio } from '../../lib/slideAudio';
 import { colors } from '../../theme';
-import { DuetLayer, type DuetEdit } from '../duet/DuetLayer';
-import { DEFAULT_THEME_ID, editedTime, segJump, type MediaEdit } from './edit';
-import { EditedFrame } from './EditTools';
-import { activeFx, fxFrame } from './ObjTools';
-import { Theme105Stage } from './themes105/Theme105Stage';
+import { DuetPlayer, type DuetEdit } from '../duet/DuetLayer';
+import type { MediaEdit } from './edit';
+import { Scene, type SceneProps } from '../studio/Scene';
+import { clipsOf, isEdited, lengthOf, photoClips, sceneAt, upgrade } from '../studio/model';
+import { Walker } from '../studio/walker';
 
-type Editable = ComponentProps<typeof EditedFrame>['editable'];
-type VideoProps = { poster?: string | null; uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; editable?: Editable; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void; onDuetMove?: (d: DuetEdit) => void;
-  /** External seek request (source seconds); a new value triggers a seek. */ seekTo?: number | null;
+type VideoProps = { poster?: string | null; uri: string; edit?: MediaEdit; width: number; height: number; onProgress?: (now: number, dur: number) => void; sound?: boolean; active?: boolean; onPaused?: (p: boolean) => void;
+  /** Seek request in seconds of the finished video; a new object triggers a seek. */ seekTo?: { t: number } | null;
+  /** Editor: stands still. */ hold?: boolean;
+  /** Editor: whole frame visible, no tap and seek bar, movable texts, extra views. */ stage?: Pick<SceneProps, 'marks' | 'children' | 'still'>;
+  /** Length of the source file, once known. */ onSource?: (dur: number) => void;
+  /** Other video of a duet. */ other?: ReactNode; otherAspect?: number;
   /** Plays muted without taking audio ownership (thumbnail-size previews). */ silent?: boolean;
   /** Feed playback: network failures show no text and recover automatically. */ feed?: boolean;
-  /** Continue here after the player was reopened (source seconds). */ resumeAt?: number;
+  /** Continue here after the player was reopened (seconds of the finished video). */ resumeAt?: number;
   /** Everything up to `end` has arrived from the start without a gap (native). */ onBuffered?: (end: number, dur: number) => void;
   /** The person jumped forward: part of the video may never have been loaded. */ onSkip?: () => void;
   onBroken?: () => void };
 
-/** Edits that must follow the video clock closely (timed FX/overlays, cuts, speed, synced sound, duet). */
-const isTimed = (e?: MediaEdit | null) => !!(e?.fx?.length || e?.overlays?.some((o) => o.start != null || o.end != null)
-  || e?.segments?.length || e?.trimStart || e?.trimEnd || (e?.speed && e.speed !== 1) || e?.soundUrl || e?.duet);
+/** Edits that must follow the video clock closely (effects, texts, cuts, speed, added sound, duet). */
+const isTimed = (e: MediaEdit) => !!(e.fx?.length || e.overlays?.some((o) => o.start != null || o.end != null || (o.anim && o.anim !== 'none'))
+  || e.segments?.length || e.trimStart || e.trimEnd || (e.speed && e.speed !== 1) || e.soundUrl || e.duet);
 
-const rateAt = (edit: MediaEdit | undefined, t: number) => {
-  const f = activeFx(edit?.fx, t);
-  return Math.min(16, Math.max(0.1, (edit?.speed ?? 1) * (f ? (fxFrame(f.type, (t - f.at) / f.dur).rate ?? 1) : 1)));
-};
+/** Edit + length of the file → clips. Everything after this counts in seconds of the finished video. */
+function useTimeline(edit: MediaEdit | undefined, dur: number) {
+  return useMemo(() => { const e = upgrade(edit, dur); return { e, clips: dur > 0 ? clipsOf(e, dur) : [], plain: !isEdited(e), timed: isTimed(e) }; }, [edit, dur]);
+}
+/** The video with everything on it. An untouched video is shown directly: sharper and lighter than through the 360 x 640 stage. */
+function Frame({ line, t, width, height, still, stage, other, otherAspect, ui, media }: { line: ReturnType<typeof useTimeline>; t: number; width: number; height: number; still?: string | null; stage?: VideoProps['stage']; other?: ReactNode; otherAspect?: number; ui?: ReactNode; media: SceneProps['media'] }) {
+  if (line.plain && !stage) return <View style={{ width, height, overflow: 'hidden', backgroundColor: '#000' }}>{media(0, width, height, 'cover')}{ui}</View>;
+  return <View style={{ width, height }}><Scene edit={line.e} clips={line.clips.length ? line.clips : clipsOf({}, 1)} t={t} width={width} height={height} contain={!!stage} still={still} other={other} otherAspect={otherAspect} media={media} {...stage} />{ui}</View>;
+}
 
 /** Shared sound state: first user gesture on web unlocks sound for every video. */
 let globalSound = Platform.OS !== 'web';
@@ -80,30 +88,38 @@ function Controls({ width, now, dur, paused, onToggle, onSeek, tap }: { width: n
 }
 
 /** Web: native <video> element; a rAF loop enforces trim, speed ramps and feeds time to timed FX/overlays. */
-function WebVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster, feed, resumeAt }: VideoProps) {
+function WebVideo({ uri, edit, width, height, onProgress, sound, active = true, onPaused, seekTo, poster, feed, resumeAt, hold, stage, onSource, other, otherAspect }: VideoProps) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   // Feed: a failed load silently reloads once the connection is good again (the parent shows the spinner).
   useEffect(() => { if (!feed || !failed) return undefined; return whenGood(() => { setFailed(false); setRetry((n) => n + 1); }); }, [feed, failed]);
   const ref = useRef<HTMLVideoElement | null>(null);
-  const [soundOn, setSoundOn] = useSound(sound);
+  const [soundOn] = useSound(sound);
   const [now, setNow] = useState(0);
   const [dur, setDur] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const cfg = useRef({ edit, onProgress });
-  cfg.current = { edit, onProgress };
+  const [stopped, setPaused] = useState(false);
+  const paused = stopped || !!hold;
+  const line = useTimeline(edit, dur);
+  const total = lengthOf(line.clips);
+  useEffect(() => { if (dur > 0) onSource?.(dur); }, [dur]); // eslint-disable-line react-hooks/exhaustive-deps
+  const walk = useRef(new Walker());
+  const cfg = useRef({ line, onProgress, volume: 1 });
+  cfg.current = { line, onProgress, volume: edit?.volume ?? 1 };
   const activeRef = useRef(active);
   activeRef.current = active;
   const feedRef = useRef(feed);
   feedRef.current = feed;
-  useEffect(() => { const v = ref.current; if (v && resumeAt) v.currentTime = resumeAt; }, [retry]); // eslint-disable-line react-hooks/exhaustive-deps
+  const holdRef = useRef(paused);
+  holdRef.current = paused;
+  const begin = useRef(resumeAt ?? 0);
+  useEffect(() => { begin.current = resumeAt ?? 0; }, [retry]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
     if (!active) { v.pause(); v.muted = true; return; }
     v.muted = !!edit?.muted || !soundOn;
     applyGain(v, edit?.volume ?? 1);
-    if (!paused) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
+    if (!paused) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); }); else v.pause();
   }, [edit?.muted, edit?.volume, soundOn, paused, active]);
   useEffect(() => {
     const v = ref.current;
@@ -111,20 +127,26 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
     if (activeRef.current) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
     let raf = 0;
     let last = -1;
+    let gain = -1;
     const loop = () => {
       // Off-screen <video> elements are paused: skip the per-frame work entirely.
       if (!activeRef.current) { raf = requestAnimationFrame(loop); return; }
-      const { edit: e, onProgress: cb } = cfg.current;
+      const { line: L, onProgress: cb, volume } = cfg.current;
       const d = Number.isFinite(v.duration) ? v.duration : 0;
-      if (d > 0) { const j = segJump(e, v.currentTime, d); if (j !== null) v.currentTime = j; }
-      const r = rateAt(e, v.currentTime);
-      if (Math.abs(v.playbackRate - r) > 0.01) v.playbackRate = r;
       setDur((o) => (o === d ? o : d));
-      if (Math.abs(v.currentTime - last) > (isTimed(e) ? 0.03 : 0.25)) {
-        last = v.currentTime;
-        setNow(last);
-        cb?.(last, d);
-        if (feedRef.current) { const b = v.buffered; setPlayHealth(isHealthy(last, b.length ? b.end(b.length - 1) : 0, d)); }
+      if (d > 0 && L.clips.length) {
+        if (begin.current > 0) { v.currentTime = walk.current.seek(L.clips, begin.current); begin.current = 0; }
+        const w = walk.current.step(L.clips, v.currentTime, d);
+        if (w.seek != null) { v.currentTime = w.seek; if (v.paused && !holdRef.current) void v.play().catch(() => undefined); }
+        const c = w.clip!;
+        if (Math.abs(v.playbackRate - c.sp) > 0.01) v.playbackRate = Math.min(16, Math.max(0.1, c.sp));
+        if (c.vol !== gain) { gain = c.vol; applyGain(v, volume * gain); }
+        if (Math.abs(w.t - last) > (L.timed ? 0.015 : 0.25) || w.seek != null) {
+          last = w.t;
+          setNow(last);
+          if (feedRef.current) { const b = v.buffered; setPlayHealth(isHealthy(v.currentTime, b.length ? b.end(b.length - 1) : 0, d)); }
+        }
+        cb?.(w.t, lengthOf(L.clips));
       }
       raf = requestAnimationFrame(loop);
     };
@@ -136,25 +158,18 @@ function WebVideo({ uri, edit, width, height, onProgress, editable, sound, activ
     const v = ref.current; if (!v) return;
     if (v.paused) { setPaused(false); onPaused?.(false); void v.play().catch(() => undefined); } else { v.pause(); setPaused(true); onPaused?.(true); }
   };
-  const seek = (t: number) => { const v = ref.current; if (v) { v.currentTime = t; setNow(t); } };
-  useEffect(() => { if (seekTo != null) seek(seekTo); }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
+  const seek = (t: number) => { const v = ref.current; if (v && line.clips.length) { v.currentTime = walk.current.seek(line.clips, t); setNow(t); } else begin.current = t; };
+  useEffect(() => { if (seekTo) seek(seekTo.t); }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable} ui={<>
-      <Controls width={width} now={now} dur={dur} paused={paused} onToggle={toggle} onSeek={seek} tap={width > 120} />
+    <Frame line={line} t={now} width={width} height={height} still={poster} stage={stage} other={other} otherAspect={otherAspect} ui={stage ? null : <>
+      <Controls width={width} now={now} dur={total} paused={paused} onToggle={toggle} onSeek={seek} tap={width > 120} />
       {failed && !feed && (
         <Pressable onPress={() => { setFailed(false); setRetry((n) => n + 1); }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' }}>
           <Text style={{ color: '#fff', fontWeight: '800' }}>This video can't be played</Text>
           <Text style={{ color: '#FFA500', fontWeight: '800', marginTop: 6 }}>Tap to retry</Text>
         </Pressable>
       )}
-      {false && !edit?.muted && width > 120 && (
-        <Pressable testID="video-sound" accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
-          <Icon name={soundOn ? 'volume' : 'mute'} size={16} />
-        </Pressable>
-      )}
-    </>}>
-      {createElement('video', { ref, src: uri, key: `${uri}#${retry}`, crossOrigin: /^https?:/.test(uri) ? 'anonymous' : undefined, autoPlay: true, muted: true, loop: true, playsInline: true, preload: 'auto', poster: poster ?? undefined, onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width, height, objectFit: 'cover', background: '#000', display: 'block' } })}
-    </EditedFrame>
+    </>} media={(_i, w, h, fit) => createElement('video', { ref, src: uri, key: `${uri}#${retry}`, crossOrigin: /^https?:/.test(uri) ? 'anonymous' : undefined, autoPlay: !hold, muted: true, loop: true, playsInline: true, preload: 'auto', poster: poster ?? undefined, onError: () => setFailed(true), onPlaying: () => setFailed(false), style: { width: w, height: h, objectFit: fit, background: fit === 'cover' ? '#000' : 'transparent', display: 'block' } })} />
   );
 }
 
@@ -176,8 +191,8 @@ function SoundVideo(props: VideoProps & { soundUrl: string }) {
     if (userPaused.current) { if (audio.playing) audio.pause(); return; }
     const ad = audio.duration || 0;
     // Sound is cut at the recorded length (or its own end); never loops on its own — after that it stays silent.
-    const end = Math.min(edit?.soundDuration || Infinity, ad > 0 ? ad : Infinity);
-    const target = editedTime(edit, now, dur) / Math.max(0.1, edit?.speed ?? 1);
+    const end = Math.min(edit?.soundDuration ? (edit.soundStart ?? 0) + edit.soundDuration : Infinity, ad > 0 ? ad : Infinity);
+    const target = now + (edit?.soundStart ?? 0);
     const jumped = last.current >= 0 && (now < last.current - 0.3 || now - last.current > 0.6);
     const paused = now === last.current;
     last.current = now;
@@ -185,8 +200,7 @@ function SoundVideo(props: VideoProps & { soundUrl: string }) {
     if (jumped || Math.abs(audio.currentTime - target) > 0.8) void audio.seekTo(target);
     if (!audio.playing) audio.play();
   };
-  const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
-  return <Impl {...props} edit={{ ...edit, muted: true }} onProgress={sync} onPaused={onPaused} />;
+  return <Base {...props} edit={{ ...edit, muted: true }} onProgress={sync} onPaused={onPaused} />;
 }
 
 /** Editor-added sound: original video audio stays (own mute/volume), the added file loops on the video clock. */
@@ -195,8 +209,9 @@ function MixVideo(props: VideoProps & { soundUrl: string }) {
   const [soundOn] = useSound(props.sound);
   const [userPaused, setUserPaused] = useState(false);
   const [stalled, setStalled] = useState(false);
-  const run = props.active !== false && !userPaused && !stalled;
-  const audio = useSlideshowAudio(soundUrl, run, !soundOn, edit?.soundVolume ?? 1, !edit?.soundDuration);
+  const run = props.active !== false && !props.hold && !userPaused && !stalled;
+  const [quiet, setQuiet] = useState(1); // fade-out at the end
+  const audio = useSlideshowAudio(soundUrl, run, !soundOn, (edit?.soundVolume ?? 1) * quiet, edit?.soundLoop !== false && !edit?.soundDuration);
   const last = useRef({ t: -1, at: 0 });
   const sync = (now: number, dur: number) => {
     onProgress?.(now, dur);
@@ -208,36 +223,42 @@ function MixVideo(props: VideoProps & { soundUrl: string }) {
     if (stall !== stalled) setStalled(stall);
     if (!moved || !dur) return;
     // One master clock = the video: the added sound follows the edited timeline and is corrected on drift.
-    const target = editedTime(edit, now, dur) / Math.max(0.1, edit?.speed ?? 1);
+    const fade = edit?.soundFade ?? 0;
+    const q = fade > 0 ? Math.max(0, Math.min(1, Math.round(((dur - now) / fade) * 10) / 10)) : 1;
+    if (q !== quiet) setQuiet(q);
+    const len = audio.length();
+    const raw = now + (edit?.soundStart ?? 0);
+    const target = len > 0 && edit?.soundLoop !== false ? raw % len : raw;
     const cur = audio.time();
     // expo-audio reports time coarsely; tight thresholds caused audible re-seeks. Only correct real jumps.
-    if (cur >= 0 && Math.abs(cur - target) > 0.8) audio.seek(target);
+    if (cur >= 0 && Math.abs(cur - target) > 0.8 && !(len > 0 && Math.abs(Math.abs(cur - target) - len) < 0.8)) audio.seek(target);
   };
-  const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
-  return <Impl {...props} onProgress={sync} onPaused={(pz) => { setUserPaused(pz); props.onPaused?.(pz); }} />;
+  return <Base {...props} onProgress={sync} onPaused={(pz) => { setUserPaused(pz); props.onPaused?.(pz); }} />;
 }
 
-/** Duet: recorded video (muted) + original video overlay that carries the only audio, both on one clock. */
+/** Duet: my video and the original on one clock. The original carries the sound; my own is there when the microphone was on. */
 function DuetVideo(props: VideoProps & { duet: DuetEdit }) {
-  const { duet, edit, onProgress, width, height, onDuetMove, active = true } = props;
+  const { duet, onProgress, active = true } = props;
   const [t, setT] = useState(0);
+  const [aspect, setAspect] = useState(9 / 16);
   const [userPaused, setUserPaused] = useState(false);
-  const sync = (now: number, dur: number) => { onProgress?.(now, dur); setT(now); };
+  const sync = (now: number, dur: number) => { onProgress?.(now, dur); setT((o) => (Math.abs(o - now) < 0.1 ? o : now)); };
   const Impl = Platform.OS === 'web' ? WebVideo : NativeVideo;
   return (
-    <View style={{ width, height }}>
-      <Impl {...props} edit={{ ...edit, muted: true }} onProgress={sync} onPaused={(pz) => { setUserPaused(pz); props.onPaused?.(pz); }} />
-      <DuetLayer url={duet.url} layout={duet} cw={width} ch={height} time={t} playing={active && !userPaused} muted={props.silent}
-        onChange={onDuetMove ? (l) => onDuetMove({ ...duet, ...l }) : undefined} />
-    </View>
+    <Impl {...props} onProgress={sync} onPaused={(pz) => { setUserPaused(pz); props.onPaused?.(pz); }} otherAspect={aspect}
+      other={<DuetPlayer url={duet.url} time={t} playing={active && !props.hold && !userPaused} volume={props.silent ? 0 : duet.vol ?? 1} onMeta={(_d, a) => setAspect(a)} />} />
   );
 }
 
-function VideoImpl(p: VideoProps) {
+/** The picture without added sound. */
+function Base(p: VideoProps) {
   if (p.edit?.duet) return <DuetVideo {...p} duet={p.edit.duet} />;
+  return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
+}
+function VideoImpl(p: VideoProps) {
   if (p.edit?.soundUrl && p.edit.mix && !p.silent) return <MixVideo {...p} soundUrl={p.edit.soundUrl} />;
   if (p.edit?.soundUrl && !p.silent) return <SoundVideo {...p} soundUrl={p.edit.soundUrl} />;
-  return Platform.OS === 'web' ? <WebVideo {...p} /> : <NativeVideo {...p} />;
+  return <Base {...p} />;
 }
 
 /** One line per event in the phone's log (adb logcat): what was opened in which quality, stalls, what is complete offline. */
@@ -255,7 +276,7 @@ const STALL_MS = 4000;
 export function EditedVideo(props: VideoProps) {
   const want = (props.active ?? true) && !props.silent;
   const audible = useAudible(want);
-  const feed = props.width > 120 && !props.editable && !props.silent;
+  const feed = props.width > 120 && !props.stage && !props.silent;
   const saver = useEffectiveDataSaver();
   const native = Platform.OS === 'android' && isStream(props.uri);
   const low = native ? null : lowQuality(props.uri) ?? props.edit?.lowUrl ?? null;
@@ -318,7 +339,7 @@ export function EditedVideo(props: VideoProps) {
   }, [waiting]);
 
   // "Complete on this phone": it was loaded or played from the first second to the end with nothing skipped.
-  const plain = !props.edit?.segments?.length && !props.edit?.trimStart && !props.edit?.trimEnd;
+  const plain = !props.edit?.segments?.length && !props.edit?.trimStart && !props.edit?.trimEnd && !props.edit?.duet;
   const complete = () => { if (feed && isCacheable(uri) && !savedAddress(props.uri)) { note('complete', uri); markSaved(props.uri, uri); } };
   const onProgress = (now: number, dur: number) => {
     const before = last.current.t;
@@ -369,12 +390,18 @@ const AHEAD = isLowMemoryDevice ? 12 : 20;
 const AHEAD_IDLE = 5;
 const buffer = (ahead: number, start: number) => ({ preferredForwardBufferDuration: ahead, minBufferForPlayback: start, waitsToMinimizeStalling: true });
 
-function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, active = true, onPaused, seekTo, poster, feed, resumeAt, onBuffered, onSkip, onBroken }: VideoProps) {
+function NativeVideo({ uri, edit, width, height, onProgress, sound, active = true, onPaused, seekTo, poster, feed, resumeAt, onBuffered, onSkip, onBroken, hold, stage, onSource, other, otherAspect }: VideoProps) {
   const [shown, setShown] = useState(false);
-  const [soundOn, setSoundOn] = useSound(sound ?? true);
+  const [soundOn] = useSound(sound ?? true);
   const [now, setNow] = useState(0);
   const [dur, setDur] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [stopped, setPaused] = useState(false);
+  const paused = stopped || !!hold;
+  const line = useTimeline(edit, dur);
+  const total = lengthOf(line.clips);
+  useEffect(() => { if (dur > 0) onSource?.(dur); }, [dur]); // eslint-disable-line react-hooks/exhaustive-deps
+  const walk = useRef(new Walker());
+  const begin = useRef(resumeAt ?? 0);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
   const activeRef = useRef(active);
@@ -383,8 +410,8 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
   const player = useVideoPlayer(playerSource(uri), (p) => {
     p.loop = true; p.muted = !active; p.volume = 1;
     try { p.bufferOptions = buffer(active ? AHEAD : AHEAD_IDLE, 1); } catch { /* unsupported */ }
-    if (resumeAt) { try { p.currentTime = resumeAt; } catch { /* starts at 0 */ } }
-    if (active) p.play();
+    if (resumeAt && line.plain) { try { p.currentTime = resumeAt; begin.current = 0; } catch { /* starts at 0 */ } }
+    if (active && !hold) p.play();
   });
   const started = useRef(false);
   // The first picture comes after 1 s of video. Once it runs, a pause for loading ends only with 2.5 s in hand: one short wait
@@ -393,17 +420,19 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
     try { player.bufferOptions = buffer(active ? AHEAD : AHEAD_IDLE, started.current ? 2.5 : 1); } catch { /* unsupported */ }
     if (active && feed) setPlayHealth(false);
   }, [player, active, feed]);
-  const cfg = useRef({ edit, onProgress, onBuffered, onBroken });
-  cfg.current = { edit, onProgress, onBuffered, onBroken };
+  const cfg = useRef({ line, onProgress, onBuffered, onBroken, volume: 1 });
+  cfg.current = { line, onProgress, onBuffered, onBroken, volume: edit?.volume ?? 1 };
   const speed = useRef({ b: -1, at: 0 });
   useEffect(() => { player.muted = !active || !!edit?.muted || !soundOn; player.volume = Math.max(0, Math.min(1, edit?.volume ?? 1)); if (!active) player.pause(); }, [player, edit?.muted, edit?.volume, soundOn, active]);
   // Off-screen players do no work; plain videos tick at 4/s, videos with timed edits keep 10/s for sync.
-  const timed = isTimed(edit);
+  const timed = line.timed;
+  useEffect(() => { try { if (hold) player.pause(); else if (active && !stopped) player.play(); } catch { /* released */ } }, [player, hold]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!active) return undefined;
+    let gain = -1;
     const t = setInterval(() => {
       try {
-        const { edit: e, onProgress: cb, onBuffered: got, onBroken: broken } = cfg.current;
+        const { line: L, onProgress: cb, onBuffered: got, onBroken: broken, volume } = cfg.current;
         const d = player.duration || 0;
         const cur = player.currentTime || 0;
         if (player.status === 'error') broken?.();
@@ -417,35 +446,32 @@ function NativeVideo({ uri, edit, width, height, onProgress, editable, sound, ac
           if (b >= d - 0.4 || b - cur > AHEAD - 5 || b < speed.current.b || speed.current.b < 0) speed.current = { b, at: ms };
           else if (ms - speed.current.at > 2000) { const n = (b - speed.current.b) / ((ms - speed.current.at) / 1000); if (n > 0) lineSample(uri, n); speed.current = { b, at: ms }; }
         }
-        if (d > 0) {
-          const j = segJump(e, cur, d);
-          if (j !== null) player.currentTime = j;
-          const r = rateAt(e, cur);
-          if (Number.isFinite(r) && r > 0 && Math.abs(player.playbackRate - r) > 0.01) player.playbackRate = r;
-        }
-        if (!player.playing && !pausedRef.current && activeRef.current && player.status === 'readyToPlay') player.play();
-        setNow((o) => (Math.abs(o - cur) < (timed ? 0.08 : 0.2) ? o : cur));
         setDur((o) => (o === d ? o : d));
-        cb?.(cur, d);
+        if (!player.playing && !pausedRef.current && activeRef.current && player.status === 'readyToPlay') player.play();
+        if (d > 0 && L.clips.length) {
+          if (begin.current > 0) { player.currentTime = walk.current.seek(L.clips, begin.current); begin.current = 0; }
+          const w = walk.current.step(L.clips, cur, d);
+          if (w.seek != null) player.currentTime = w.seek;
+          const c = w.clip!;
+          if (Math.abs(player.playbackRate - c.sp) > 0.01) player.playbackRate = Math.min(16, Math.max(0.1, c.sp));
+          if (c.vol !== gain) { gain = c.vol; player.volume = Math.max(0, Math.min(1, volume * gain)); }
+          setNow((o) => (Math.abs(o - w.t) < (L.timed ? 0.015 : 0.2) ? o : w.t));
+          cb?.(w.t, lengthOf(L.clips));
+        } else cb?.(cur, d);
       } catch { /* player released or not ready */ }
-    }, timed ? 100 : 250);
+    }, timed ? 40 : 250);
     return () => clearInterval(t);
   }, [player, active, timed]);
   const toggle = () => { if (pausedRef.current) { player.play(); setPaused(false); onPaused?.(false); } else { player.pause(); setPaused(true); onPaused?.(true); } };
-  const seek = (t: number) => { if (t > now + 1) onSkip?.(); try { player.currentTime = t; } catch { /* released */ } setNow(t); };
-  useEffect(() => { if (seekTo != null) seek(seekTo); }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
+  const seek = (t: number) => { if (t > now + 1) onSkip?.(); try { if (line.clips.length) player.currentTime = walk.current.seek(line.clips, t); else begin.current = t; } catch { /* released */ } setNow(t); };
+  useEffect(() => { if (seekTo) seek(seekTo.t); }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <EditedFrame edit={edit} width={width} height={height} time={now} editable={editable} ui={<>
-      <Controls width={width} now={now} dur={dur} paused={paused} onToggle={toggle} onSeek={seek} tap={width > 120} />
-      {false && !edit?.muted && width > 120 && (
-        <Pressable accessibilityLabel={soundOn ? 'Mute' : 'Unmute'} onPress={() => setSoundOn(!soundOn)} style={s.sound}>
-          <Icon name={soundOn ? 'volume' : 'mute'} size={16} />
-        </Pressable>
-      )}
-    </>}>
-      <VideoView player={player} style={{ width, height }} contentFit="cover" nativeControls={false} surfaceType="textureView" onFirstFrameRender={() => setShown(true)} />
-      {!shown && poster ? <ExpoImage source={{ uri: poster }} style={[StyleSheet.absoluteFill, { width, height }]} contentFit="cover" cachePolicy="memory-disk" transition={0} /> : null}
-    </EditedFrame>
+    <Frame line={line} t={now} width={width} height={height} still={poster} stage={stage} other={other} otherAspect={otherAspect}
+      ui={stage ? null : <Controls width={width} now={now} dur={total} paused={paused} onToggle={toggle} onSeek={seek} tap={width > 120} />}
+      media={(_i, w, h, fit) => (<>
+        <VideoView player={player} style={{ width: w, height: h }} contentFit={fit} nativeControls={false} surfaceType="textureView" onFirstFrameRender={() => setShown(true)} />
+        {!shown && poster ? <ExpoImage source={{ uri: poster }} style={[StyleSheet.absoluteFill, { width: w, height: h }]} contentFit={fit} cachePolicy="memory-disk" transition={0} /> : null}
+      </>)} />
   );
 }
 
@@ -474,11 +500,11 @@ function NativePreload({ uri }: { uri: string }) {
   return null;
 }
 
-export function PostMedia({ kind, sources, edit, width, height, active = true, poster, onProgress }: {
-  kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean; poster?: string | null; onProgress?: (now: number, dur: number) => void;
-}) {
-  if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} active={active} poster={poster} onProgress={onProgress} />;
-  return <PhotoSlideshow sources={sources} edit={edit} width={width} height={height} active={active} />;
+export function PostMedia({ kind, sources, edit, width, height, active = true, poster, ...more }: {
+  kind: 'photos' | 'video'; sources: string[]; edit?: MediaEdit; width: number; height: number; active?: boolean; poster?: string | null;
+} & Pick<VideoProps, 'onProgress' | 'onSource' | 'seekTo' | 'hold' | 'stage' | 'sound' | 'silent'>) {
+  if (kind === 'video') return <EditedVideo uri={sources[0]} edit={edit} width={width} height={height} active={active} poster={poster} {...more} />;
+  return <PhotoSlideshow sources={sources} edit={edit} width={width} height={height} active={active} {...more} />;
 }
 
 /** Photo post: every photo through the chosen theme with its soundtrack on one shared timeline
@@ -500,17 +526,28 @@ function useProgressivePhotos(sources: string[], thumbs?: string[]): { list: str
   return hasThumbs ? { list: thumbs!, loading: false } : { list: sources, loading: true };
 }
 
-function PhotoSlideshow({ sources: full, edit, width, height, active }: { sources: string[]; edit?: MediaEdit; width: number; height: number; active: boolean }) {
+/** Pictures for Scene; a negative number asks for the blurred background. */
+export const photoLayer = (sources: string[]): SceneProps['media'] => (i, w, h, fit) => {
+  const uri = sources[i < 0 ? -1 - i : i];
+  return uri ? <Image source={{ uri }} style={{ width: w, height: h }} resizeMode={fit} fadeDuration={0} blurRadius={i < 0 && Platform.OS !== 'web' ? 14 : 0} /> : null;
+};
+
+function PhotoSlideshow({ sources: full, edit, width, height, active, onProgress, seekTo, hold, stage, silent }: { sources: string[]; edit?: MediaEdit; width: number; height: number; active: boolean } & Pick<VideoProps, 'onProgress' | 'seekTo' | 'hold' | 'stage' | 'silent'>) {
   const { list: sources, loading } = useProgressivePhotos(full, edit?.thumbs);
   const url = edit?.soundUrl && /^https?:/.test(edit.soundUrl) ? edit.soundUrl : null;
-  const audible = useAudible(!!url && active);
-  const [soundOn, setSoundOn] = useSound();
-  const [paused, setPaused] = useState(false);
+  const audible = useAudible(!!url && active && !silent);
+  const [soundOn] = useSound();
+  const [stopped, setPaused] = useState(false);
+  const paused = stopped || !!hold;
   const run = active && !paused;
-  const audio = useSlideshowAudio(url, audible && !paused, !soundOn || !!edit?.muted, edit?.soundVolume ?? 1, false);
-  const dur = Math.max(0.3, edit?.seconds ?? 2) * Math.max(1, sources.length);
+  const audio = useSlideshowAudio(url, audible && !paused, !soundOn || !!edit?.muted, edit?.soundVolume ?? 1, edit?.v === 2 && edit.soundLoop !== false);
+  const e = useMemo(() => upgrade(edit, 0), [edit]);
+  const clips = useMemo(() => photoClips(e, full.length), [e, full.length]);
+  const dur = lengthOf(clips);
+  const from = e.soundStart ?? 0;
   const clock = useRef(0);
   const [now, setNow] = useState(0);
+  const report = useRef(onProgress); report.current = onProgress;
   const runRef = useRef(run);
   runRef.current = run;
   useEffect(() => {
@@ -522,34 +559,35 @@ function PhotoSlideshow({ sources: full, edit, width, height, active }: { source
         // The SOUND is the master clock: photos follow it; the audio is never seeked during playback
         // (periodic drift seeks were what chopped the music at photo changes). Only at the end of the
         // last photo does the sound restart with photo 1 (one seek per loop).
-        const at = audio.time();
+        const at = audio.time() - from;
         if (at >= 0 && at < dur && Math.abs(at - next) > 0.15 && Math.abs(at - next) < 2) next = at;
-        if (next >= dur) { audio.seek(0); next %= dur; }
-        clock.current = next; setNow(next);
+        if (next >= dur) { audio.seek(from); next %= dur; }
+        clock.current = next; setNow(next); report.current?.(next, dur);
       }
       prev = n;
-    }, 50);
+    }, 33);
     return () => clearInterval(t);
-  }, [dur]);
+  }, [dur, from]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The sound begins at the chosen second.
+  useEffect(() => { if (from > 0 && audible) audio.seek(from + clock.current); }, [from, audible]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!active) setPaused(false); }, [active]);
-  const seek = (t: number) => { clock.current = t; setNow(t); audio.seek(t); };
-  const w = Math.max(width, (height * 720) / 1280);
+  const seek = (t: number) => { clock.current = t; setNow(t); audio.seek(from + t); };
+  useEffect(() => { if (seekTo) seek(seekTo.t); }, [seekTo]); // eslint-disable-line react-hooks/exhaustive-deps
   const big = width > 120;
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    (window as unknown as { __slideshow?: unknown }).__slideshow = active ? { t: clock.current, dur, paused, slide: Math.floor(clock.current / Math.max(0.3, edit?.seconds ?? 2)) } : (window as unknown as { __slideshow?: unknown }).__slideshow;
+    (window as unknown as { __slideshow?: unknown }).__slideshow = active ? { t: clock.current, dur, paused, slide: sceneAt(e, clips, clock.current, true).shots.slice(-1)[0]?.i ?? 0 } : (window as unknown as { __slideshow?: unknown }).__slideshow;
   }
   return (
-    <EditedFrame edit={edit} width={width} height={height} ui={big ? (<>
-      <Controls width={width} now={now} dur={dur} paused={paused} onToggle={() => setPaused((p) => !p)} onSeek={seek} tap />
-    </>) : undefined}>
-      <Theme105Stage sources={sources} themeId={edit?.themeId ?? DEFAULT_THEME_ID} seconds={edit?.seconds ?? 2} width={w} playing={run} clock={clock} />
+    <View style={{ width, height }}>
+      <Scene edit={e} clips={clips} t={now} photos width={width} height={height} contain={!!stage} media={photoLayer(sources)} {...stage} />
+      {big && !stage && <Controls width={width} now={now} dur={dur} paused={paused} onToggle={() => setPaused((p) => !p)} onSeek={seek} tap />}
       {loading && (
         <View testID="photo-loading" pointerEvents="none" style={[StyleSheet.absoluteFill, s.photoWait]}>
           <ActivityIndicator color="#FFA500" />
           <Text style={s.photoWaitT}>Loading photo…</Text>
         </View>
       )}
-    </EditedFrame>
+    </View>
   );
 }
 

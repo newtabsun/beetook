@@ -1,0 +1,47 @@
+# Test build of the app that makes real videos on the emulator with the code used for posting, then opens the editor.
+name: Studio check
+on:
+  push:
+    branches: [live-improvements]
+    paths: ['modules/media-compress/app-check.sh', '.github/workflows/studio-check.yml']
+env:
+  EXPO_PUBLIC_STUDIO_TEST: '1'
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - id: apk
+        uses: actions/cache@v4
+        with:
+          path: phone.apk
+          key: studio-${{ hashFiles('src/**', 'modules/**', 'App.tsx', 'index.ts', 'package.json', 'app.json') }}
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: corepack enable && pnpm install --no-frozen-lockfile
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: npx expo prebuild --platform android --no-install
+        env: { CI: '1' }
+      - name: Build for the emulator
+        if: steps.apk.outputs.cache-hit != 'true'
+        working-directory: android
+        run: ./gradlew :app:assembleRelease --no-daemon -PreactNativeArchitectures=x86_64 && cp app/build/outputs/apk/release/app-release.apk ../phone.apk
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          ram-size: 4096M
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash modules/media-compress/app-check.sh phone.apk

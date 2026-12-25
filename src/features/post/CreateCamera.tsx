@@ -10,6 +10,9 @@ import * as DocumentPicker from 'expo-document-picker';
 import { uploadAudio } from '../../lib/api';
 import type { PickedSound } from '../sound/SoundScreen';
 import { DEFAULT_DUET_LAYOUT, DuetLayer, type DuetLayout, type DuetSource } from '../duet/DuetLayer';
+import { DuetIcon, REACT_AT } from './duetIcon';
+import { canJoin, joinClips } from '../studio/clips';
+import { DUET_MODES, duetBoxes, FH, FW, type Box, type DuetMode } from '../studio/model';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../../components/Icons';
@@ -45,15 +48,19 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   duet?: DuetSource | null; onClearDuet?: () => void;
 }) {
   const [duetLayout, setDuetLayout] = useState<DuetLayout>(DEFAULT_DUET_LAYOUT);
+  const [duetMode, setDuetMode] = useState<DuetMode>('side');
+  const [micOn, setMicOn] = useState(false);
+  const [join, setJoin] = useState<number | null>(null);
   const [duetDur, setDuetDur] = useState(0);
   const [area, setArea] = useState({ w: 0, h: 0 });
   const [fileSound, setFileSound] = useState<PickedSound | null>(null);
   const [audioBusy, setAudioBusy] = useState(false);
   const sound = routeSound ?? fileSound;
-  const silentMic = !!sound || !!duet;
-  const music = useAudioPlayer(sound?.url ?? null);
+  const silentMic = !!sound || (!!duet && !micOn);
+  const track = sound?.url ?? duet?.music?.url ?? null;
+  const music = useAudioPlayer(track);
   const musicSt = useAudioPlayerStatus(music);
-  const musicReady = !sound || !!musicSt?.isLoaded;
+  const musicReady = !track || !!musicSt?.isLoaded;
   const pickAudio = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
     const a = r.canceled ? null : r.assets?.[0];
@@ -91,7 +98,8 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
 
   const edit = (extra?: MediaEdit): MediaEdit | undefined => {
     const e = { ...(sound && !duet ? { ...(sound.id ? { soundId: sound.id } : { mix: true, muted: true }), soundUrl: sound.url, soundTitle: sound.title } : {}),
-      ...(duet ? { duet: { ...duet, ...duetLayout }, ...(duet.soundId ? { soundId: duet.soundId } : {}) } : {}), ...extra };
+      ...(duet ? { v: 2 as const, muted: !micOn, duet: { postId: duet.postId, url: duet.url, username: duet.username, soundId: duet.soundId, ...(duetMode === 'react' ? REACT_AT : duetLayout), mode: duetMode, vol: duet.music && !duet.music.mix ? 0 : 1 },
+        ...(duet.music ? { soundUrl: duet.music.url, soundTitle: duet.music.title, soundVolume: duet.music.vol ?? 1, mix: true } : {}), ...(duet.soundId ? { soundId: duet.soundId } : {}) } : {}), ...extra };
     return Object.keys(e).length ? e : undefined;
   };
   const countdown = async () => {
@@ -118,7 +126,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   };
   const begin = () => {
     phase.current = 'rec';
-    if (sound) { music.pause(); void music.seekTo(0).then(() => { if (phase.current === 'rec') music.play(); }); }
+    if (track) { music.pause(); void music.seekTo(0).then(() => { if (phase.current === 'rec') music.play(); }); }
     startedAt.current = Date.now();
     setRecording(true); setSecs(0);
     tick.current = setInterval(() => {
@@ -135,7 +143,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     const p = gpu.current.record(silentMic, Math.ceil(maxSecs()));
     begin();
     const uri = await p;
-    onMedia({ kind: 'video', sources: [uri], edit: edit(silentMic ? { soundDuration: recLen() } : undefined) });
+    onMedia({ kind: 'video', sources: [uri], edit: edit(sound ? { soundDuration: recLen() } : undefined) });
   };
 
   const startRec = async (hold: boolean) => {
@@ -143,8 +151,8 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     phase.current = 'starting';
     stopWanted.current = false;
     try {
-      for (let i = 0; i < 50 && sound && !music.isLoaded; i++) await sleep(100);
-      if (sound && !music.isLoaded) throw new Error("Audio isn't ready yet — tap Retry or pick it again.");
+      for (let i = 0; i < 50 && track && !music.isLoaded; i++) await sleep(100);
+      if (track && !music.isLoaded) throw new Error("Audio isn't ready yet — tap Retry or pick it again.");
       if (!hold) await countdown();
       await record();
     } catch (e) {
@@ -162,6 +170,15 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: MAX_THEME_PHOTOS, quality: 1 });
     if (r.canceled || !r.assets.length) return;
     const vid = r.assets.find((a) => a.type === 'video');
+    if (vid && r.assets.length > 1 && canJoin) {
+      setJoin(0);
+      try {
+        const j = await joinClips(r.assets.map((a) => ({ uri: a.uri, photo: a.type !== 'video' })), (n) => setJoin(Math.round(n)));
+        onMedia({ kind: 'video', sources: [j.uri], edit: { ...edit(), ...j.edit } });
+      } catch (e) { notify('Could not put the clips together', friendlyError(e)); } finally { setJoin(null); }
+      return;
+    }
+    if (vid && r.assets.length > 1) notify('Only the first video was used');
     if (vid) { onMedia({ kind: 'video', sources: [vid.uri], edit: edit() }); return; }
     if (r.assets.length > MAX_THEME_PHOTOS) notify(`Only the first ${MAX_THEME_PHOTOS} photos were used`);
     onMedia({ kind: 'photos', sources: r.assets.slice(0, MAX_THEME_PHOTOS).map((a) => a.uri), edit: edit() });
@@ -174,6 +191,14 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
     onMedia({ kind: 'photos', sources: r.assets.slice(0, MAX_THEME_PHOTOS).map((a) => a.uri), edit: edit({ themeId: themeFor(t.cats), seconds: 2 }) });
   };
 
+  // A duet is framed in 9:16 exactly like the finished video; without a duet the camera fills the screen.
+  const k = Math.min(area.w / FW, area.h / FH);
+  const place = (b: Box) => ({ left: area.w / 2 + (b.x - b.w / 2) * k, top: area.h / 2 + (b.y - b.h / 2) * k, width: b.w * k, height: b.h * k, radius: b.r * k });
+  const boxes = duet && area.w ? duetBoxes({ ...duet, ...(duetMode === 'react' ? REACT_AT : duetLayout), mode: duetMode }) : null;
+  const mine = boxes ? place(boxes.me) : null;
+  const theirs = boxes ? place(boxes.other) : null;
+  const frame = place({ x: 0, y: 0, w: FW, h: FH, r: 0 });
+
   const Side = ({ icon, label, on, onPress, onLongPress }: { icon: IconName; label: string; on?: boolean; onPress: () => void; onLongPress?: () => void }) => (
     <Pressable accessibilityLabel={label} onPress={onPress} onLongPress={onLongPress} style={s.side} disabled={recording && label !== 'Flash'}>
       <View style={[s.sideIc, on && { backgroundColor: colors.primary }]}><Icon name={icon} size={20} color={on ? '#000' : '#fff'} /></View>
@@ -182,9 +207,10 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
   );
 
   return (
-    <View style={s.root}>
+    <View style={s.root} onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+      {duet && duetMode === 'react' && theirs && <DuetLayer url={duet.url} layout={duetLayout} rect={theirs} cw={area.w} ch={area.h} time={recording ? secs : 0} playing={recording} volume={duet.music && !duet.music.mix ? 0 : 1} onDuration={setDuetDur} />}
       {perm?.granted ? (
-<View nativeID="create-camera" style={StyleSheet.absoluteFill}>
+<View nativeID="create-camera" style={mine ? { position: 'absolute', left: mine.left, top: mine.top, width: mine.width, height: mine.height, borderRadius: mine.radius, overflow: 'hidden' } : StyleSheet.absoluteFill}>
           <BeautyCamera ref={gpu} style={StyleSheet.absoluteFill} facing={facing} torch={flash === 'on'} levels={levels} />
         </View>
       ) : (
@@ -195,12 +221,14 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
           <Text style={s.permS}>You can still Upload, Go Live or use a Theme below.</Text>
         </View>
       )}
-      {duet && (
-        <View pointerEvents="box-none" style={StyleSheet.absoluteFill} onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-          {area.w > 0 && <DuetLayer url={duet.url} layout={duetLayout} cw={area.w} ch={area.h} time={recording ? secs : 0} playing={recording}
-            onChange={recording ? undefined : setDuetLayout} onDuration={setDuetDur} />}
+      {duet && duetMode !== 'react' && theirs && (
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: frame.left, top: frame.top, width: frame.width, height: frame.height }}>
+          <DuetLayer url={duet.url} layout={duetLayout} cw={frame.width} ch={frame.height} time={recording ? secs : 0} playing={recording} volume={duet.music && !duet.music.mix ? 0 : 1}
+            rect={duetMode === 'pip' ? undefined : { ...theirs, left: theirs.left - frame.left, top: theirs.top - frame.top }}
+            onChange={recording || duetMode !== 'pip' ? undefined : setDuetLayout} onDuration={setDuetDur} />
         </View>
       )}
+      {join != null && <View style={s.join}><Text style={s.permT}>Putting your clips together · {join}%</Text></View>}
       <View pointerEvents="none" style={s.scrimTop} />
       <View pointerEvents="none" style={s.scrimBottom} />
 
@@ -224,6 +252,7 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
         <Side icon={flash === 'off' ? 'flashOff' : 'flash'} label={flash === 'auto' ? 'Auto' : flash === 'on' ? 'Flash on' : 'Flash off'} on={flash !== 'off'} onPress={() => setFlash((v) => (v === 'off' ? 'on' : v === 'on' ? 'auto' : 'off'))} />
         <Side icon="clock" label={timer ? `${timer}s` : 'Timer'} on={!!timer} onPress={() => setTimer((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))} />
         <Side icon="sparkles" label="Beauty" on={panel === 'filters'} onPress={() => setPanel((p) => (p === 'filters' ? 'none' : 'filters'))} />
+        {duet && <Side icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mic on' : 'Mic off'} on={micOn} onPress={() => { if (!micOn) notify('Use headphones', 'So the other video is not recorded twice'); setMicOn((v) => !v); }} />}
         {!duet && <Side icon="music" label={audioBusy ? 'Uploading' : sound ? (musicReady ? 'Audio ✓' : 'Loading') : 'Audio'} on={!!sound} onPress={() => (audioBusy ? undefined : void pickAudio())} />}
       </View>
 
@@ -242,6 +271,15 @@ export function CreateCamera({ onMedia, onLive, onClose, sound: routeSound, onCl
                 </Pressable>
               ))}
             </ScrollView>
+          </View>
+        )}
+        {!recording && duet && (
+          <View style={s.modes}>
+            {DUET_MODES.map((m) => (
+              <Pressable key={m.id} accessibilityLabel={m.name} testID={`duet-${m.id}`} onPress={() => setDuetMode(m.id)} style={[s.lay, duetMode === m.id && s.layOn]}>
+                <DuetIcon mode={m.id} on={duetMode === m.id} /><Text style={[s.layT, duetMode === m.id && { color: '#000' }]}>{m.name}</Text>
+              </Pressable>
+            ))}
           </View>
         )}
         {!recording && !duet && (
@@ -312,6 +350,10 @@ const s = StyleSheet.create({
   themeImg: { width: 84, height: 120, borderRadius: 10, borderWidth: 2, borderColor: colors.primary },
   themeT: { color: '#fff', fontSize: 12, fontWeight: '800', ...shadow },
   modes: { flexDirection: 'row', justifyContent: 'center', gap: 10, paddingVertical: 4 },
+  lay: { alignItems: 'center', gap: 3, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.45)', minWidth: 62 },
+  layOn: { backgroundColor: colors.primary },
+  layT: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  join: { ...StyleSheet.absoluteFill, zIndex: 60, backgroundColor: 'rgba(0,0,0,0.75)', alignItems: 'center', justifyContent: 'center', padding: 30 },
   modeBtn: { minHeight: 44, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
   mode: { color: 'rgba(255,255,255,0.6)', fontWeight: '800', ...shadow },
   modeOn: { color: '#fff', textDecorationLine: 'underline' },

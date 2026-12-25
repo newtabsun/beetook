@@ -29,6 +29,9 @@ export const transOf = (id?: string): Trans | undefined => (id ? TRANSITIONS.fin
 /** t = seconds since the effect began, len = its length, beat = seconds between two beats of the music. */
 type Run = (t: number, len: number, beat: number, W: number, H: number) => Fx & { bars?: number };
 export interface Effect { id: string; name: string; icon: string; run: Run }
+/** These hit on the beat of the music, so their clock is the video's clock, not the moment they were put in. */
+const ON_BEAT = new Set(['beatZoom', 'beatFlash', 'bassShake', 'heart', 'disco', 'strobe', 'tilt', 'mirror', 'bounce', 'blurBeat'].map((x) => `e:${x}`));
+export const onVideoClock = (id: string) => ON_BEAT.has(id);
 const hit = (t: number, beat: number, k = 7) => Math.exp(-((t % beat) / beat) * k);
 const nth = (t: number, beat: number) => Math.floor(t / beat + 1e-6);
 const COLORS = ['#FF2D55', '#00E5FF', '#B6FF3B', '#FFB020', '#B388FF'];

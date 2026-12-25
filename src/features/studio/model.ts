@@ -3,7 +3,7 @@
 import { nativeThemeFor, filterOf, mergeFx, type NativeTheme } from '../editor/motion';
 import { cropOf, cropTransform } from '../editor/crop';
 import type { MediaEdit, ObjOverlay, Seg } from '../editor/edit';
-import { effectOf, textAnim, transOf, type Fx } from './fx';
+import { effectOf, onVideoClock, textAnim, transOf, type Fx } from './fx';
 
 /** All positions and sizes are for a frame of 360 x 640; every screen and the file scale from it. */
 export const FW = 360;
@@ -60,7 +60,7 @@ export interface Scene { /** What is drawn, back to front. */ shots: Shot[]; tin
 
 /** Picture part of the finished video at time t (without texts). */
 export function sceneAt(e: MediaEdit, clips: Clip[], t: number, photos: boolean): Scene {
-  const total = lengthOf(clips); const beat = beatOf(e);
+  const beat = beatOf(e);
   const i = clipAt(clips, t); const c = clips[i];
   const tints: Scene['tint'] = []; let bars = 0;
   if (!c) return { shots: [], tint: [], bars: 0 };
@@ -91,13 +91,12 @@ export function sceneAt(e: MediaEdit, clips: Clip[], t: number, photos: boolean)
     if (t < f.at || t >= f.at + f.dur) continue;
     const ef = effectOf(f.type);
     let add: Fx & { bars?: number };
-    if (ef) add = ef.run(t - f.at, f.dur, beat, FW, FH);
+    if (ef) add = ef.run(onVideoClock(f.type) ? t : t - f.at, f.dur, beat, FW, FH);
     else { const L = transOf(f.type); const p = (t - f.at) / f.dur; add = L ? (p < 0.5 ? L.out(p * 2, FW, FH) : L.in((p - 0.5) * 2, FW, FH)) : {}; }
     if (add.bars) bars = Math.max(bars, add.bars);
     const s = take(add);
     shots.forEach((x) => { x.fx = mergeFx(s, x.fx); });
   }
-  void total;
   return { shots, tint: tints.filter((x) => x.a > 0.004), bars };
 }
 
@@ -105,7 +104,7 @@ export interface Mark { o: ObjOverlay; fx: Fx }
 /** Texts, stickers and pictures on top at time t. */
 export function marksAt(e: MediaEdit, t: number, total: number): Mark[] {
   return (e.overlays ?? []).filter((o) => t >= (o.start ?? 0) - 1e-3 && t < (o.end ?? Infinity) + 1e-3)
-    .map((o) => ({ o, fx: textAnim(o.anim, t - (o.start ?? 0), Math.max(0.3, Math.min(o.end ?? total, total) - (o.start ?? 0)), beatOf(e)) }));
+    .map((o) => ({ o, fx: textAnim(o.anim, o.anim === 'pulse' ? t : t - (o.start ?? 0), Math.max(0.3, Math.min(o.end ?? total, total) - (o.start ?? 0)), beatOf(e)) }));
 }
 
 /** Crop, turn and flip of the picture itself, in frame units. */
@@ -131,6 +130,7 @@ export const plainLook = (l: LookSpec) => l.b === 1 && l.c === 1 && l.s === 1 &&
 // ---- duet ----
 export interface Box { x: number; y: number; w: number; h: number; r: number }
 export type DuetMode = 'pip' | 'side' | 'stack' | 'react';
+export const DUET_MODES: { id: DuetMode; name: string }[] = [{ id: 'side', name: 'Side' }, { id: 'stack', name: 'Top' }, { id: 'pip', name: 'Window' }, { id: 'react', name: 'React' }];
 /** Where I and the other video are, in frame units (centre of the box). `aspect` = width/height of the other video. */
 export function duetBoxes(d: NonNullable<MediaEdit['duet']>, aspect = 9 / 16): { me: Box; other: Box; top: 'me' | 'other' } {
   const full = { x: 0, y: 0, w: FW, h: FH, r: 0 };

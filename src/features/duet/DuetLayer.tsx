@@ -5,7 +5,7 @@ import { PanResponder, Platform, StyleSheet, View } from 'react-native';
 import type { MediaEdit } from '../editor/edit';
 
 export type DuetEdit = NonNullable<MediaEdit['duet']>;
-export type DuetSource = Pick<DuetEdit, 'postId' | 'url' | 'username' | 'soundId'>;
+export type DuetSource = Pick<DuetEdit, 'postId' | 'url' | 'username' | 'soundId'> & { /** Sound of the original that is not in its file. */ music?: { url: string; title?: string; vol?: number; mix: boolean } };
 export interface DuetLayout { x: number; y: number; scale: number }
 export const DEFAULT_DUET_LAYOUT: DuetLayout = { x: 0.57, y: 0.12, scale: 0.4 };
 const MIN_SCALE = 0.3;
@@ -13,19 +13,19 @@ const MAX_SCALE = 1;
 const DRIFT = 0.35;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-type PlayerProps = { url: string; time: number; playing: boolean; muted?: boolean; onMeta: (dur: number, aspect: number) => void };
+type PlayerProps = { url: string; time: number; playing: boolean; muted?: boolean; /** 0-1 */ volume?: number; onMeta: (dur: number, aspect: number) => void };
 
 /** Web <video>: shows its first frame immediately and follows the master time. */
-function WebDuetVideo({ url, time, playing, muted, onMeta }: PlayerProps) {
+function WebDuetVideo({ url, time, playing, muted, volume = 1, onMeta }: PlayerProps) {
   const ref = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
-    v.muted = !!muted;
+    v.muted = !!muted || volume <= 0; v.volume = Math.max(0, Math.min(1, volume));
     if (!playing || (v.duration > 0 && time >= v.duration - 0.05)) { v.pause(); return; }
     if (Math.abs(v.currentTime - time) > DRIFT) v.currentTime = time;
     if (v.paused) void v.play().catch(() => { v.muted = true; void v.play().catch(() => undefined); });
-  }, [time, playing]);
+  }, [time, playing, muted, volume]);
   useEffect(() => { const v = ref.current; return () => { if (v) { v.pause(); v.removeAttribute('src'); v.load(); } }; }, []);
   return createElement('video', {
     ref, src: url, preload: 'auto', playsInline: true, crossOrigin: 'anonymous',
@@ -39,7 +39,7 @@ function WebDuetVideo({ url, time, playing, muted, onMeta }: PlayerProps) {
 }
 
 /** Native expo-video player following the master time. */
-function NativeDuetVideo({ url, time, playing, muted, onMeta }: PlayerProps) {
+function NativeDuetVideo({ url, time, playing, muted, volume = 1, onMeta }: PlayerProps) {
   const player = useVideoPlayer(url, (p) => { p.loop = false; p.pause(); });
   const meta = useRef(onMeta);
   meta.current = onMeta;
@@ -55,20 +55,23 @@ function NativeDuetVideo({ url, time, playing, muted, onMeta }: PlayerProps) {
   }, [player]);
   useEffect(() => {
     try {
-      player.muted = !!muted;
+      player.muted = !!muted || volume <= 0; player.volume = Math.max(0, Math.min(1, volume));
       if (!playing || (player.duration > 0 && time >= player.duration - 0.05)) { player.pause(); return; }
       if (Math.abs(player.currentTime - time) > DRIFT) player.currentTime = time;
       if (!player.playing) player.play();
     } catch { /* released */ }
-  }, [player, time, playing]);
+  }, [player, time, playing, muted, volume]);
   useEffect(() => () => { try { player.pause(); } catch { /* released */ } }, [player]);
   // Hidden until THIS player renders a frame: avoids a stale frame of a previous duet flashing on a reused surface.
   const [shown, setShown] = useState(false);
   return <VideoView player={player} style={[StyleSheet.absoluteFill, { opacity: shown ? 1 : 0 }]} contentFit="cover" nativeControls={false} surfaceType="textureView" onFirstFrameRender={() => setShown(true)} />;
 }
 
-export function DuetLayer({ url, layout, cw, ch, time, playing, muted, onChange, onDuration }: {
-  url: string; layout: DuetLayout; cw: number; ch: number; time: number; playing: boolean; muted?: boolean;
+export function DuetPlayer(p: PlayerProps) { return Platform.OS === 'web' ? <WebDuetVideo {...p} /> : <NativeDuetVideo {...p} />; }
+
+export function DuetLayer({ url, layout, cw, ch, time, playing, muted, volume, rect, onChange, onDuration }: {
+  url: string; layout: DuetLayout; cw: number; ch: number; time: number; playing: boolean; muted?: boolean; volume?: number;
+  /** Fixed place (side by side, top and bottom) instead of the floating window. */ rect?: { left: number; top: number; width: number; height: number; radius: number };
   onChange?: (l: DuetLayout) => void; onDuration?: (d: number) => void;
 }) {
   const [aspect, setAspect] = useState(9 / 16);
@@ -127,9 +130,9 @@ export function DuetLayer({ url, layout, cw, ch, time, playing, muted, onChange,
   const Player = Platform.OS === 'web' ? WebDuetVideo : NativeDuetVideo;
   return (
     <View ref={box} testID="duet-overlay" {...pan.panHandlers}
-      style={[s.box, { left: l.x * cw, top: l.y * ch, width: bw, height: bw / aspect }, Platform.OS === 'web' ? ({ touchAction: 'none', cursor: onChange ? 'grab' : 'default' } as object) : null]}>
+      style={[s.box, rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height, borderRadius: rect.radius, borderWidth: rect.radius ? 2 : 0, zIndex: 0 } : { left: l.x * cw, top: l.y * ch, width: bw, height: bw / aspect }, Platform.OS === 'web' ? ({ touchAction: 'none', cursor: onChange ? 'grab' : 'default' } as object) : null]}>
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Player url={url} time={time} playing={playing} muted={muted} onMeta={(d, a) => { setAspect(a); onDuration?.(d); }} />
+        <Player url={url} time={time} playing={playing} muted={muted} volume={volume} onMeta={(d, a) => { setAspect(a); onDuration?.(d); }} />
       </View>
     </View>
   );

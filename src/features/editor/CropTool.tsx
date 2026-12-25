@@ -91,7 +91,7 @@ export function CropPanel({ edit, set, frame }: { edit: MediaEdit; set: (p: Part
   );
   return (
     <View style={{ gap: 10 }}>
-      <Text style={s.hint}>Drag the corners or edges in any direction — the selected area fills the whole screen.</Text>
+      <Text style={s.hint}>Pull the corners, the area fills the screen.</Text>
       <View style={s.row}>
         {RATIOS.map((r) => (
           <Pressable key={r.label} accessibilityLabel={`Crop ${r.label}`} onPress={() => pick(r.v)} style={[s.chip, cur === r.v && s.chipOn]}>
