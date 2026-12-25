@@ -46,8 +46,12 @@ export const LANE: Record<string, { move: (p: P, h: number) => Move; swarm?: Swa
 
 /** Medium gifts in the middle of the screen: one time line of `ms`. Entry about 0.6 s, exit about 0.4 s. */
 export type Snd = 'hero' | 'fire' | 'royal' | 'love' | 'party' | 'magic' | 'frost' | 'harp' | 'punch' | 'shine' | 'soar' | 'honey' | 'sail';
-export interface Stage { ms: number; snd: Snd; glow: string; rays?: string; ringAt?: number; move: (p: P, w: number, h: number) => Move; fade: (t: number) => number; swarms: Swarm[] }
+export interface Stage { ms: number; snd: Snd; glow: string; /** Moves behind the picture, on top of the soft light. */ behind?: Swarm[]; move: (p: P, w: number, h: number) => Move; fade: (t: number) => number; swarms: Swarm[] }
 const inOut = (a: number, b: number) => (t: number) => smooth(span(t, 0, a)) * (1 - smooth(span(t, b, 1)));
+/** A cloud thrown up by a landing at time `at`. */
+const dust = (tint: string, at: number): Swarm => ({ sprite: 'puff', n: 12, size: [80, 150], way: 'burst', from: at, to: at + 0.02, life: 0.3, tint, alpha: 0.9 });
+/** Round, out-of-focus lights. */
+const lights = (way: 'rise' | 'fall', tint: string[], n: number): Swarm => ({ sprite: 'bokeh', n, size: [14, 46], way, from: 0.04, to: 0.62, life: 0.36, tint, alpha: 0.75 });
 export const STAGE: Record<string, Stage> = {
   pop: { ms: 2800, snd: 'shine', glow: '#FFD36B', fade: inOut(0.06, 0.88), swarms: [{ sprite: 'spark', n: 12, size: [12, 26], way: 'burst', from: 0.08, to: 0.12, life: 0.45, tint: '#FFE7A3' }],
     move: (p) => [{ translateY: curve(p, (t) => -50 * easeIn(span(t, 0.86, 1))) }, { scale: curve(p, (t) => 0.3 + 0.7 * spring(span(t, 0, 0.3)) + 0.02 * Math.sin(t * 16)) }] },
@@ -59,8 +63,8 @@ export const STAGE: Record<string, Stage> = {
       return [{ translateY: curve(p, (t) => -h * 1.5 * (1 - easeIn(span(t, 0, 0.13))) - 46 * smooth(span(t, 0.88, 1)), 60) },
         { translateY: h / 2 }, { scaleY: curve(p, (t) => 1 - 0.24 * jelly(t), 60) }, { translateY: -h / 2 }, { scaleX: curve(p, (t) => 1 + 0.17 * jelly(t), 60) }, { scale: curve(p, (t) => 1 - 0.25 * easeIn(span(t, 0.88, 1))) }];
     } },
-  // A shield slams down out of the screen: impact, shaking, golden rays; flies up at the end.
-  hero: { ms: 3600, snd: 'hero', glow: '#FFD158', rays: '#FFD977', ringAt: 0.11, fade: inOut(0.05, 0.9),
+  // A shield slams down out of the screen: impact, shaking, a cloud of golden dust; flies up at the end.
+  hero: { ms: 3600, snd: 'hero', glow: '#FFD158', behind: [dust('#FFD98A', 0.1), lights('rise', ['#FFD977', '#FFF0C2'], 8)], fade: inOut(0.05, 0.9),
     swarms: [{ sprite: 'spark', n: 16, size: [12, 30], way: 'burst', from: 0.11, to: 0.13, life: 0.4, tint: '#FFE08A' }, { sprite: 'spark', n: 10, size: [10, 20], way: 'rise', from: 0.3, to: 0.7, life: 0.26, tint: '#FFF3C4', spin: 60 }],
     move: (p, _w, h) => [{ translateX: curve(p, (t) => 16 * ring(span(t, 0.11, 0.38), 5, 4), 70) }, { translateY: curve(p, (t) => -4 * Math.sin(t * 12) * span(t, 0.35, 0.45) - h * 0.9 * easeIn(span(t, 0.88, 1)), 60) },
       { scale: curve(p, (t) => 3 - 2 * easeIn(span(t, 0, 0.11)) + 0.1 * ring(span(t, 0.11, 0.45), 2.5, 5) + 0.03 * Math.sin(t * 9) * span(t, 0.4, 0.5), 70) }] },
@@ -73,7 +77,7 @@ export const STAGE: Record<string, Stage> = {
         { scaleY: curve(p, (t) => 0.35 + 0.65 * spring(span(t, 0, 0.3), 1.6) + 0.028 * lick(t) + 0.14 * easeIn(span(t, 0.86, 1)), 90) }, { translateY: -h / 2 }, { scaleX: curve(p, (t) => 0.7 + 0.3 * spring(span(t, 0, 0.3), 1.6) - 0.016 * lick(t), 90) }];
     } },
   // Crowns, castles, thrones: rises slowly and heavily out of the ground, stands still in golden light.
-  royal: { ms: 3800, snd: 'royal', glow: '#FFD158', rays: '#FFE3A0', fade: inOut(0.07, 0.9),
+  royal: { ms: 3800, snd: 'royal', glow: '#FFD158', behind: [lights('fall', ['#FFD977', '#FFB94A', '#FFF3CF'], 16)], fade: inOut(0.07, 0.9),
     swarms: [{ sprite: 'spark', n: 14, size: [10, 24], way: 'fall', from: 0.16, to: 0.7, life: 0.28, tint: '#FFE08A', spin: 180 }],
     move: (p, _w, h) => [{ translateX: curve(p, (t) => 3 * Math.sin(t * 190) * (1 - span(t, 0.1, 0.24)), 90) }, { translateY: curve(p, (t) => h * 0.75 * (1 - easeOut(span(t, 0, 0.26))) - 26 * smooth(span(t, 0.9, 1)), 60) }, { scale: curve(p, (t) => 0.86 + 0.14 * easeOut(span(t, 0, 0.26)) + 0.018 * Math.sin(t * 11) * span(t, 0.3, 0.4), 60) }] },
   // Ships: sails in from the left, rocks on the waves, sails on.
@@ -86,7 +90,7 @@ export const STAGE: Record<string, Stage> = {
     move: (p, w, h) => [{ translateX: curve(p, (t) => w * 1.2 * (1 - easeOut(span(t, 0, 0.3))) - w * 1.5 * easeIn(span(t, 0.8, 1)) + 10 * Math.sin(t * 13) * span(t, 0.28, 0.4), 80) }, { translateY: curve(p, (t) => -h * 1.3 * (1 - smooth(span(t, 0, 0.3))) - h * 1.2 * easeIn(span(t, 0.8, 1)) - 12 * Math.sin(t * 24) * span(t, 0.28, 0.4), 80) },
       { rotate: turn(p, (t) => 26 * (1 - easeOut(span(t, 0, 0.34))) - 24 * easeIn(span(t, 0.8, 1)), 60) }, { scale: curve(p, (t) => 0.55 + 0.45 * easeOut(span(t, 0, 0.32)), 60) }] },
   // Planets, gems, rings: comes out of the depth turning, floats, sparkles run around it.
-  cosmos: { ms: 4200, snd: 'magic', glow: '#A78BFA', rays: '#D9CCFF', fade: inOut(0.08, 0.88),
+  cosmos: { ms: 4200, snd: 'magic', glow: '#A78BFA', behind: [{ sprite: 'puff', n: 6, size: [150, 230], way: 'orbit', from: 0.04, to: 0.1, life: 0.86, tint: ['#8B6CFF', '#4C9BFF', '#D96BFF'], alpha: 0.75 }], fade: inOut(0.08, 0.88),
     swarms: [{ sprite: 'spark', n: 7, size: [16, 28], way: 'orbit', from: 0.1, to: 0.2, life: 0.75, tint: '#E9DDFF' }, { sprite: 'spark', n: 14, size: [8, 18], way: 'burst', from: 0.14, to: 0.6, life: 0.36, tint: '#FFFFFF' }],
     move: (p) => [{ translateY: curve(p, (t) => -9 * Math.sin(t * 10)) }, { rotate: turn(p, (t) => -200 * (1 - easeOut(span(t, 0, 0.32))) + 4 * Math.sin(t * 9), 60) }, { scale: curve(p, (t) => 0.05 + 0.95 * easeOut(span(t, 0, 0.32)) + 0.7 * easeIn(span(t, 0.88, 1)), 60) }] },
 };
@@ -97,14 +101,14 @@ Object.assign(STAGE, {
   // Swells up like a heart that fills, beats twice, hearts rise.
   love: { ms: 3600, snd: 'love', glow: '#FF6B9D', fade: inOut(0.08, 0.88), swarms: [{ sprite: 'heart', n: 16, size: [14, 34], way: 'rise', from: 0.08, to: 0.68, life: 0.3, spin: 24 }],
     move: (p) => [{ translateY: curve(p, (t) => 40 * (1 - easeOut(span(t, 0, 0.3))) - 6 * Math.sin(t * 10) - 50 * easeIn(span(t, 0.88, 1))) }, { rotate: turn(p, (t) => 2.5 * Math.sin(t * 10)) }, { scale: curve(p, (t) => 0.4 + 0.6 * easeOut(span(t, 0, 0.3)) + (t > 0.3 && t < 0.88 ? 0.07 * beat((t - 0.3) * 3.45) : 0), 90) }] },
-  beat: { ms: 3400, snd: 'love', glow: '#FF4D6D', ringAt: 0.14, fade: inOut(0.05, 0.9), swarms: [{ sprite: 'heart', n: 18, size: [12, 30], way: 'burst', from: 0.13, to: 0.6, life: 0.36, spin: 40 }],
+  beat: { ms: 3400, snd: 'love', glow: '#FF4D6D', behind: [dust('#FF9DB5', 0.13), lights('rise', ['#FF8FAB', '#FFD0DC'], 8)], fade: inOut(0.05, 0.9), swarms: [{ sprite: 'heart', n: 18, size: [12, 30], way: 'burst', from: 0.13, to: 0.6, life: 0.36, spin: 40 }],
     move: (p) => [{ scale: curve(p, (t) => spring(span(t, 0, 0.34), 1.8, 5) + (t > 0.3 && t < 0.88 ? 0.11 * beat((t - 0.3) * 5.2) : 0) + 0.5 * easeIn(span(t, 0.9, 1)), 100) }] },
   // Bursts out like a cracker, swings, confetti in every colour.
   party: { ms: 3600, snd: 'party', glow: '#FFC93C', fade: inOut(0.04, 0.9),
     swarms: [{ sprite: 'confetti', n: 22, size: [9, 16], way: 'burst', from: 0.05, to: 0.09, life: 0.5, spin: 520, tint: CONFETTI }, { sprite: 'confetti', n: 14, size: [8, 14], way: 'fall', from: 0.3, to: 0.62, life: 0.35, spin: 420, tint: CONFETTI }],
     move: (p) => [{ rotate: turn(p, (t) => twist(t, 13, 3) + 2 * Math.sin(t * 14) * span(t, 0.5, 0.6), 70) }, { scale: curve(p, (t) => 0.1 + 0.9 * spring(span(t, 0, 0.3), 1.7, 4.5) - 0.6 * easeIn(span(t, 0.9, 1)), 80) }] },
   // Freezes into the picture: turns sharply, trembles, stands still among snow.
-  frost: { ms: 3700, snd: 'frost', glow: '#8FE3FF', rays: '#DFF7FF', fade: inOut(0.07, 0.9), swarms: [{ sprite: 'flake', n: 16, size: [12, 26], way: 'fall', from: 0.06, to: 0.66, life: 0.33, spin: 140, tint: '#E6F8FF' }, { sprite: 'spark', n: 8, size: [10, 24], way: 'burst', from: 0.2, to: 0.7, life: 0.25, tint: '#FFFFFF' }],
+  frost: { ms: 3700, snd: 'frost', glow: '#8FE3FF', behind: [{ sprite: 'puff', n: 8, size: [130, 210], way: 'rise', from: 0.02, to: 0.6, life: 0.36, tint: '#CFF3FF', alpha: 0.7 }], fade: inOut(0.07, 0.9), swarms: [{ sprite: 'flake', n: 16, size: [12, 26], way: 'fall', from: 0.06, to: 0.66, life: 0.33, spin: 140, tint: '#E6F8FF' }, { sprite: 'spark', n: 8, size: [10, 24], way: 'burst', from: 0.2, to: 0.7, life: 0.25, tint: '#FFFFFF' }],
     move: (p) => [{ translateX: curve(p, (t) => 3 * Math.sin(t * 230) * span(t, 0.16, 0.18) * (1 - span(t, 0.2, 0.3)), 100) }, { rotate: turn(p, (t) => 24 * (1 - easeOut(span(t, 0, 0.2))), 50) }, { scale: curve(p, (t) => 1.7 - 0.7 * easeOut(span(t, 0, 0.2)) + 0.015 * Math.sin(t * 12) - 0.2 * easeIn(span(t, 0.9, 1)), 60) }] },
   // Opens like a flower, blossoms sail down.
   petals: { ms: 3800, snd: 'harp', glow: '#FF9EC4', fade: inOut(0.1, 0.88), swarms: [{ sprite: 'blossom', n: 18, size: [12, 24], way: 'fall', from: 0.04, to: 0.62, life: 0.36, spin: 220 }],
@@ -113,13 +117,13 @@ Object.assign(STAGE, {
   dream: { ms: 4000, snd: 'magic', glow: '#C3A6FF', fade: inOut(0.14, 0.82), swarms: [{ sprite: 'spark', n: 14, size: [12, 26], way: 'rise', from: 0.05, to: 0.66, life: 0.32, tint: ['#FFE7A3', '#E2D3FF', '#BFE9FF'], spin: 60 }, { sprite: 'puff', n: 5, size: [80, 130], way: 'orbit', from: 0.04, to: 0.1, life: 0.85, tint: '#E9DDFF', alpha: 0.4 }],
     move: (p) => [{ translateX: curve(p, (t) => 14 * Math.sin(t * 6.283)) }, { translateY: curve(p, (t) => 34 * (1 - smooth(span(t, 0, 0.4))) - 10 * Math.sin(t * 9) - 30 * smooth(span(t, 0.8, 1))) }, { rotate: turn(p, (t) => 3 * Math.sin(t * 6.283)) }, { scale: curve(p, (t) => 0.78 + 0.22 * smooth(span(t, 0, 0.4)) + 0.12 * smooth(span(t, 0.82, 1))) }] },
   // Two blows: hits from the left, then from the right, stands.
-  punch: { ms: 3300, snd: 'punch', glow: '#FFB347', ringAt: 0.15, fade: inOut(0.03, 0.9), swarms: [{ sprite: 'spark', n: 16, size: [12, 28], way: 'burst', from: 0.1, to: 0.17, life: 0.36, tint: ['#FFE08A', '#FFFFFF'] }],
+  punch: { ms: 3300, snd: 'punch', glow: '#FFB347', behind: [dust('#FFC27A', 0.1), dust('#FFE3B8', 0.17)], fade: inOut(0.03, 0.9), swarms: [{ sprite: 'spark', n: 16, size: [12, 28], way: 'burst', from: 0.1, to: 0.17, life: 0.36, tint: ['#FFE08A', '#FFFFFF'] }],
     move: (p, w) => [{ translateX: curve(p, (t) => -w * 1.2 * (1 - easeIn(span(t, 0, 0.1))) + 34 * ring(span(t, 0.1, 0.4), 2.5, 4) + w * 1.3 * easeIn(span(t, 0.9, 1)), 100) }, { rotate: turn(p, (t) => -16 * (1 - span(t, 0.06, 0.12)) + 9 * ring(span(t, 0.1, 0.42), 2.5, 4), 90) }, { scale: curve(p, (t) => 1 + 0.16 * ring(span(t, 0.15, 0.4), 2, 4) + 0.02 * Math.sin(t * 13) * span(t, 0.4, 0.5), 80) }] },
-  // Swings open like a door sign, a slow wave of light.
-  shine: { ms: 3600, snd: 'shine', glow: '#FFD977', rays: '#FFF0C2', fade: inOut(0.06, 0.88), swarms: [{ sprite: 'spark', n: 9, size: [16, 34], way: 'burst', from: 0.16, to: 0.72, life: 0.22, tint: '#FFF6D6', spin: 90 }],
+  // Swings open like a door sign, soft lights of the street float by.
+  shine: { ms: 3600, snd: 'shine', glow: '#FFD977', behind: [lights('rise', ['#FFE9A8', '#FFC7E3', '#BFE9FF'], 14)], fade: inOut(0.06, 0.88), swarms: [{ sprite: 'spark', n: 9, size: [16, 34], way: 'burst', from: 0.16, to: 0.72, life: 0.22, tint: '#FFF6D6', spin: 90 }],
     move: (p) => [{ scaleX: curve(p, (t) => Math.max(0.02, 0.02 + 0.98 * spring(span(t, 0.02, 0.36), 1.4, 4.4)), 80) }, { translateY: curve(p, (t) => -5 * Math.sin(t * 11)) }, { scale: curve(p, (t) => 0.92 + 0.08 * smooth(span(t, 0.1, 0.5)) + 0.35 * easeIn(span(t, 0.9, 1))) }] },
   // Climbs in three steps, higher each time.
-  rise: { ms: 3600, snd: 'royal', glow: '#7CE7FF', rays: '#FFE9A8', fade: inOut(0.05, 0.9), swarms: [{ sprite: 'spark', n: 16, size: [10, 24], way: 'rise', from: 0.05, to: 0.7, life: 0.26, tint: ['#FFE08A', '#BFF3FF'] }],
+  rise: { ms: 3600, snd: 'royal', glow: '#7CE7FF', behind: [lights('rise', ['#7CE7FF', '#FFE08A'], 16)], fade: inOut(0.05, 0.9), swarms: [{ sprite: 'spark', n: 16, size: [10, 24], way: 'rise', from: 0.05, to: 0.7, life: 0.26, tint: ['#FFE08A', '#BFF3FF'] }],
     move: (p, _w, h) => [{ translateY: curve(p, (t) => { const s = span(t, 0, 0.36) * 3; const k = Math.min(2, Math.floor(s)); return h * 0.8 * (1 - (k + easeOut(s >= 3 ? 1 : s - k)) / 3) - 6 * Math.sin(t * 12) * span(t, 0.4, 0.5) - h * easeIn(span(t, 0.88, 1)); }, 100) }, { scale: curve(p, (t) => 0.62 + 0.38 * easeOut(span(t, 0, 0.36)), 60) }] },
 } satisfies Record<string, Stage>);
 

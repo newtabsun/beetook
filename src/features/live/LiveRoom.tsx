@@ -21,6 +21,7 @@ import {
   getWallet,
 } from '../../lib/api';
 import { notify } from '../../lib/notify';
+import { GiftEmblem } from '../../components/GiftEmblem';
 import { GiftTray } from '../gifts/GiftTray';
 import { setGiftSoundPlace } from '../gifts/giftSoundRules';
 import { giftById, loadGiftCatalog } from '../../lib/gifts';
@@ -376,7 +377,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const [picked, setPicked] = useState<string[]>([]);
   const [stickerSheet, setStickerSheet] = useState(false);
   const [moveFrom, setMoveFrom] = useState<number | null>(null);
-  const [giftFx, setGiftFx] = useState<{ idx: number; key: number } | null>(null);
+  const [giftFx, setGiftFx] = useState<{ idx: number; key: number; id: string } | null>(null);
   // The comment box sits right on top of the keyboard on every phone (measured on the room view itself).
   const { pad: kbPad, open: kbd, onLayout: onRootLayout } = useKeyboardPad();
   const [reporting, setReporting] = useState(false);
@@ -605,7 +606,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     if (last.sender_id === me) return;
     const seatIdx = seats.find((q) => q.user_id === last.recipient_id)?.idx ?? -1;
     const key = Date.now();
-    if (seatIdx >= 0) { setGiftFx({ idx: seatIdx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
+    if (seatIdx >= 0) { setGiftFx({ idx: seatIdx, key, id: last.gift }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
     if (giftById(last.gift)) return; // the animation already says who sent what
     setGiftBanner(`🎁 ${nameOf(people[last.sender_id])} sent ${formatNum(Number(last.coins))} coins`);
     setTimeout(() => setGiftBanner(null), 2500);
@@ -717,7 +718,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
       const g = giftById(gid); setGiftCoins(Number(r.coins));
       if (!g) return load();
       playGift({ gift: g, qty: giftQty, from: 'You', to: nameOf(people[target]) });
-      if (idx >= 0) { const key = Date.now(); setGiftFx({ idx, key }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
+      if (idx >= 0) { const key = Date.now(); setGiftFx({ idx, key, id: gid }); setTimeout(() => setGiftFx((f) => (f?.key === key ? null : f)), 1600); }
       if (g.tier >= 3) setPanel((v) => (v === 'gift' ? null : v)); // the big ones are worth a free view
       return load();
     }).catch((e) => notify('Gift failed', friendlyError(e))).finally(() => setGifting(false));
@@ -847,7 +848,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
                 </Pressable>
               )}
             </View>
-            {giftFx?.idx === idx && <Text style={s.fx}>🎁</Text>}
+            {giftFx?.idx === idx && !!giftById(giftFx.id) && <View style={s.fx}><GiftEmblem gift={giftById(giftFx.id)!} size={44} /></View>}
           </>
         ) : x.locked ? (
           <View style={[s.circle, { width: o.big ? 48 : 32, height: o.big ? 48 : 32, backgroundColor: 'rgba(255,255,255,0.1)' }]}><Icon name="lock" size={o.big ? 20 : 14} color="rgba(255,255,255,0.5)" /></View>

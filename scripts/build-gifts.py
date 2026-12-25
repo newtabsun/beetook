@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns the owner's gift pictures (big transparent PNGs) into the two light files the app loads.
 
-  python3 scripts/build-gifts.py <folder with the PNGs>
+  python3 scripts/build-gifts.py <folder with the PNGs> [more folders]
 
 For every entry of scripts/gifts.json:
   public/gifts/<art>-s.webp   224 px, gift list and side banner
@@ -37,7 +37,7 @@ def light(im):
     return f'#{r:02X}{g:02X}{b:02X}'
 
 if __name__ == '__main__':
-    src = {p.name: p for p in pathlib.Path(sys.argv[1]).rglob('*.png')}
+    src = {p.name: p for d in sys.argv[1:] for p in pathlib.Path(d).rglob('*.png')}
     OUT.mkdir(parents=True, exist_ok=True); rows = []; total = 0
     for f in OUT.glob('*.webp'): f.unlink()
     for g in json.loads((ROOT / 'scripts' / 'gifts.json').read_text()):

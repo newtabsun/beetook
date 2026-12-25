@@ -7,7 +7,7 @@ export const SPRITE = {
   petal: require('../../../assets/gifts/petal.png'), heart: require('../../../assets/gifts/heart.png'), spark: require('../../../assets/gifts/spark.png'),
   ember: require('../../../assets/gifts/ember.png'), puff: require('../../../assets/gifts/puff.png'), drop: require('../../../assets/gifts/drop.png'),
   confetti: require('../../../assets/gifts/confetti.png'), flake: require('../../../assets/gifts/flake.png'), blossom: require('../../../assets/gifts/blossom.png'),
-  bee: require('../../../assets/gifts/bee.png'), glow: require('../../../assets/gifts/glow.png'), rays: require('../../../assets/gifts/rays.png'),
+  bee: require('../../../assets/gifts/bee.png'), glow: require('../../../assets/gifts/glow.png'), bokeh: require('../../../assets/gifts/bokeh.png'),
 } satisfies Record<string, ImageSourcePropType>;
 
 export interface Swarm {
@@ -39,13 +39,13 @@ function path(w: Swarm, i: number, rnd: () => number, W: number, H: number): Pat
   return p;
 }
 
-export function Particles({ p, swarm, w, h, seed }: { p: Animated.Value; swarm: Swarm; w: number; h: number; seed: number }) {
+export function Particles({ p, swarm, w, h, seed, dx = 0, dy = 0 }: { p: Animated.Value; swarm: Swarm; w: number; h: number; seed: number; dx?: number; dy?: number }) {
   const list = useMemo(() => { const rnd = random(seed + swarm.n); return Array.from({ length: swarm.n }, (_, i) => path(swarm, i, rnd, w, h)); }, [swarm, w, h, seed]);
   return (
     <>
       {list.map((q, i) => {
         const go = (v: number[]) => p.interpolate({ inputRange: q.at, outputRange: v, extrapolate: 'clamp' });
-        return <Animated.Image key={i} source={SPRITE[swarm.sprite]} resizeMode="contain" style={{ position: 'absolute', left: w / 2 - q.size / 2, top: h / 2 - q.size / 2, width: q.size, height: q.size,
+        return <Animated.Image key={i} source={SPRITE[swarm.sprite]} resizeMode="contain" style={{ position: 'absolute', left: dx + w / 2 - q.size / 2, top: dy + h / 2 - q.size / 2, width: q.size, height: q.size,
           ...(swarm.tint ? { tintColor: typeof swarm.tint === 'string' ? swarm.tint : swarm.tint[i % swarm.tint.length] } : null), opacity: go(q.o),
           transform: [{ translateX: go(q.x) }, { translateY: go(q.y) }, { rotate: p.interpolate({ inputRange: q.at, outputRange: q.r, extrapolate: 'clamp' }) }, { scale: go(q.s) }] }} />;
       })}
