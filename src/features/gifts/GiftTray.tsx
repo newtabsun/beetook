@@ -1,22 +1,29 @@
 // The one gift tray used by every gift entry point (feed, profile, live seats and the live gift box):
-// filter on top, three gifts in a row that scroll, quantity and Send always visible at the bottom.
+// filter and sound switch on top, three gifts in a row that scroll, quantity and Send always visible at the bottom.
 import { useMemo, useState } from 'react';
 import { Image as ExpoImage } from 'expo-image';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GiftEmblem } from '../../components/GiftEmblem';
-import { TIERS, formatCoins, formatGiftCount, giftPicture, useGiftCatalog, type GiftItem, type GiftTier } from '../../lib/gifts';
+import { TIERS, formatCoins, formatGiftCount, giftPicture, useGiftCatalog, type GiftItem } from '../../lib/gifts';
+import { Icon } from '../../components/Icons';
 import { colors } from '../../theme';
+import { giftSoundOff, setGiftSoundOff } from './giftSoundRules';
 
-type Filter = 0 | GiftTier;
+/** Filters by price, close enough to each other that no list gets endless. */
+const FILTERS: { k: string; label: string; from: number; to: number }[] = [
+  { k: 'all', label: 'All', from: 0, to: Infinity }, { k: 'basic', label: 'Basic', from: 0, to: 99 }, { k: 'popular', label: 'Popular', from: 100, to: 500 }, { k: 'premium', label: 'Premium', from: 501, to: 1000 },
+  { k: 'super', label: 'Super', from: 1001, to: 2000 }, { k: 'royal', label: 'Royal', from: 2001, to: 5999 }, { k: 'elite', label: 'Elite', from: 6000, to: 30000 }, { k: 'legendary', label: 'Legendary', from: 30001, to: Infinity },
+];
 const QTY = [1, 5, 10, 50, 99];
 
 export function GiftTray({ onSend, coins, busy, onRecharge, height = 300 }: {
   onSend: (gift: GiftItem, qty: number) => void; coins?: number | null; busy?: boolean; onRecharge?: () => void; height?: number;
 }) {
   const { gifts, loading, reload } = useGiftCatalog();
-  const [filter, setFilter] = useState<Filter>(0); const [id, setId] = useState<string | null>(null); const [qty, setQty] = useState(1);
-  const tiers = useMemo(() => ([1, 2, 3, 4, 5] as GiftTier[]).filter((t) => gifts.some((x) => x.tier === t)), [gifts]);
-  const list = useMemo(() => (filter ? gifts.filter((x) => x.tier === filter) : gifts), [gifts, filter]);
+  const [filter, setFilter] = useState('all'); const [id, setId] = useState<string | null>(null); const [qty, setQty] = useState(1);
+  const [mute, setMute] = useState(giftSoundOff);
+  const tabs = useMemo(() => FILTERS.filter((f) => gifts.some((x) => x.coins >= f.from && x.coins <= f.to)), [gifts]);
+  const list = useMemo(() => { const f = FILTERS.find((x) => x.k === filter)!; return gifts.filter((x) => x.coins >= f.from && x.coins <= f.to); }, [gifts, filter]);
   if (!gifts.length) {
     return loading
       ? <ActivityIndicator color={colors.primary} style={{ paddingVertical: 24 }} />
@@ -25,26 +32,32 @@ export function GiftTray({ onSend, coins, busy, onRecharge, height = 300 }: {
   const g = gifts.find((x) => x.id === id); const total = g ? g.coins * qty : 0; const short = !!g && coins !== null && coins !== undefined && total > coins;
   return (
     <View style={{ gap: 10, flexShrink: 1 }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ gap: 6 }}>
-        {([0, ...tiers] as Filter[]).map((f) => (
-          <Pressable key={f} testID={`gift-filter-${f}`} accessibilityRole="tab" accessibilityState={{ selected: filter === f }} onPress={() => setFilter(f)} style={[t.chip, filter === f && t.chipOn]}>
-            <Text style={[t.chipT, filter === f && { color: '#000' }]}>{f ? TIERS[f].label : 'All'}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
-      <ScrollView key={filter} style={{ maxHeight: height, flexShrink: 1 }} showsVerticalScrollIndicator={false} nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={t.grid}>
-        {list.map((x) => {
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 6 }}>
+          {tabs.map((f) => (
+            <Pressable key={f.k} testID={`gift-filter-${f.k}`} accessibilityRole="tab" accessibilityState={{ selected: filter === f.k }} onPress={() => setFilter(f.k)} style={[t.chip, filter === f.k && t.chipOn]}>
+              <Text style={[t.chipT, filter === f.k && { color: '#000' }]}>{f.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+        <Pressable testID="gift-sound" accessibilityRole="switch" accessibilityLabel="Gift sounds" accessibilityState={{ checked: !mute }} hitSlop={6} onPress={() => { setGiftSoundOff(!mute); setMute(!mute); }} style={t.sound}>
+          <Icon name="volume" size={17} color={mute ? 'rgba(255,255,255,0.35)' : '#FFA500'} />
+          {mute && <View style={t.slash} />}
+        </Pressable>
+      </View>
+      <FlatList key={filter} testID="gift-list" data={list} extraData={id} numColumns={3} keyExtractor={(x) => x.id} style={{ height, flexGrow: 0, flexShrink: 1 }} showsVerticalScrollIndicator={false} nestedScrollEnabled keyboardShouldPersistTaps="handled"
+        initialNumToRender={4} windowSize={5} columnWrapperStyle={{ gap: 8 }} contentContainerStyle={{ gap: 8 }}
+        renderItem={({ item: x }) => {
           const on = id === x.id;
           return (
-            <Pressable key={x.id} testID={`gift-${x.id}`} accessibilityLabel={`${x.name} ${x.coins} coins`} accessibilityState={{ selected: on }} onPress={() => { if (!on) setQty(1); setId(x.id); if (x.art && x.tier >= 3) void ExpoImage.prefetch(giftPicture(x.art, 'l'), 'memory-disk'); }}
+            <Pressable testID={`gift-${x.id}`} accessibilityLabel={`${x.name} ${x.coins} coins`} accessibilityState={{ selected: on }} onPress={() => { if (!on) setQty(1); setId(x.id); if (x.art && x.tier >= 3) void ExpoImage.prefetch(giftPicture(x.art, 'l'), 'memory-disk'); }}
               style={[t.card, on && { borderColor: TIERS[x.tier].c1, backgroundColor: 'rgba(255,255,255,0.15)' }]}>
               <View style={{ transform: [{ scale: on ? 1.08 : 1 }] }}><GiftEmblem gift={x} size={x.art ? 70 : 56} wide={1.35} /></View>
               <Text numberOfLines={1} style={t.name}>{x.name}</Text>
-              <Text style={t.price}>🪙 {formatGiftCount(x.coins)}</Text>
+              <Text style={t.price}>🪙 {x.coins < 10000 ? formatCoins(x.coins) : formatGiftCount(x.coins)}</Text>
             </Pressable>
           );
-        })}
-      </ScrollView>
+        }} />
       <View style={{ flexDirection: 'row', gap: 6, justifyContent: 'space-between' }}>
         {QTY.map((q) => (
           <Pressable key={q} testID={`gift-qty-${q}`} accessibilityLabel={`Quantity ${q}`} accessibilityState={{ selected: qty === q }} disabled={!g} onPress={() => setQty(q)} style={[t.qty, qty === q && !!g && t.qtyOn, !g && { opacity: 0.4 }]}>
@@ -68,8 +81,9 @@ const t = StyleSheet.create({
   chip: { height: 32, borderRadius: 16, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
   chipOn: { backgroundColor: '#FFA500' },
   chipT: { color: '#fff', fontSize: 12, fontWeight: '800' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  card: { flexBasis: '30%', flexGrow: 1, maxWidth: '32%', height: 122, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 4, borderRadius: 14, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.05)' },
+  sound: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
+  slash: { position: 'absolute', width: 22, height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.7)', transform: [{ rotate: '-45deg' }] },
+  card: { width: '31.5%', height: 122, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 4, borderRadius: 14, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.05)' },
   name: { color: '#fff', fontSize: 12, fontWeight: '700' },
   price: { color: '#FFD36B', fontSize: 11, fontWeight: '800' },
   qty: { flex: 1, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent', backgroundColor: 'rgba(255,255,255,0.1)' },

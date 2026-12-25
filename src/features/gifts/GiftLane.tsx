@@ -12,7 +12,7 @@ import { Particles } from './Particles';
 const PIC = 74;
 export function GiftLane({ play, count, slot, seed, leaving, onGone }: { play: GiftPlay; count: number; slot: number; seed: number; leaving: boolean; onGone: () => void }) {
   const into = useRef(new Animated.Value(0)).current; const loop = useRef(new Animated.Value(0)).current; const hit = useRef(new Animated.Value(0)).current; const lift = useRef(new Animated.Value(slot)).current;
-  const { move, swarm } = LANE[fxOf(play.gift)] ?? LANE.pop; const t = TIERS[play.gift.tier];
+  const { move, swarm } = LANE[fxOf(play.gift)] ?? LANE.pop; const t = TIERS[play.gift.tier]; const r = play.gift.art?.r ?? 1; const pw = r < 0.85 ? 104 : PIC; // word pictures are wide
   const gone = useRef(onGone); gone.current = onGone;
   useEffect(() => {
     Animated.spring(into, { toValue: 1, stiffness: 170, damping: 17, mass: 0.9, useNativeDriver: true }).start();
@@ -33,11 +33,11 @@ export function GiftLane({ play, count, slot, seed, leaving, onGone }: { play: G
         <Text numberOfLines={1} style={l.from}>{play.from}</Text>
         <Text numberOfLines={1} style={l.name}>sent {play.gift.name}</Text>
       </View>
-      <View style={l.pic}>
-        <Animated.View style={{ width: PIC, height: PIC, transform: [{ scale: hit.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }] }}>
-          <Animated.View style={{ transform: move(loop, PIC) as never }}><View style={l.mid}><GiftEmblem gift={play.gift} size={play.gift.art ? PIC : 60} /></View></Animated.View>
+      <View style={[l.pic, { width: pw }]}>
+        <Animated.View style={{ width: pw, height: PIC, transform: [{ scale: hit.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }) }] }}>
+          <Animated.View style={{ transform: move(loop, PIC) as never }}><View style={[l.mid, { width: pw }]}><GiftEmblem gift={play.gift} size={play.gift.art ? PIC : 60} wide={play.gift.art ? pw / PIC : 1} /></View></Animated.View>
         </Animated.View>
-        {swarm && <View style={StyleSheet.absoluteFill}><Particles p={loop} swarm={swarm} w={PIC} h={PIC} seed={seed} /></View>}
+        {swarm && <View style={StyleSheet.absoluteFill}><Particles p={loop} swarm={swarm} w={pw} h={PIC} seed={seed} /></View>}
       </View>
       <Animated.Text testID="gift-count" allowFontScaling={false} style={[l.count, { color: t.c1, transform: [{ scale: hit.interpolate({ inputRange: [0, 1], outputRange: [count > 1 ? 2.1 : 0.6, 1] }) }, { rotate: '-5deg' }] }]}>×{count}</Animated.Text>
     </Animated.View>
@@ -49,7 +49,7 @@ const l = StyleSheet.create({
   pill: { width: 192, height: 48, borderRadius: 24, justifyContent: 'center', paddingLeft: 16, paddingRight: 62, overflow: 'hidden' },
   from: { color: '#fff', fontSize: 13, fontWeight: '900' },
   name: { color: 'rgba(255,255,255,0.88)', fontSize: 11, fontWeight: '700' },
-  pic: { width: PIC, height: PIC, marginLeft: -64, marginTop: -14 },
-  mid: { width: PIC, height: PIC, alignItems: 'center', justifyContent: 'center' },
+  pic: { height: PIC, marginLeft: -64, marginTop: -14 },
+  mid: { height: PIC, alignItems: 'center', justifyContent: 'center' },
   count: { fontSize: 26, fontWeight: '900', fontStyle: 'italic', marginLeft: 6, paddingRight: 6, textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 5, textShadowOffset: { width: 0, height: 2 } },
 });

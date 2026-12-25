@@ -3,10 +3,10 @@
 
   python3 scripts/build-gifts.py <folder with the PNGs>
 
-For every entry of scripts/gifts.json that has "live": true:
-  public/gifts/<art>-s.webp   256 px, gift list and side banner
+For every entry of scripts/gifts.json:
+  public/gifts/<art>-s.webp   224 px, gift list and side banner
   public/gifts/<art>-l.webp   720 px, centre animation (only from tier 3 up)
-Empty borders are cut off. When a picture changes, raise the number at the end of "art": phones keep the files for a year.
+It also writes the migration text with the whole catalog (scripts/gifts.sql). Empty borders are cut off. When a picture changes, raise the number at the end of "art": phones keep the files for a year.
 """
 import json, pathlib, sys
 import cv2, numpy as np
@@ -28,13 +28,27 @@ def small(im, size):
     f[..., :3] = np.where(a > 0, f[..., :3] / np.maximum(a, 1e-4), 0)
     return np.clip(f + 0.5, 0, 255).astype(np.uint8)
 
+def light(im):
+    """The strongest colour of the picture, brightened: the light behind it in the centre animation."""
+    s = cv2.resize(im, (64, 64), interpolation=cv2.INTER_AREA); hsv = cv2.cvtColor(s[..., :3], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(float)
+    w = hsv[:, 1] / 255 * hsv[:, 2] / 255 * s[..., 3].reshape(-1) / 255
+    h = np.histogram(hsv[:, 0], 18, (0, 180), weights=w)[0]; k = (hsv[:, 0] // 10).astype(int) == h.argmax()
+    b, g, r = cv2.cvtColor(np.uint8([[[np.average(hsv[k, 0], weights=w[k] + 1e-6), min(190, np.average(hsv[k, 1], weights=w[k] + 1e-6)), 255]]]), cv2.COLOR_HSV2BGR)[0, 0]
+    return f'#{r:02X}{g:02X}{b:02X}'
+
 if __name__ == '__main__':
     src = {p.name: p for p in pathlib.Path(sys.argv[1]).rglob('*.png')}
-    OUT.mkdir(parents=True, exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True); rows = []; total = 0
+    for f in OUT.glob('*.webp'): f.unlink()
     for g in json.loads((ROOT / 'scripts' / 'gifts.json').read_text()):
-        if not g.get('live'): continue
         im = trimmed(src[g['file']])
-        for tag, size, q in [('s', 256, 82)] + ([('l', 720, 80)] if g['coins'] > 500 else []):
+        art = {'src': g['art'], 'r': round(im.shape[0] / im.shape[1], 3), 'fx': g['fx'], 'glow': light(im)}
+        if g.get('ribbon'): art['ribbon'] = g['ribbon']
+        tier = 1 if g['coins'] < 100 else 2 if g['coins'] <= 500 else 3
+        rows.append("  ('%s', '%s', '%s', %d, %d, %d, '%s')" % (g['id'], g['name'].replace("'", "''"), g['emoji'], g['coins'], tier, g['coins'], json.dumps(art, separators=(',', ':'))))
+        for tag, size, q in [('s', 224, 78)] + ([('l', 720, 74)] if g['coins'] > 500 else []):
             p = OUT / f"{g['art']}-{tag}.webp"
             cv2.imwrite(str(p), small(im, size), [cv2.IMWRITE_WEBP_QUALITY, q])
-            print(p.name, 'r =', round(im.shape[0] / im.shape[1], 3), f'{p.stat().st_size // 1024} KB')
+            total += p.stat().st_size
+    (ROOT / 'scripts' / 'gifts.sql').write_text(',\n'.join(rows) + '\n')
+    print(len(rows), 'gifts', total // 1024, 'KB')

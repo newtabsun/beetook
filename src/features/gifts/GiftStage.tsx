@@ -8,13 +8,14 @@ import { formatCoins, giftPicture } from '../../lib/gifts';
 import type { GiftPlay } from '../../lib/giftFx';
 import { curve, smooth, span, turn } from './fxMath';
 import { fxOf, STAGE } from './motions';
+import { playGiftSound } from './giftSound';
 import { Particles, SPRITE } from './Particles';
 
 /** The big picture is shown when it arrives in time; on a slow line the small one, which is usually already there, plays instead. */
 const WAIT_MS = 1200;
 export function GiftStage({ play, seed, speed, onEnd }: { play: GiftPlay; seed: number; speed: number; onEnd: () => void }) {
   const { width, height } = useWindowDimensions(); const { art, tier } = play.gift; const st = STAGE[fxOf(play.gift)] ?? STAGE.pop;
-  const W = Math.min(width, 430) * (art ? 0.8 : 0.4 + tier * 0.05); const H = W * (art?.r ?? 1); const ms = st.ms * (1 + 0.15 * Math.max(0, tier - 3)) * speed;
+  const W = Math.min(width, 430) * (art ? Math.min(0.8, 0.76 / (art.r ?? 1)) : 0.4 + tier * 0.05); const H = W * (art?.r ?? 1); const ms = st.ms * (1 + 0.15 * Math.max(0, tier - 3)) * speed;
   const [ready, setReady] = useState(!art); const [small, setSmall] = useState(!art);
   const p = useRef(new Animated.Value(0)).current; const end = useRef(onEnd); end.current = onEnd;
   useEffect(() => { if (ready) return undefined; const w = setTimeout(() => { setSmall(true); setReady(true); }, WAIT_MS); return () => clearTimeout(w); }, [ready]);
@@ -22,8 +23,9 @@ export function GiftStage({ play, seed, speed, onEnd }: { play: GiftPlay; seed: 
     if (!ready) return undefined;
     const a = Animated.timing(p, { toValue: 1, duration: ms, easing: Easing.linear, useNativeDriver: true });
     a.start(({ finished }) => { if (finished) end.current(); });
-    return () => a.stop();
-  }, [ready, p, ms]);
+    const hush = playGiftSound(st.snd, play.gift.coins);
+    return () => { a.stop(); hush(); };
+  }, [ready, p, ms, st, play.gift.coins]);
   const move = useMemo(() => st.move(p, W, H), [st, p, W, H]);
   const fade = useMemo(() => curve(p, st.fade), [p, st]); const R = W * (art ? 1.7 : 2.3);
   const [rx, ry, rw, rdeg] = art?.ribbon ?? [0, 0, 0, 0];
@@ -31,9 +33,9 @@ export function GiftStage({ play, seed, speed, onEnd }: { play: GiftPlay; seed: 
     <View testID="gift-stage" pointerEvents="none" style={g.root}>
       {tier >= 4 && <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#05030C', opacity: Animated.multiply(fade, tier === 5 ? 0.6 : 0.4) }]} />}
       <View style={{ position: 'absolute', top: height * 0.6 - H / 2, width: W, height: H }}>
-        <Animated.Image source={SPRITE.glow} style={{ position: 'absolute', left: (W - R) / 2, top: (H - R) / 2, width: R, height: R, tintColor: st.glow, opacity: Animated.multiply(fade, 0.62), transform: [{ scale: curve(p, (x) => 0.5 + 0.5 * smooth(span(x, 0.04, 0.2)) + 0.05 * Math.sin(x * 20), 50) }] }} />
+        <Animated.Image source={SPRITE.glow} style={{ position: 'absolute', left: (W - R) / 2, top: (H - R) / 2, width: R, height: R, tintColor: art?.glow ?? st.glow, opacity: Animated.multiply(fade, 0.62), transform: [{ scale: curve(p, (x) => 0.5 + 0.5 * smooth(span(x, 0.04, 0.2)) + 0.05 * Math.sin(x * 20), 50) }] }} />
         {st.rays && <Animated.Image source={SPRITE.rays} style={{ position: 'absolute', left: (W - R) / 2, top: (H - R) / 2, width: R, height: R, tintColor: st.rays, opacity: curve(p, (x) => 0.75 * smooth(span(x, 0.1, 0.16)) * (1 - smooth(span(x, 0.84, 0.94)))), transform: [{ rotate: turn(p, (x) => x * 70, 2) }] }} />}
-        {st.ringAt !== undefined && <Animated.View style={[g.ring, { left: W / 2 - 80, top: H / 2 - 80, borderColor: st.glow, opacity: curve(p, (x) => (x < st.ringAt! ? 0 : 1 - span(x, st.ringAt!, st.ringAt! + 0.22)), 60), transform: [{ scale: curve(p, (x) => 0.6 + 3 * (1 - (1 - span(x, st.ringAt!, st.ringAt! + 0.22)) ** 2), 60) }] }]} />}
+        {st.ringAt !== undefined && <Animated.View style={[g.ring, { left: W / 2 - 80, top: H / 2 - 80, borderColor: art?.glow ?? st.glow, opacity: curve(p, (x) => (x < st.ringAt! ? 0 : 1 - span(x, st.ringAt!, st.ringAt! + 0.22)), 60), transform: [{ scale: curve(p, (x) => 0.6 + 3 * (1 - (1 - span(x, st.ringAt!, st.ringAt! + 0.22)) ** 2), 60) }] }]} />}
         <Animated.View style={{ width: W, height: H, opacity: ready ? fade : 0, transform: move as never }}>
           {small ? <View style={g.mid}><GiftEmblem gift={play.gift} size={H} wide={W / H} /></View>
             : art && <Image source={{ uri: giftPicture(art, 'l') }} resizeMode="contain" onLoad={() => setReady(true)} onError={() => { setSmall(true); setReady(true); }} style={{ width: W, height: H }} />}

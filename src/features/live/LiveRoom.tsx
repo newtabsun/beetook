@@ -22,6 +22,7 @@ import {
 } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { GiftTray } from '../gifts/GiftTray';
+import { setGiftSoundPlace } from '../gifts/giftSoundRules';
 import { giftById, loadGiftCatalog } from '../../lib/gifts';
 import { playGift, setGiftLaneBase } from '../../lib/giftFx';
 import { loadFollowing, useFollowingIds } from '../../lib/follows';
@@ -79,11 +80,11 @@ function Action({ icon, glyph, label, badge, active, danger, fill, onPress }: { 
   );
 }
 
-function BottomSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+function BottomSheet({ onClose, children, fixed }: { onClose: () => void; children: ReactNode; fixed?: boolean }) {
   return (
     <AppModal onRequestClose={onClose}>
       <Pressable style={s.backdrop} onPress={onClose} />
-      <View style={s.sheet}><View style={s.grab} /><ScrollView showsVerticalScrollIndicator={false}>{children}</ScrollView></View>
+      <View style={s.sheet}><View style={s.grab} />{fixed ? children : <ScrollView showsVerticalScrollIndicator={false}>{children}</ScrollView>}</View>
     </AppModal>
   );
 }
@@ -489,6 +490,9 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
   const onSeat = mySeat >= 0;
   const hasMic = isHost || onSeat;
   const micOn = onSeat ? !seats[mySeat].muted : true;
+  // Gift sounds never go back into the live through an open microphone.
+  const onAir = hasMic && micOn;
+  useEffect(() => { setGiftSoundPlace(onAir ? 'talk' : 'listen'); return () => setGiftSoundPlace('none'); }, [onAir]);
   const camOn = onSeat ? !seats[mySeat].cam_off : true;
   // LiveKit carries all audio + video + speaking state; Supabase keeps seats, chat, gifts and game state.
   const beautyState = useBeauty();
@@ -885,7 +889,7 @@ function LiveRoomInner({ room, onClose, others, onPick, onSwipe }: { room: LiveR
     if (sheet.kind === 'gift') {
       const t = seats.find((q) => q.idx === sheet.index)?.user_id; if (!t) return null;
       return (
-        <BottomSheet onClose={close}>
+        <BottomSheet fixed onClose={close}>
           <Text style={[s.h, { fontSize: 14 }]}>Send a gift</Text>
           <Text style={[s.rowS, { marginBottom: 12 }]}>To <Text style={{ color: OR, fontWeight: '800' }}>{handleOf(people[t])}</Text></Text>
           <GiftTray coins={giftCoins} busy={gifting} onSend={(g, q) => { doGift(t, g.id, q, sheet.index); close(); }} />
