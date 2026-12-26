@@ -40,7 +40,7 @@ export function AlphaVideo({ uri, volume, onStart, onEnd, onFail }: AlphaVideoPr
       if (v.readyState < 2 || v.currentTime === last) return;
       last = v.currentTime;
       try { paint.draw(v); } catch (e) { stop(() => cb.current.onFail(String(e))); return; }
-      if (!shown && !v.paused) { shown = true; cb.current.onStart(); }
+      if (!shown && !v.paused) { shown = true; cb.current.onStart(Number.isFinite(v.duration) ? v.duration * 1000 : 0); }
     };
     v.onended = () => stop(() => cb.current.onEnd()); v.onerror = () => stop(() => cb.current.onFail(`video ${v.error?.code}`));
     v.play().catch(() => { v.muted = true; return v.play(); }).catch((e) => stop(() => cb.current.onFail(String(e)))); // sound needs a tap first in some browsers: then without sound

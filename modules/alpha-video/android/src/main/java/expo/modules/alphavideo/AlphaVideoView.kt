@@ -66,11 +66,13 @@ class AlphaVideoView(context: Context, appContext: AppContext) : ExpoView(contex
 
   private fun fail(why: String) = main.post { if (!over) { close(); onFail(mapOf("message" to why)) } }
 
+  private fun length() = try { maxOf(0, player?.duration ?: 0) } catch (_: Throwable) { 0 }
+
   private fun begin() {
     val file = path ?: return
     val st = screen.surfaceTexture ?: return
     if (over || painter != null) return
-    painter = Painter(st, screen.width, screen.height, { fail(it) }, { main.post { if (!over) onStart(mapOf<String, Any>()) } }) { input ->
+    painter = Painter(st, screen.width, screen.height, { fail(it) }, { main.post { if (!over) onStart(mapOf("ms" to length())) } }) { input ->
       main.post {
         if (over) { input.release(); return@post }
         try {

@@ -72,6 +72,7 @@ def key(im, kind, mode=''):
     if kind != 'green' and mode != 'keep':
         t = 1. if kind == 'blue' else np.clip((.97 - a) / .1, 0, 1); C[..., 2] -= np.maximum(0, C[..., 2] - C[..., 1]) * t
         thin = np.clip((.95 - a) / .3, 0, 1); C[..., 1] += np.maximum(0, .62 * C[..., 0] - C[..., 1]) * thin; C[..., 2] += np.maximum(0, .42 * C[..., 0] - C[..., 2]) * thin
+    soft = np.clip(np.arange(H, dtype=np.float32) / 64, 0, 1)[:, None]; soft = soft * soft * (3 - 2 * soft); C, a = C * soft[..., None], a * soft  # what reaches the top edge fades out there
     return np.clip(np.minimum(C, (a * 255)[..., None]), 0, 255), a
 
 def smoke(f, C, a, bg):
