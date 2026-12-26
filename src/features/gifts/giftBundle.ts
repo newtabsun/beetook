@@ -1,0 +1,20 @@
+// Written by scripts/build-gift-video.py: gift videos that are part of the phone app, ready without any loading.
+export const BUNDLE: Record<string, number> = {
+  city_bus_1: require('../../../public/gifts/city_bus_1-v.mp4'),
+  dream_villa_1: require('../../../public/gifts/dream_villa_1-v.mp4'),
+  elephant_march_1: require('../../../public/gifts/elephant_march_1-v.mp4'),
+  express_train_2: require('../../../public/gifts/express_train_2-v.mp4'),
+  fire_dragon_1: require('../../../public/gifts/fire_dragon_1-v.mp4'),
+  lion_battle_1: require('../../../public/gifts/lion_battle_1-v.mp4'),
+  lion_pride_1: require('../../../public/gifts/lion_pride_1-v.mp4'),
+  luxury_car_2: require('../../../public/gifts/luxury_car_2-v.mp4'),
+  rainbow_jet_2: require('../../../public/gifts/rainbow_jet_2-v.mp4'),
+  royal_lion_1: require('../../../public/gifts/royal_lion_1-v.mp4'),
+  royal_march_1: require('../../../public/gifts/royal_march_1-v.mp4'),
+  speed_king_1: require('../../../public/gifts/speed_king_1-v.mp4'),
+  street_racer_2: require('../../../public/gifts/street_racer_2-v.mp4'),
+  super_yacht_1: require('../../../public/gifts/super_yacht_1-v.mp4'),
+  tiger_battle_1: require('../../../public/gifts/tiger_battle_1-v.mp4'),
+  tiger_roar_1: require('../../../public/gifts/tiger_roar_1-v.mp4'),
+  village_home_1: require('../../../public/gifts/village_home_1-v.mp4'),
+};

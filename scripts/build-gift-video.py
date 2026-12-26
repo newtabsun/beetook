@@ -75,6 +75,11 @@ def key(im, kind, mode=''):
     soft = np.clip(np.arange(H, dtype=np.float32) / 64, 0, 1)[:, None]; soft = soft * soft * (3 - 2 * soft); C, a = C * soft[..., None], a * soft  # what reaches the top edge fades out there
     return np.clip(np.minimum(C, (a * 255)[..., None]), 0, 255), a
 
+def bundle(out):
+    """The list of the videos that go into the phone app itself."""
+    names = sorted(p.name[:-6] for p in out.glob('*-v.mp4'))
+    (out.parent.parent / 'src/features/gifts/giftBundle.ts').write_text('// Written by scripts/build-gift-video.py: gift videos that are part of the phone app, ready without any loading.\nexport const BUNDLE: Record<string, number> = {\n' + ''.join(f"  {n}: require('../../../public/gifts/{n}-v.mp4'),\n" for n in names) + '};\n')
+
 def smoke(f, C, a, bg):
     """Thin red, yellow or blue smoke in front of green looks olive or teal: colour and opacity follow from the thick smoke near it."""
     g = cv2.resize(f, None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA); R, G, B = g[..., 0], g[..., 1], g[..., 2]; F, W = 0, 1e-4
@@ -105,6 +110,7 @@ if __name__ == '__main__':
     parts = []
     for p in cut.split(','):
         r, _, x = p.partition('x'); s, e = map(float, r.split('-')); parts.append((s, e, float(x or 1)))
+    master = out.parent.parent / 'scripts' / 'gift-masters' / f'{art}.mp4'; master.parent.mkdir(exist_ok=True)
     dur = sum((e - s) / x for s, e, x in parts); times = []
     for s, e, x in parts: times += [s + i * x / FPS for i in range(round((e - s) / x * FPS))]
     fade = min(.6, dur / 6); sound = bool(probe(src, 'codec_name', 'a'))
@@ -112,7 +118,7 @@ if __name__ == '__main__':
         f'concat=n={len(parts)}:v=0:a=1,afade=out:st={dur - fade}:d={fade},loudnorm=I=-20:TP=-3:LRA=9,aresample=44100[a]'
     enc = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{SW}x{SH}', '-r', str(FPS), '-i', '-'] + (['-i', src, '-filter_complex', af, '-map', '0:v', '-map', '[a]', '-c:a', 'aac', '-b:a', '96k', '-ac', '1'] if sound else []) +
         ['-vf', 'scale=out_color_matrix=bt709:out_range=tv', '-c:v', 'libx264', '-profile:v', 'high', '-level', '4.0', '-preset', 'slow', '-crf', '25', '-maxrate', '3500k', '-bufsize', '5000k', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
-         '-movflags', '+faststart', str(out / f'{art}.mp4')], stdin=subprocess.PIPE)
+         '-movflags', '+faststart', str(master)], stdin=subprocess.PIPE)
     want = [round(t * rate) for t in times]; need = set(want); at = 0; kind = None; photo = round(still * rate)
     gaps = []
     for im in frames(src): kind = kind or kind_of(im); gaps.append(ground(im, kind))
@@ -135,7 +141,8 @@ if __name__ == '__main__':
                 sheet[:SH // 2, 728:] = cv2.resize(np.clip(a * 255 + .5, 0, 255).astype(np.uint8), (360, 640), interpolation=cv2.INTER_AREA)[..., None]
             enc.stdin.write(sheet.tobytes()); at += 1
     enc.stdin.close(); enc.wait()
-    # the light file for slow lines
-    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(out / f'{art}.mp4'), '-vf', 'scale=680:800:flags=lanczos', '-c:v', 'libx264', '-profile:v', 'high', '-level', '3.1', '-preset', 'veryslow', '-crf', '28', '-maxrate', '900k', '-bufsize', '1400k', '-pix_fmt', 'yuv420p',
-        '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-c:a', 'aac', '-b:a', '48k', '-movflags', '+faststart', str(out / f'{art}-q.mp4')], check=True)
-    print(kind, at, 'frames', round(dur, 2), 's', (out / f'{art}.mp4').stat().st_size // 1024, 'KB')
+    # what people get: one small file for everybody
+    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(master), '-vf', 'scale=816:960:flags=lanczos', '-c:v', 'libx264', '-profile:v', 'high', '-preset', 'veryslow', '-crf', '31', '-x264-params', 'aq-mode=3:ref=4:bframes=4:deblock=-1,-1', '-maxrate', '1000k', '-bufsize', '1800k', '-pix_fmt', 'yuv420p',
+        '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-c:a', 'aac', '-b:a', '48k', '-movflags', '+faststart', str(out / f'{art}-v.mp4')], check=True)
+    bundle(out)
+    print(kind, at, 'frames', round(dur, 2), 's', (out / f'{art}-v.mp4').stat().st_size // 1024, 'KB')

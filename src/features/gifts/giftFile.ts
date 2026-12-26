@@ -1,49 +1,62 @@
-// Gift videos: loaded once, whole, before they play. A slow line gets the light file (same film, a third of the bytes);
-// as long as bytes keep coming we wait for them. Two requests for the same gift share one download.
+// Gift videos: in the phone app they are built in. Anything else (the browser, gifts newer than the app) is loaded once, whole,
+// before it plays, and then kept for good. A cut line never starts over: the next try goes on where the last one stopped.
+import { useEffect, useState } from 'react';
 import { giftVideo, type GiftArt } from '../../lib/gifts';
-import { fetchGift, kept, slowLine } from './giftFetch';
+import { fetchGift, kept } from './giftFetch';
 
-export interface Ctl { stop?: () => void }
-export type GiftFetch = (url: string, name: string, onBytes: (got: number, total: number) => void, ctl: Ctl) => Promise<string>;
-const FAST = 6e6 / 8; // bytes per second from which the full file is worth it
-const STILL_MS = 12_000; // nothing arrives for so long: give up
-const LONGEST_MS = 60_000;
-interface Job { file: Promise<string>; ctl: Ctl; wanted: boolean; hear: Set<(part: number) => void> }
-const jobs = new Map<string, Job>(); let speed: number | null = null;
+/** One try to load the rest of a file. Throws 'missing' when there is no such file. */
+export type GiftFetch = (url: string, name: string, onBytes: (got: number, total: number) => void, cut: (stop: () => void) => void) => Promise<string>;
+const STILL_MS = 15_000; // nothing arrives for so long: cut and go on with a new request
+const VIEWER_MS = 180_000; // a gift somebody else sent is worth waiting for, but not for ever
+interface Job { file: Promise<string>; part: number; users: Set<(part: number) => void>; quit: () => void }
+const jobs = new Map<string, Job>(); const here = new Set<string>();
+const sleep = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 
-async function load(url: string, name: string, ctl: Ctl, tell: (part: number) => void, tooSlow?: () => void) {
-  const t0 = Date.now(); let last = t0; let size = 0;
-  const watch = setInterval(() => { const t = Date.now(); if (t - last > STILL_MS || t - t0 > LONGEST_MS) ctl.stop?.(); }, 1000);
-  try {
-    const uri = await fetchGift(url, name, (got, total) => {
-      last = Date.now(); size = got; if (total) tell(got / total); const s = (last - t0) / 1000;
-      if (tooSlow && s > 1.2 && total && (total - got) / (got / s) > 2.5) { speed = got / s; tooSlow(); }
-    }, ctl);
-    const s = (Date.now() - t0) / 1000; if (size > 100_000 && s > 0.12) speed = size / s; // quicker than that came from the cache
-    return uri;
-  } finally { clearInterval(watch); }
-}
-async function pick(art: GiftArt, ctl: Ctl, tell: (part: number) => void) {
-  const light = `${art.src}-q`; const have = (await kept(art.src)) ?? (await kept(light)); if (have) return have;
-  if (speed === null ? !slowLine() : speed > FAST) {
-    let changed = false;
-    try { return await load(giftVideo(art), art.src, ctl, tell, () => { changed = true; ctl.stop?.(); }); } catch (e) { if (!changed) throw e; }
-  }
-  return load(giftVideo(art, true), light, ctl, tell);
-}
-function start(art: GiftArt, wanted: boolean): Job {
-  let j = jobs.get(art.src);
-  if (!j) {
-    const hear = new Set<(part: number) => void>(); const ctl: Ctl = {};
-    j = { ctl, wanted, hear, file: pick(art, ctl, (n) => hear.forEach((f) => f(n))) };
-    const me = j; jobs.set(art.src, j); const over = () => { if (jobs.get(art.src) === me) jobs.delete(art.src); }; j.file.then(over, over);
-  }
-  if (wanted) j.wanted = true;
-  jobs.forEach((x, k) => { if (k !== art.src && !x.wanted) { jobs.delete(k); x.ctl.stop?.(); } }); // only looked at, not sent: must not hold up this one
+function begin(art: GiftArt): Job {
+  let over = false; let stop: (() => void) | null = null;
+  const j: Job = { part: 0, users: new Set(), quit: () => { over = true; stop?.(); }, file: Promise.resolve('') };
+  j.file = (async () => {
+    const have = await kept(art.src).catch(() => null); if (have) return have;
+    let wait = 300; let missing = 0;
+    for (;;) {
+      if (over) throw new Error('not needed any more');
+      let last = Date.now(); const watch = setInterval(() => { if (Date.now() - last > STILL_MS) { last = Date.now(); stop?.(); } }, 1000);
+      try {
+        return await fetchGift(giftVideo(art), art.src, (got, total) => { last = Date.now(); wait = 300; if (total) { j.part = got / total; j.users.forEach((f) => f(j.part)); } }, (f) => { stop = f; });
+      } catch (e) { if (String(e).includes('missing') && ++missing >= 3) throw e; } finally { clearInterval(watch); stop = null; }
+      if (!over) await sleep(wait); wait = Math.min(wait * 1.8, 4000);
+    }
+  })();
+  const end = () => { if (jobs.get(art.src) === j) jobs.delete(art.src); };
+  j.file.then(() => { here.add(art.src); end(); }, end);
   return j;
 }
-export function giftFile(art: GiftArt, onPart?: (part: number) => void): Promise<string> {
-  const j = start(art, true); if (onPart) j.hear.add(onPart); return j.file;
+/** Everybody who needs the file joins the same job; when the last one leaves it stops (what has arrived stays). */
+function join(art: GiftArt, onPart: (part: number) => void) {
+  let j = jobs.get(art.src); if (!j) { j = begin(art); jobs.set(art.src, j); }
+  const job = j; job.users.add(onPart); if (job.part) onPart(job.part);
+  return { file: job.file, leave: () => { if (job.users.delete(onPart) && !job.users.size && jobs.get(art.src) === job) { jobs.delete(art.src); job.quit(); } } };
 }
-/** Loads ahead, as soon as somebody picks the gift. */
-export function warmGiftFile(art: GiftArt) { void start(art, false).file.catch(() => undefined); }
+export function giftFile(art: GiftArt, onPart: (part: number) => void = () => undefined): Promise<string> {
+  const use = join(art, (n) => onPart(n));
+  return new Promise<string>((ok, no) => {
+    const t = setTimeout(() => { use.leave(); no(new Error('too late')); }, VIEWER_MS);
+    use.file.then((u) => { clearTimeout(t); ok(u); }, (e) => { clearTimeout(t); no(e as Error); });
+  });
+}
+/** For the gift box: loads the picked gift; it can be sent once this is ready. Another pick or closing the box stops the loading. */
+export function useGiftReady(art: GiftArt | null | undefined): { ready: boolean; part: number } {
+  const src = art?.video ? art.src : null; const [at, setAt] = useState<{ src: string | null; ready: boolean; part: number }>({ src: null, ready: false, part: 0 });
+  useEffect(() => {
+    if (!src || here.has(src)) return undefined;
+    let on = true; let again: ReturnType<typeof setTimeout> | undefined; let leave = () => undefined as void;
+    const go = () => {
+      const use = join({ src } as GiftArt, (n) => { if (on) setAt({ src, ready: false, part: n }); }); leave = use.leave;
+      use.file.then(() => { if (on) setAt({ src, ready: true, part: 1 }); }, () => { if (on) again = setTimeout(go, 4000); });
+    };
+    go();
+    return () => { on = false; clearTimeout(again); leave(); };
+  }, [src]);
+  if (!src || here.has(src)) return { ready: true, part: 1 };
+  return at.src === src ? at : { ready: false, part: 0 };
+}

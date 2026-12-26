@@ -7,7 +7,7 @@ import { GiftEmblem } from '../../components/GiftEmblem';
 import { TIERS, formatCoins, formatGiftCount, giftPicture, useGiftCatalog, type GiftItem } from '../../lib/gifts';
 import { Icon } from '../../components/Icons';
 import { colors } from '../../theme';
-import { warmGiftFile } from './giftFile';
+import { useGiftReady } from './giftFile';
 import { giftSoundOff, setGiftSoundOff } from './giftSoundRules';
 
 /** Filters by price, close enough to each other that no list gets endless. */
@@ -39,6 +39,7 @@ export function GiftTray({ onSend, coins, busy, onRecharge, height = 300 }: {
   const [mute, setMute] = useState(giftSoundOff);
   const tabs = useMemo(() => FILTERS.filter((f) => gifts.some((x) => x.coins >= f.from && x.coins <= f.to)), [gifts]);
   const list = useMemo(() => { const f = FILTERS.find((x) => x.k === filter)!; return gifts.filter((x) => x.coins >= f.from && x.coins <= f.to); }, [gifts, filter]);
+  const film = useGiftReady(gifts.find((x) => x.id === id)?.art); // a gift with a film can be sent once the film is here
   if (!gifts.length) {
     return loading
       ? <ActivityIndicator color={colors.primary} style={{ paddingVertical: 24 }} />
@@ -63,7 +64,7 @@ export function GiftTray({ onSend, coins, busy, onRecharge, height = 300 }: {
       <GiftRows key={filter} list={list} height={height} render={(x) => {
           const on = id === x.id;
           return (
-            <Pressable key={x.id} testID={`gift-${x.id}`} accessibilityLabel={`${x.name} ${x.coins} coins`} accessibilityState={{ selected: on }} onPress={() => { if (!on) setQty(1); setId(x.id); if (x.art && x.tier >= 3) { if (x.art.video) warmGiftFile(x.art); void ExpoImage.prefetch(giftPicture(x.art, 'l'), 'memory-disk'); } }}
+            <Pressable key={x.id} testID={`gift-${x.id}`} accessibilityLabel={`${x.name} ${x.coins} coins`} accessibilityState={{ selected: on }} onPress={() => { if (!on) setQty(1); setId(x.id); if (x.art && !x.art.video && x.tier >= 3) void ExpoImage.prefetch(giftPicture(x.art, 'l'), 'memory-disk'); }}
               style={[t.card, on && { borderColor: TIERS[x.tier].c1, backgroundColor: 'rgba(255,255,255,0.15)' }]}>
               <View style={{ transform: [{ scale: on ? 1.08 : 1 }] }}><GiftEmblem gift={x} size={x.art ? 70 : 56} wide={1.35} /></View>
               <Text numberOfLines={1} style={t.name}>{x.name}</Text>
@@ -82,8 +83,9 @@ export function GiftTray({ onSend, coins, busy, onRecharge, height = 300 }: {
       {short && onRecharge
         ? <Pressable style={t.send} onPress={onRecharge}><Text style={t.sendT}>Recharge</Text></Pressable>
         : (
-          <Pressable testID="gift-send" accessibilityLabel="Send gift" disabled={busy || !g || short} style={[t.send, { opacity: g && !busy && !short ? 1 : 0.4 }]} onPress={() => { if (g) onSend(g, qty); }}>
-            {busy ? <ActivityIndicator color="#000" /> : <Text numberOfLines={1} style={t.sendT}>{g ? `Send ${g.name}${qty > 1 ? ` ×${qty}` : ''} · 🪙 ${formatCoins(total)}` : 'Select a gift'}</Text>}
+          <Pressable testID="gift-send" accessibilityLabel="Send gift" disabled={busy || !g || short || !film.ready} style={[t.send, { opacity: g && !busy && !short ? 1 : 0.4 }, !film.ready && { backgroundColor: '#7A5A1E', overflow: 'hidden' }]} onPress={() => { if (g) onSend(g, qty); }}>
+            {!film.ready && <View testID="gift-loading" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${Math.round(film.part * 100)}%`, backgroundColor: '#FFA500' }} />}
+            {busy ? <ActivityIndicator color="#000" /> : !film.ready && g ? <Text numberOfLines={1} style={[t.sendT, { color: '#fff' }]}>Getting {g.name} ready · {Math.round(film.part * 100)}%</Text> : <Text numberOfLines={1} style={t.sendT}>{g ? `Send ${g.name}${qty > 1 ? ` ×${qty}` : ''} · 🪙 ${formatCoins(total)}` : 'Select a gift'}</Text>}
           </Pressable>
         )}
     </View>

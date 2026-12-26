@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { giftLaneBase, onGiftLaneBase, onGiftPlay, type GiftPlay } from '../../lib/giftFx';
-import { canPlay } from '../../../modules/alpha-video';
 import { GiftComing } from './GiftComing';
 import { GiftLane } from './GiftLane';
 import { giftFile } from './giftFile';
@@ -70,7 +69,7 @@ export function GiftFxHost() {
   }, [next]);
   useEffect(() => onGiftPlay((p) => {
     if (p.gift.tier < 3) { add(p); return; }
-    if (!p.gift.art?.video || !canPlay()) { line(p); return; }
+    if (!p.gift.art?.video ) { line(p); return; }
     // A video takes its place in the line once it is loaded; until then the other gifts go on.
     const i = coming.current.findIndex((x) => keyOf(x) === keyOf(p));
     if (i >= 0) { coming.current[i] = { ...coming.current[i], qty: coming.current[i].qty + p.qty }; return; }
@@ -88,7 +87,7 @@ export function GiftFxHost() {
     <>
       {lanes.length > 0 && <View pointerEvents="none" style={[fx.lanes, { bottom: Math.min(base ?? Math.max(330, height * 0.42), height - 230) }]}>{lanes.map((x) => <GiftLane key={x.id} play={x.play} count={x.count} slot={x.slot} seed={x.id} leaving={x.leaving} onGone={() => gone(x.id)} />)}</View>}
       {load && !cur && <GiftComing play={load.play} part={load.part} />}
-      {cur && (cur.gift.art?.video ? <GiftVideo key={cur.id} play={cur} uri={cur.uri ?? null} seed={cur.id} onEnd={next} /> : <GiftStage key={cur.id} play={cur} seed={cur.id} speed={speed} onEnd={next} />)}
+      {cur && (cur.gift.art?.video ? <GiftVideo key={cur.id} play={cur} uri={cur.uri ?? null} onEnd={next} /> : <GiftStage key={cur.id} play={cur} seed={cur.id} speed={speed} onEnd={next} />)}
     </>
   );
 }

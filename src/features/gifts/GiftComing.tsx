@@ -1,17 +1,18 @@
 // Shown while the video of a big gift is still loading, so everybody sees at once that it was sent.
+// Without `part` it is the plain notice for a phone that cannot play the film at all.
 import { StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { giftPicture } from '../../lib/gifts';
 import type { GiftPlay } from '../../lib/giftFx';
 
-export function GiftComing({ play, part }: { play: GiftPlay; part: number }) {
+export function GiftComing({ play, part }: { play: GiftPlay; part?: number }) {
   return (
     <View testID="gift-coming" pointerEvents="none" style={c.root}>
       <View style={c.box}>
         <Image source={{ uri: giftPicture(play.gift.art!) }} style={c.pic} contentFit="contain" />
         <View style={{ flexShrink: 1 }}>
           <Text numberOfLines={1} style={c.text}>{play.from}  →  <Text style={c.name}>{play.gift.name}</Text></Text>
-          <View style={c.line}><View style={[c.done, { width: `${Math.round(Math.min(1, Math.max(0.04, part)) * 100)}%` }]} /></View>
+          {part !== undefined && <View style={c.line}><View style={[c.done, { width: `${Math.round(Math.min(1, Math.max(0.04, part)) * 100)}%` }]} /></View>}
         </View>
       </View>
     </View>

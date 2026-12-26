@@ -10,6 +10,7 @@ const LIST = [
   g('football', 'Football', 200, 2, { src: 'football_1', r: 1.005, fx: 'roll' }),
   g('the_king', 'The King', 2870, 3, { src: 'the_king_1', r: 0.934, fx: 'royal', glow: '#FFBD71', ribbon: [0.5, 0.81, 0.44, -5] }),
   g('royal_lion', 'Royal Lion', 4000, 3, { src: 'royal_lion_1', r: 1.701, fx: 'royal', video: true }),
+  g('newer', 'Newer Gift', 4500, 3, { src: 'newer_gift_1', r: 1.212, fx: 'royal', video: true }), // not built into the app: has to be loaded
   g('broken', 'Broken Video', 4000, 3, { src: 'my_diamond_1', r: 0.673, fx: 'frost', video: true }),
 ];
 export function GiftTest() {

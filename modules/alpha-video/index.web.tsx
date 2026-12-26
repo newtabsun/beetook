@@ -4,11 +4,7 @@ import type { AlphaVideoProps } from './index';
 
 export type { AlphaVideoProps } from './index';
 export const NEAR_END_MS = 580;
-let able: boolean | null = null;
-export const canPlay = () => {
-  if (able === null) try { const c = document.createElement('canvas'); const g = c.getContext('webgl'); able = !!g; g?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { able = false; }
-  return able;
-};
+export const canPlay = () => true;
 
 const VS = `attribute vec2 p; varying vec2 vC; varying vec2 vA;
 void main(){ gl_Position=vec4(p*2.0-1.0,0.0,1.0); float y=1.0-p.y; vC=vec2((0.5+p.x*719.0)/1088.0,y); vA=vec2((728.5+p.x*359.0)/1088.0,(0.5+y*639.0)/1280.0); }`;
@@ -27,13 +23,27 @@ function painter(canvas: HTMLCanvasElement) {
   return { draw: (v: HTMLVideoElement) => { g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, v); g.drawArrays(g.TRIANGLE_STRIP, 0, 4); }, close: () => g.getExtension('WEBGL_lose_context')?.loseContext() };
 }
 
-export function AlphaVideo({ uri, volume, onStart, onNearEnd, onEnd, onFail }: AlphaVideoProps) {
+/** Without WebGL: the same by hand at half size. Slower, but it works everywhere. */
+function byHand(canvas: HTMLCanvasElement) {
+  const g = canvas.getContext('2d'); const c = document.createElement('canvas'); c.width = 544; c.height = 640; const q = c.getContext('2d', { willReadFrequently: true }); if (!g || !q) return null;
+  canvas.width = 360; canvas.height = 640; const out = g.createImageData(360, 640);
+  return { draw: (v: HTMLVideoElement) => {
+    q.drawImage(v, 0, 0, 544, 640); const d = q.getImageData(0, 0, 544, 640).data; const o = out.data;
+    for (let y = 0; y < 640; y++) for (let x = 0; x < 360; x++) {
+      const i = (y * 544 + x) * 4; const k = (y * 360 + x) * 4; const a = Math.min(1, Math.max(0, (d[((y >> 1) * 544 + 364 + (x >> 1)) * 4] / 255 - 0.02) / 0.96)); const f = a > 0.004 ? 1 / a : 0;
+      o[k] = d[i] * f; o[k + 1] = d[i + 1] * f; o[k + 2] = d[i + 2] * f; o[k + 3] = a * 255;
+    }
+    g.putImageData(out, 0, 0);
+  }, close: () => undefined };
+}
+
+export function AlphaVideo({ uri, volume, simple, onStart, onNearEnd, onEnd, onFail }: AlphaVideoProps) {
   const canvas = useRef<HTMLCanvasElement>(null); const cb = useRef({ onStart, onNearEnd, onEnd, onFail }); cb.current = { onStart, onNearEnd, onEnd, onFail };
   useEffect(() => {
     let over = false; let shown = false; let near = false; let raf = 0;
     const stop = (f?: () => void) => { if (over) return; over = true; cancelAnimationFrame(raf); f?.(); };
-    const paint = canvas.current && painter(canvas.current);
-    if (!paint) { cb.current.onFail('no WebGL'); return undefined; }
+    const paint = canvas.current && ((simple ? null : painter(canvas.current)) ?? byHand(canvas.current));
+    if (!paint) { cb.current.onFail('no canvas'); return undefined; }
     const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto'; v.src = uri; v.muted = volume <= 0; v.volume = Math.min(1, Math.max(0, volume));
     let last = -1;
     const tick = () => {
@@ -45,9 +55,12 @@ export function AlphaVideo({ uri, volume, onStart, onNearEnd, onEnd, onFail }: A
       if (!near && v.duration - v.currentTime <= NEAR_END_MS / 1000) { near = true; cb.current.onNearEnd(); }
     };
     v.onended = () => stop(() => cb.current.onEnd()); v.onerror = () => stop(() => cb.current.onFail(`video ${v.error?.code}`));
-    v.play().catch(() => { v.muted = true; return v.play(); }).catch((e) => stop(() => cb.current.onFail(String(e)))); // sound needs a tap first in some browsers: then without sound
+    // Sound needs a tap first in some browsers: then without sound. A tab nobody looks at may refuse altogether: try again until it plays.
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const go = () => { if (over) return; v.play().catch(() => { if (over) return undefined; v.muted = true; return v.play(); }).catch(() => { if (!over) again = setTimeout(go, 400); }); };
+    go();
     raf = requestAnimationFrame(tick);
-    return () => { stop(); v.onended = null; v.onerror = null; v.pause(); v.removeAttribute('src'); v.load(); paint.close(); };
+    return () => { stop(); clearTimeout(again); v.onended = null; v.onerror = null; v.pause(); v.removeAttribute('src'); v.load(); paint.close(); };
   }, [uri]); // eslint-disable-line react-hooks/exhaustive-deps
   return <canvas ref={canvas} width={720} height={1280} data-testid="gift-video" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />;
 }
