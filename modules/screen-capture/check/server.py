@@ -6,6 +6,11 @@ VOICE = base64.b64encode(open('beep.mp3', 'rb').read()).decode()
 TEXT = 'ሰላም! ገፁን አያለሁ። Next page የሚለውን ይንኩ።'
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def do_GET(self):  # how loud is it? "until" holds the moment when the person stops talking
+        try: talks = time.time() < float(open('until').read())
+        except Exception: talks = False
+        b = str((-35 if int(time.time() * 5) % 3 == 0 else -18) if talks else -58).encode()
+        self.send_response(200); self.send_header('content-length', str(len(b))); self.send_header('cache-control', 'no-store'); self.end_headers(); self.wfile.write(b)
     def do_POST(self):
         d = json.loads(self.rfile.read(int(self.headers['content-length'])))
         img, snd = d.get('image'), d.get('audio')

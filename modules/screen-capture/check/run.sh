@@ -1,3 +1,33 @@
-E=$ANDROID_HOME/emulator; ls $E/lib64 | grep -iE "pulse|asound"; env | grep -iE "pulse|QEMU|XDG|^HOME"; ls -la /tmp/pulse.sock /run/user/$(id -u)/pulse; pactl info | head -5; pactl list clients short; sudo apt-get install -y -q strace >/dev/null 2>&1
-echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t2 -k "system-images;android-33;google_apis;x86_64" >/dev/null 2>&1
-for d in pa alsa none; do echo "== $d"; QEMU_AUDIO_DRV=$d PULSE_LOG=4 timeout 45 strace -f -o /tmp/st.txt -e trace=connect,openat $E/emulator -avd t2 -port 5560 -no-window -gpu swiftshader_indirect -no-snapshot -allow-host-audio -no-boot-anim > /tmp/o.txt 2>&1 & sleep 30; pactl list clients short; wait %1 2>/dev/null; wait; grep -iE "pulse|audio|context|protocol|alsa" /tmp/o.txt | head -20; grep -iE "pulse|asound" /tmp/st.txt | grep -v ENOENT | tail -15; grep -iE "pulse" /tmp/st.txt | grep -c ENOENT; done
+#!/bin/bash
+# Desu on a real Android system: shares the screen, walks to other pages, talks, and prints what the server received.
+set -u
+cd "$(dirname "$0")"; APK=$OLDPWD/$1; APP=com.beetook.app
+sudo apt-get install -y -q imagemagick ffmpeg >/dev/null 2>&1
+ffmpeg -v error -y -f lavfi -i "sine=440:duration=5" -b:a 48k beep.mp3; python3 server.py > server.log 2>&1 &
+dump() { for _ in 1 2 3; do adb shell uiautomator dump /sdcard/ui.xml 2>/dev/null | grep -q dumped && break; done; adb shell cat /sdcard/ui.xml; }
+tap() { local b; b=$(dump | tr '>' '\n' | grep -m1 -E "(text|content-desc)=\"$1\"" | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/'); [ -z "$b" ] && { echo "NOT FOUND: $1"; return 1; }; set -- $b; adb shell input tap $((($1+$3)/2)) $((($2+$4)/2)); }
+pic() { convert "$1" -resize 270x -quality 50 s.jpg && base64 -w 3000 s.jpg | awk -v n="$2" '{print "IMG screen-" n " " NR-1 " " $0}'; }
+shot() { adb exec-out screencap -p > s.png; pic s.png "$1"; }
+say() { dump | tr '>' '\n' | grep -oE 'text="[^"]+"' | tr '\n' ' '; echo; }
+adb shell settings put global hide_error_dialogs 1; adb logcat -c
+adb install -r "$APK" || exit 1; adb shell pm grant $APP android.permission.RECORD_AUDIO
+adb shell am start -n $APP/.MainActivity >/dev/null
+for i in $(seq 1 40); do sleep 3; dump | grep -q "Open Desu" && break; done
+tap "Open Desu"; sleep 5; shot page; say
+tap "Share screen"; sleep 2; tap "Allow &amp; Share Screen"; sleep 3; shot dialog; tap "Start now"; sleep 5; shot small; say
+for i in 1 2 3; do tap "Next page"; sleep 1; done
+speak() { python3 -c "import time;print(time.time()+1.8)" > until; sleep 1.8; }; reqs() { grep -c voice_turn server.log; }
+tap "Talk to Desu"; sleep 2; shot listening; speak; sleep 5; shot speaking; echo "one tap, one sentence: $(reqs) question"; [ -f frame.jpg ] && pic frame.jpg frame3
+sleep 12; speak; sleep 5; echo "second sentence without touching: $(reqs)"; sleep 12
+tap "Next page"; rm -f frame.jpg; speak; sleep 5; echo "third, on another page: $(reqs)"; [ -f frame.jpg ] && pic frame.jpg frame4; sleep 1
+speak; sleep 5; echo "cut in while he speaks: $(reqs)"; sleep 12
+adb shell dumpsys audio | grep -iE "session.*(rec|src)|VOICE_COMM" | head -4
+tap "Turn the mic off"; sleep 2; N=$(reqs); speak; sleep 5; echo "mic off, extra questions: $(( $(reqs) - N ))"; echo "recording now:"; adb shell dumpsys audio | grep -A3 -i "recording activity" | head -5
+ffprobe -v error -show_entries stream=codec_name,sample_rate,channels,duration,bit_rate -of csv voice.m4a
+tap "Open Desu page"; sleep 2; shot full; adb shell input keyevent 4; sleep 2; echo "after back:"; say
+adb shell dumpsys media_projection | head -8; adb shell dumpsys audio | grep -iE "com.beetook|player piid.*(started|released|stopped)" | tail -14
+tap "Talk to Desu"; sleep 1; speak; sleep 3; for i in 1 2 3; do adb shell dumpsys audio | grep -E 'AudioPlaybackConfiguration.*state:started' | head -2; sleep 0.6; done; sleep 3
+tap "Stop sharing and close Desu"; sleep 2; echo "closed:"; say; adb shell dumpsys media_projection | head -5; adb shell dumpsys activity services $APP | grep -c ScreenCaptureService
+cat server.log
+adb logcat -d -v time -s ReactNativeJS:V AndroidRuntime:E MediaRecorder:E | tail -40 | cut -c1-400
+# Last reason to run: open conversation (the microphone stays on, people can cut in).

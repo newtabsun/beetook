@@ -5,7 +5,6 @@ on:
     branches: [live-improvements]
     paths: ['modules/screen-capture/**', '.github/workflows/desu-check.yml']
 env:
-  QEMU_AUDIO_DRV: pa
   EXPO_PUBLIC_DESU_URL: 'http://10.0.2.2:8123'
 permissions:
   contents: read
@@ -23,9 +22,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: phone.apk
-          key: desu-${{ hashFiles('src/**', 'modules/**', 'App.tsx', 'index.ts', 'package.json', 'app.json') }}
+          key: desu2-${{ hashFiles('src/**', 'modules/**', '!modules/screen-capture/check/**', 'App.tsx', 'index.ts', 'package.json', 'app.json') }}
       - if: steps.apk.outputs.cache-hit != 'true'
         run: corepack enable && pnpm install --no-frozen-lockfile
+      - name: The emulator hears nothing, so in this build the test server says how loud it is
+        if: steps.apk.outputs.cache-hit != 'true'
+        run: python3 modules/screen-capture/check/patch.py
       - if: steps.apk.outputs.cache-hit != 'true'
         run: npx expo prebuild --platform android --no-install
         env: { CI: '1' }
@@ -36,14 +38,6 @@ jobs:
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      - name: A microphone and a loudspeaker for the emulator
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q pulseaudio pulseaudio-utils
-          pulseaudio --start --exit-idle-time=-1; sleep 2
-          pactl load-module module-native-protocol-unix auth-anonymous=1 socket=/tmp/pulse.sock
-          export PULSE_SERVER=unix:/tmp/pulse.sock; echo "PULSE_SERVER=$PULSE_SERVER" >> "$GITHUB_ENV"
-          pactl load-module module-null-sink sink_name=mic; pactl load-module module-null-sink sink_name=out
-          pactl set-default-sink out; pactl set-default-source mic.monitor; pactl info | tail -4
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
@@ -52,5 +46,5 @@ jobs:
           profile: pixel_5
           ram-size: 4096M
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -allow-host-audio -no-boot-anim
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash modules/screen-capture/check/run.sh phone.apk
