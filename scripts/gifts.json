@@ -123,7 +123,7 @@
   {"id": "fire_dragon", "name": "Fire Dragon", "emoji": "🐉", "coins": 11000, "file": "7.mp4 (2026-12-25)", "art": "fire_dragon_1", "fx": "royal", "video": "0-2.5x1.25,2.5-5x1.4,5-9 6.3 0,0.45,1"},
   {"id": "street_racer", "name": "Street Racer", "emoji": "🏍️", "coins": 12000, "file": "8.mp4 (2026-12-25, second set)", "art": "street_racer_2", "fx": "hero", "video": "0-3.41,10.08-14.2 0.6 0.02,0.52,0.96 clean"},
   {"id": "speed_king", "name": "Speed King", "emoji": "🏁", "coins": 13500, "file": "9.mp4 (2026-12-25, second set)", "art": "speed_king_1", "fx": "hero", "video": "0-5x1.6,5-9.5 6 0.3,0.84,0.68 clean"},
-  {"id": "luxury_car", "name": "Luxury Car", "emoji": "🚘", "coins": 16800, "file": "10.mp4 (2026-12-25, second set)", "art": "luxury_car_1", "fx": "royal", "video": "0-7.4 0.6 0,0.72,1 clean"},
+  {"id": "luxury_car", "name": "Luxury Car", "emoji": "🚘", "coins": 16800, "file": "Custom_Black_SUV_High-Speed_Cinematic_Drive720p.mp4", "art": "luxury_car_2", "fx": "royal", "video": "1.6-4.6x2.2,4.6-8.6x1.35,8.6-13x2 5.6 0,0.62,1 keep"},
   {"id": "city_bus", "name": "City Bus", "emoji": "🚌", "coins": 24000, "file": "11.mp4 (2026-12-25, second set)", "art": "city_bus_1", "fx": "hero", "video": "0-9x1.15 7 0,0.4,1 clean"},
   {"id": "village_home", "name": "Village Home", "emoji": "🛖", "coins": 28000, "file": "12.mp4 (2026-12-25, second set)", "art": "village_home_1", "fx": "royal", "video": "0-10.85x1.35 0.3 0,0.55,1 leaves"},
   {"id": "dream_villa", "name": "Dream Villa", "emoji": "🏡", "coins": 35000, "file": "13.mp4 (2026-12-25, second set)", "art": "dream_villa_1", "fx": "royal", "video": "0-4x1.15,4-11x2,11-15x1.4 1 0,0.6,1 keep"},

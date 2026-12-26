@@ -7,19 +7,15 @@ import { formatCoins } from '../../lib/gifts';
 import type { GiftPlay } from '../../lib/giftFx';
 import { giftFile } from './giftFile';
 import { giftSoundVolume } from './giftSound';
-import { curve, easeOut, smooth, span, turn } from './fxMath';
+import { curve } from './fxMath';
 import { GiftStage } from './GiftStage';
 
 const WAIT_MS = 6000; // for the file and the first picture
 const MAX_MS = 14_000; // whatever happens, the next gift gets its turn
-const THROW_MS = 850; const FADE_MS = 520; const LAND = 0.7;
-/** Thrown in from a lower corner (side -1 left, 1 right): flies in a bow, grows, lands a little too big and settles. */
-const thrown = (p: Animated.Value, W: number, H: number, side: number) => [
-  { translateX: curve(p, (t) => side * W * 0.95 * (1 - easeOut(span(t, 0, LAND)))) },
-  { translateY: curve(p, (t) => { const k = span(t, 0, LAND); return H * (0.42 * (1 - k) ** 2 - 0.5 * k * (1 - k)); }) },
-  { translateY: H / 2 }, { rotate: turn(p, (t) => side * 24 * (1 - smooth(span(t, 0, LAND)))) },
-  { scale: curve(p, (t) => 0.22 + 0.86 * smooth(span(t, 0, LAND)) - 0.08 * smooth(span(t, LAND, 1))) }, { translateY: -H / 2 },
-];
+const COME_MS = 700; const FADE_MS = 520;
+/** Comes from in front of the screen: starts far bigger than the screen and shrinks to its size, standing on the bottom edge.
+ *  Never smaller than the screen, so the edges of the video stay out of sight. */
+const zoomOut = (p: Animated.Value, H: number) => [{ translateY: H / 2 }, { scale: curve(p, (t) => 1 + 2.4 * (1 - t) ** 3) }, { translateY: -H / 2 }];
 export function GiftVideo({ play, seed, onEnd }: { play: GiftPlay; seed: number; onEnd: () => void }) {
   const { width } = useWindowDimensions(); const W = Math.min(width, 430); const H = (W * 16) / 9; const art = play.gift.art!;
   const [uri, setUri] = useState<string | null>(null); const [plain, setPlain] = useState(!canPlay()); const [on, setOn] = useState(false);
@@ -30,14 +26,14 @@ export function GiftVideo({ play, seed, onEnd }: { play: GiftPlay; seed: number;
   const leave = useCallback(() => { if (done.current) return; done.current = true; Animated.timing(out, { toValue: 0, duration: FADE_MS, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => end.current()); }, [out]);
   useEffect(() => {
     if (!on) return undefined;
-    Animated.timing(into, { toValue: 1, duration: THROW_MS, easing: Easing.linear, useNativeDriver: true }).start();
+    Animated.timing(into, { toValue: 1, duration: COME_MS, easing: Easing.linear, useNativeDriver: true }).start();
     const t = setTimeout(leave, MAX_MS);
     return () => clearTimeout(t);
   }, [on, into, leave]);
   if (plain) return <GiftStage play={play} seed={seed} speed={1} onEnd={onEnd} />;
   return (
     <View testID="gift-big" pointerEvents="none" style={v.root}>
-      <Animated.View style={{ width: W, height: H, opacity: Animated.multiply(out, into.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0, 1, 1] })), transform: thrown(into, W, H, seed % 2 ? -1 : 1) }}>
+      <Animated.View style={{ width: W, height: H, opacity: Animated.multiply(out, into.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 1, 1] })), transform: zoomOut(into, H) }}>
         {uri && <AlphaVideo uri={uri} volume={volume} onStart={() => setOn(true)} onNearEnd={leave /* fades where it stands, while it still moves */} onEnd={leave} onFail={() => (on ? leave() : setPlain(true))} />}
       </Animated.View>
       <Animated.View style={[v.text, { opacity: Animated.multiply(out, into.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0, 0, 1] })) }]}>
