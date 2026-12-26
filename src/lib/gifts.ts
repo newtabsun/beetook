@@ -12,7 +12,8 @@ export interface GiftItem { id: string; emoji: string; name: string; coins: numb
 
 const ART_BASE = Platform.OS === 'web' ? '' : (process.env.EXPO_PUBLIC_GIFT_URL ?? 'https://www.beetook.com');
 /** s = 256 px (list, side banner), l = 720 px (centre animation, tier 3 and up). */
-export const giftVideo = (art: GiftArt) => `${ART_BASE}/gifts/${art.src}.mp4`;
+/** light = the same film in a third of the bytes, for slow lines. */
+export const giftVideo = (art: GiftArt, light = false) => `${ART_BASE}/gifts/${art.src}${light ? '-q' : ''}.mp4`;
 export const giftPicture = (art: GiftArt, size: 's' | 'l' = 's') => `${ART_BASE}/gifts/${art.src}-${size}.webp`;
 
 /** Presentation per tier (colors used by emblems, picker headers and the full-screen animation). */

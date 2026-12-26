@@ -3,11 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { giftLaneBase, onGiftLaneBase, onGiftPlay, type GiftPlay } from '../../lib/giftFx';
+import { canPlay } from '../../../modules/alpha-video';
+import { GiftComing } from './GiftComing';
 import { GiftLane } from './GiftLane';
+import { giftFile } from './giftFile';
 import { GiftStage } from './GiftStage';
 import { GiftVideo } from './GiftVideo';
 
-type Play = GiftPlay & { id: number };
+type Ready = GiftPlay & { uri?: string | null };
+type Play = Ready & { id: number };
 const MAX_QUEUE = 10;
 
 interface Lane { id: number; key: string; play: GiftPlay; count: number; slot: number; leaving: boolean }
@@ -41,7 +45,7 @@ function useLanes() {
 }
 
 export function GiftFxHost() {
-  const queue = useRef<GiftPlay[]>([]);
+  const queue = useRef<Ready[]>([]); const coming = useRef<GiftPlay[]>([]); const [load, setLoad] = useState<{ play: GiftPlay; part: number } | null>(null);
   const busy = useRef(false);
   const seq = useRef(0);
   const [cur, setCur] = useState<Play | null>(null);
@@ -57,18 +61,34 @@ export function GiftFxHost() {
     setSpeed(queue.current.length > 3 ? 0.55 : queue.current.length > 1 ? 0.8 : 1);
     setCur({ ...n, id: ++seq.current });
   }, []);
-  useEffect(() => onGiftPlay((p) => {
-    if (p.gift.tier < 3) { add(p); return; }
+  const line = useCallback((p: Ready) => {
     const same = queue.current.findIndex((x) => keyOf(x) === keyOf(p));
     if (same >= 0) { queue.current[same] = { ...queue.current[same], qty: queue.current[same].qty + p.qty }; return; }
     if (queue.current.length >= MAX_QUEUE) queue.current.shift();
     queue.current.push(p);
     if (!busy.current) next();
-  }), [next, add]);
+  }, [next]);
+  useEffect(() => onGiftPlay((p) => {
+    if (p.gift.tier < 3) { add(p); return; }
+    if (!p.gift.art?.video || !canPlay()) { line(p); return; }
+    // A video takes its place in the line once it is loaded; until then the other gifts go on.
+    const i = coming.current.findIndex((x) => keyOf(x) === keyOf(p));
+    if (i >= 0) { coming.current[i] = { ...coming.current[i], qty: coming.current[i].qty + p.qty }; return; }
+    if (coming.current.length >= MAX_QUEUE) { line({ ...p, uri: null }); return; }
+    coming.current.push(p); const key = keyOf(p); let part = 0;
+    const show = () => { const now = coming.current[0]; if (now && keyOf(now) === key) setLoad({ play: now, part }); };
+    const wait = setTimeout(show, 350);
+    const ready = (uri: string | null) => {
+      clearTimeout(wait); const at = coming.current.findIndex((x) => keyOf(x) === key); const [mine] = coming.current.splice(at, 1);
+      setLoad((l) => (l && keyOf(l.play) === key ? (coming.current[0] ? { play: coming.current[0], part: 0 } : null) : l)); line({ ...mine, uri });
+    };
+    giftFile(p.gift.art, (n) => { part = n; setLoad((l) => (l && keyOf(l.play) === key ? { ...l, part: n } : l)); }).then(ready, () => ready(null));
+  }), [line, add]);
   return (
     <>
       {lanes.length > 0 && <View pointerEvents="none" style={[fx.lanes, { bottom: Math.min(base ?? Math.max(330, height * 0.42), height - 230) }]}>{lanes.map((x) => <GiftLane key={x.id} play={x.play} count={x.count} slot={x.slot} seed={x.id} leaving={x.leaving} onGone={() => gone(x.id)} />)}</View>}
-      {cur && (cur.gift.art?.video ? <GiftVideo key={cur.id} play={cur} seed={cur.id} onEnd={next} /> : <GiftStage key={cur.id} play={cur} seed={cur.id} speed={speed} onEnd={next} />)}
+      {load && !cur && <GiftComing play={load.play} part={load.part} />}
+      {cur && (cur.gift.art?.video ? <GiftVideo key={cur.id} play={cur} uri={cur.uri ?? null} seed={cur.id} onEnd={next} /> : <GiftStage key={cur.id} play={cur} seed={cur.id} speed={speed} onEnd={next} />)}
     </>
   );
 }

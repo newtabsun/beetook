@@ -3,7 +3,7 @@ name: Gift check
 on:
   push:
     branches: [live-improvements]
-    paths: ['modules/alpha-video/**', '.github/workflows/gift-check.yml']
+    paths: ['modules/alpha-video/**', '.github/workflows/gift-check.yml', 'src/features/gifts/**']
 env:
   EXPO_PUBLIC_GIFT_TEST: '1'
   EXPO_PUBLIC_GIFT_URL: 'http://10.0.2.2:8123'

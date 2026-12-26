@@ -1,26 +1,24 @@
 // The biggest gifts: a video with real transparency over the whole width, standing on the bottom of the screen.
-// Slow line, old phone or broken file: the same gift plays as a picture (GiftStage) instead of keeping people waiting.
+// The file is already loaded when this starts. No file, old phone or broken file: the same gift plays as a picture (GiftStage).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { AlphaVideo, canPlay } from '../../../modules/alpha-video';
 import { formatCoins } from '../../lib/gifts';
 import type { GiftPlay } from '../../lib/giftFx';
-import { giftFile } from './giftFile';
 import { giftSoundVolume } from './giftSound';
 import { curve } from './fxMath';
 import { GiftStage } from './GiftStage';
 
-const WAIT_MS = 6000; // for the file and the first picture
+const WAIT_MS = 6000; // for the first picture
 const MAX_MS = 14_000; // whatever happens, the next gift gets its turn
 const COME_MS = 700; const FADE_MS = 520;
 /** Comes from in front of the screen: starts far bigger than the screen and shrinks to its size, standing on the bottom edge.
  *  Never smaller than the screen, so the edges of the video stay out of sight. */
 const zoomOut = (p: Animated.Value, H: number) => [{ translateY: H / 2 }, { scale: curve(p, (t) => 1 + 2.4 * (1 - t) ** 3) }, { translateY: -H / 2 }];
-export function GiftVideo({ play, seed, onEnd }: { play: GiftPlay; seed: number; onEnd: () => void }) {
-  const { width } = useWindowDimensions(); const W = Math.min(width, 430); const H = (W * 16) / 9; const art = play.gift.art!;
-  const [uri, setUri] = useState<string | null>(null); const [plain, setPlain] = useState(!canPlay()); const [on, setOn] = useState(false);
+export function GiftVideo({ play, uri, seed, onEnd }: { play: GiftPlay; uri: string | null; seed: number; onEnd: () => void }) {
+  const { width } = useWindowDimensions(); const W = Math.min(width, 430); const H = (W * 16) / 9;
+  const [plain, setPlain] = useState(!uri || !canPlay()); const [on, setOn] = useState(false);
   const into = useRef(new Animated.Value(0)).current; const out = useRef(new Animated.Value(1)).current; const end = useRef(onEnd); end.current = onEnd; const [volume] = useState(() => giftSoundVolume(play.gift.coins));
-  useEffect(() => { let alive = true; if (!plain) giftFile(art).then((u) => { if (alive) setUri(u); }).catch(() => { if (alive) setPlain(true); }); return () => { alive = false; }; }, [art, plain]);
   useEffect(() => { if (on || plain) return undefined; const t = setTimeout(() => setPlain(true), WAIT_MS); return () => clearTimeout(t); }, [on, plain]);
   const done = useRef(false);
   const leave = useCallback(() => { if (done.current) return; done.current = true; Animated.timing(out, { toValue: 0, duration: FADE_MS, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => end.current()); }, [out]);

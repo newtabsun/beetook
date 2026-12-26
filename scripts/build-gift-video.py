@@ -134,4 +134,8 @@ if __name__ == '__main__':
                 sheet = np.zeros((SH, SW, 3), np.uint8); sheet[:, :W] = (C + .5).astype(np.uint8)
                 sheet[:SH // 2, 728:] = cv2.resize(np.clip(a * 255 + .5, 0, 255).astype(np.uint8), (360, 640), interpolation=cv2.INTER_AREA)[..., None]
             enc.stdin.write(sheet.tobytes()); at += 1
-    enc.stdin.close(); enc.wait(); print(kind, at, 'frames', round(dur, 2), 's', (out / f'{art}.mp4').stat().st_size // 1024, 'KB')
+    enc.stdin.close(); enc.wait()
+    # the light file for slow lines
+    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(out / f'{art}.mp4'), '-vf', 'scale=680:800:flags=lanczos', '-c:v', 'libx264', '-profile:v', 'high', '-level', '3.1', '-preset', 'veryslow', '-crf', '28', '-maxrate', '900k', '-bufsize', '1400k', '-pix_fmt', 'yuv420p',
+        '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-c:a', 'aac', '-b:a', '48k', '-movflags', '+faststart', str(out / f'{art}-q.mp4')], check=True)
+    print(kind, at, 'frames', round(dur, 2), 's', (out / f'{art}.mp4').stat().st_size // 1024, 'KB')
