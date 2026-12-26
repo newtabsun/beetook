@@ -16,7 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Can a cut download go on (byte ranges)
-        run: curl -s -o /dev/null -D - -H 'Range: bytes=100-199' https://www.beetook.com/favicon.ico | grep -iE '^HTTP|content-range|accept-ranges' || true
+        run: |
+          curl -s -o /dev/null -D - -H 'Range: bytes=100-199' https://www.beetook.com/favicon.ico | grep -iE '^HTTP|content-range|accept-ranges' || true
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/setup-java@v4
