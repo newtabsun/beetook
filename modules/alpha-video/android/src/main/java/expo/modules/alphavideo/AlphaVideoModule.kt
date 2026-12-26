@@ -9,7 +9,7 @@ class AlphaVideoModule : Module() {
     Name("AlphaVideo")
 
     View(AlphaVideoView::class) {
-      Events("onStart", "onEnd", "onFail")
+      Events("onStart", "onNearEnd", "onEnd", "onFail")
       Prop("path") { view: AlphaVideoView, v: String -> view.setPath(v) }
       Prop("volume") { view: AlphaVideoView, v: Double -> view.setVolume(v.toFloat()) }
       OnViewDestroys { view: AlphaVideoView -> view.close() }

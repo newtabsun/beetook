@@ -23,7 +23,7 @@ const thrown = (p: Animated.Value, W: number, H: number, side: number) => [
 export function GiftVideo({ play, seed, onEnd }: { play: GiftPlay; seed: number; onEnd: () => void }) {
   const { width } = useWindowDimensions(); const W = Math.min(width, 430); const H = (W * 16) / 9; const art = play.gift.art!;
   const [uri, setUri] = useState<string | null>(null); const [plain, setPlain] = useState(!canPlay()); const [on, setOn] = useState(false);
-  const into = useRef(new Animated.Value(0)).current; const out = useRef(new Animated.Value(1)).current; const [ms, setMs] = useState(0); const end = useRef(onEnd); end.current = onEnd; const [volume] = useState(() => giftSoundVolume(play.gift.coins));
+  const into = useRef(new Animated.Value(0)).current; const out = useRef(new Animated.Value(1)).current; const end = useRef(onEnd); end.current = onEnd; const [volume] = useState(() => giftSoundVolume(play.gift.coins));
   useEffect(() => { let alive = true; if (!plain) giftFile(art).then((u) => { if (alive) setUri(u); }).catch(() => { if (alive) setPlain(true); }); return () => { alive = false; }; }, [art, plain]);
   useEffect(() => { if (on || plain) return undefined; const t = setTimeout(() => setPlain(true), WAIT_MS); return () => clearTimeout(t); }, [on, plain]);
   const done = useRef(false);
@@ -31,14 +31,14 @@ export function GiftVideo({ play, seed, onEnd }: { play: GiftPlay; seed: number;
   useEffect(() => {
     if (!on) return undefined;
     Animated.timing(into, { toValue: 1, duration: THROW_MS, easing: Easing.linear, useNativeDriver: true }).start();
-    const t = setTimeout(leave, ms > 2000 ? Math.min(MAX_MS, ms - FADE_MS - 60) : MAX_MS); // fades where it stands, while it still moves
+    const t = setTimeout(leave, MAX_MS);
     return () => clearTimeout(t);
-  }, [on, ms, into, leave]);
+  }, [on, into, leave]);
   if (plain) return <GiftStage play={play} seed={seed} speed={1} onEnd={onEnd} />;
   return (
     <View testID="gift-big" pointerEvents="none" style={v.root}>
       <Animated.View style={{ width: W, height: H, opacity: Animated.multiply(out, into.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0, 1, 1] })), transform: thrown(into, W, H, seed % 2 ? -1 : 1) }}>
-        {uri && <AlphaVideo uri={uri} volume={volume} onStart={(n) => { setMs(n); setOn(true); }} onEnd={leave} onFail={() => (on ? leave() : setPlain(true))} />}
+        {uri && <AlphaVideo uri={uri} volume={volume} onStart={() => setOn(true)} onNearEnd={leave /* fades where it stands, while it still moves */} onEnd={leave} onFail={() => (on ? leave() : setPlain(true))} />}
       </Animated.View>
       <Animated.View style={[v.text, { opacity: Animated.multiply(out, into.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0, 0, 1] })) }]}>
         <Text numberOfLines={1} style={v.from}>{play.from}{play.to ? `  →  ${play.to}` : ''}</Text>

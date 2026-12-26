@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { AlphaVideoProps } from './index';
 
 export type { AlphaVideoProps } from './index';
+export const NEAR_END_MS = 580;
 let able: boolean | null = null;
 export const canPlay = () => {
   if (able === null) try { const c = document.createElement('canvas'); const g = c.getContext('webgl'); able = !!g; g?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { able = false; }
@@ -26,10 +27,10 @@ function painter(canvas: HTMLCanvasElement) {
   return { draw: (v: HTMLVideoElement) => { g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, v); g.drawArrays(g.TRIANGLE_STRIP, 0, 4); }, close: () => g.getExtension('WEBGL_lose_context')?.loseContext() };
 }
 
-export function AlphaVideo({ uri, volume, onStart, onEnd, onFail }: AlphaVideoProps) {
-  const canvas = useRef<HTMLCanvasElement>(null); const cb = useRef({ onStart, onEnd, onFail }); cb.current = { onStart, onEnd, onFail };
+export function AlphaVideo({ uri, volume, onStart, onNearEnd, onEnd, onFail }: AlphaVideoProps) {
+  const canvas = useRef<HTMLCanvasElement>(null); const cb = useRef({ onStart, onNearEnd, onEnd, onFail }); cb.current = { onStart, onNearEnd, onEnd, onFail };
   useEffect(() => {
-    let over = false; let shown = false; let raf = 0;
+    let over = false; let shown = false; let near = false; let raf = 0;
     const stop = (f?: () => void) => { if (over) return; over = true; cancelAnimationFrame(raf); f?.(); };
     const paint = canvas.current && painter(canvas.current);
     if (!paint) { cb.current.onFail('no WebGL'); return undefined; }
@@ -40,7 +41,8 @@ export function AlphaVideo({ uri, volume, onStart, onEnd, onFail }: AlphaVideoPr
       if (v.readyState < 2 || v.currentTime === last) return;
       last = v.currentTime;
       try { paint.draw(v); } catch (e) { stop(() => cb.current.onFail(String(e))); return; }
-      if (!shown && !v.paused) { shown = true; cb.current.onStart(Number.isFinite(v.duration) ? v.duration * 1000 : 0); }
+      if (!shown && !v.paused) { shown = true; cb.current.onStart(); }
+      if (!near && v.duration - v.currentTime <= NEAR_END_MS / 1000) { near = true; cb.current.onNearEnd(); }
     };
     v.onended = () => stop(() => cb.current.onEnd()); v.onerror = () => stop(() => cb.current.onFail(`video ${v.error?.code}`));
     v.play().catch(() => { v.muted = true; return v.play(); }).catch((e) => stop(() => cb.current.onFail(String(e)))); // sound needs a tap first in some browsers: then without sound

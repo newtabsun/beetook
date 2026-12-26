@@ -6,7 +6,7 @@ python3 -m http.server 8123 --directory public > /tmp/web.log 2>&1 < /dev/null &
 trap 'kill %1' EXIT  # a server left behind keeps the whole job waiting
 dump() { for _ in 1 2 3; do adb shell uiautomator dump /sdcard/ui.xml 2>/dev/null | grep -q dumped && break; done; adb shell cat /sdcard/ui.xml; }
 where() { dump | tr '>' '\n' | grep -m1 -F "text=\"$1\"" | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}'; }
-shot() { adb exec-out screencap -p > "s-$1.png"; }
+shot() { echo "shot $1 $(adb shell date +%H:%M:%S.%N | cut -c1-12)"; adb exec-out screencap -p > "s-$1.png"; }
 send() { convert "s-$1.png" -resize 250x -quality 45 s.jpg && base64 -w 3000 s.jpg | awk -v n="$1" '{print "IMG screen-" n " " NR-1 " " $0}'; }
 adb shell settings put global hide_error_dialogs 1; adb logcat -c; adb install -r "$APK" || exit 1
 adb shell am start -n $APP/.MainActivity >/dev/null
@@ -19,5 +19,5 @@ adb shell input tap $B; for i in 1 2; do sleep 1; shot broken$i; done; sleep 5
 adb shell input tap $L; sleep 9; adb shell input tap $L; sleep 3; shot again; adb shell input keyevent 3; sleep 2; adb shell am start -n $APP/.MainActivity >/dev/null; sleep 9; shot end
 for n in small king1 king2 lion1 lion2 lion3 lion4 lion5 after broken1 broken2 again end; do send $n; done
 grep -E "GET|404" /tmp/web.log | tail -12; adb shell dumpsys audio | grep -iE "$APP" | tail -5
-adb logcat -d -v time -s ReactNativeJS:V AndroidRuntime:E MediaPlayer:E MediaPlayerNative:E | tail -40 | cut -c1-300
+adb logcat -d -v time -s ReactNativeJS:V AndroidRuntime:E MediaPlayer:E MediaPlayerNative:E AlphaVideo:I | tail -40 | cut -c1-300
 adb shell ps -A | grep $APP; adb shell dumpsys gfxinfo $APP | grep -E "Total frames|Janky|90th|95th" | head -5

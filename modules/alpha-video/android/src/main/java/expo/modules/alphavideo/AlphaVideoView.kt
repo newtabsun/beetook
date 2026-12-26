@@ -14,6 +14,7 @@ import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.util.Log
 import android.view.Surface
 import android.view.TextureView
 import android.view.ViewGroup
@@ -30,6 +31,7 @@ import java.nio.ByteOrder
  */
 class AlphaVideoView(context: Context, appContext: AppContext) : ExpoView(context, appContext), TextureView.SurfaceTextureListener {
   private val onStart by EventDispatcher()
+  private val onNearEnd by EventDispatcher()
   private val onEnd by EventDispatcher()
   private val onFail by EventDispatcher()
 
@@ -66,13 +68,18 @@ class AlphaVideoView(context: Context, appContext: AppContext) : ExpoView(contex
 
   private fun fail(why: String) = main.post { if (!over) { close(); onFail(mapOf("message" to why)) } }
 
-  private fun length() = try { maxOf(0, player?.duration ?: 0) } catch (_: Throwable) { 0 }
+  /** Tells the page shortly before the end, by the player's own clock, so a phone that stutters never loses the end of a gift. */
+  private fun watch() {
+    if (over) return
+    val left = try { player?.let { it.duration - it.currentPosition } ?: return } catch (_: Throwable) { return }
+    if (left <= 580) { Log.i("AlphaVideo", "near the end, $left ms left"); onNearEnd(mapOf<String, Any>()) } else main.postDelayed({ watch() }, minOf(100L, left - 580L).coerceAtLeast(10L))
+  }
 
   private fun begin() {
     val file = path ?: return
     val st = screen.surfaceTexture ?: return
     if (over || painter != null) return
-    painter = Painter(st, screen.width, screen.height, { fail(it) }, { main.post { if (!over) onStart(mapOf("ms" to length())) } }) { input ->
+    painter = Painter(st, screen.width, screen.height, { fail(it) }, { main.post { if (!over) { Log.i("AlphaVideo", "first picture"); onStart(mapOf<String, Any>()); watch() } } }) { input ->
       main.post {
         if (over) { input.release(); return@post }
         try {
