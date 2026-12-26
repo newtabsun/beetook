@@ -40,6 +40,8 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q pulseaudio pulseaudio-utils
           pulseaudio --start --exit-idle-time=-1; sleep 2
+          pactl load-module module-native-protocol-unix auth-anonymous=1 socket=/tmp/pulse.sock
+          export PULSE_SERVER=unix:/tmp/pulse.sock; echo "PULSE_SERVER=$PULSE_SERVER" >> "$GITHUB_ENV"
           pactl load-module module-null-sink sink_name=mic; pactl load-module module-null-sink sink_name=out
           pactl set-default-sink out; pactl set-default-source mic.monitor; pactl info | tail -4
       - uses: reactivecircus/android-emulator-runner@v2
