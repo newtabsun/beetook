@@ -222,6 +222,11 @@ export const MinimizeIcon: React.FC<IconProps> = ({ size = 18, color = '#ffffff'
   </Svg>
 );
 
+export const MicOffIcon: React.FC<IconProps> = ({ size = 26, color = '#ffffff', strokeWidth = 2 }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M15 9.3V5a3 3 0 0 0-5.9-.7M9 9v3a3 3 0 0 0 5.1 2.1M17 16.9A7 7 0 0 1 5 12v-2M19 10v2c0 .4 0 .8-.1 1.2M12 19v3M2 2l20 20" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
 export const MuteIcon: React.FC<IconProps> = ({ size = 18, color = '#ffffff', strokeWidth = 2 }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <Path d="M11 5 6 9H2v6h4l5 4V5ZM22 9l-6 6M16 9l6 6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />

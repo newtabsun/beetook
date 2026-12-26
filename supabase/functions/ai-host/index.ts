@@ -23,6 +23,8 @@ interface Payload {
   image?: Media | null; audio?: Media | null; includeAudio?: boolean; screenFrame?: boolean;
   /** Sent by newer apps. `topic`: a ready-made question from the guide, its answer may be stored for everybody. */
   stream?: boolean; platform?: 'web' | 'app'; build?: number; topic?: boolean;
+  /** Open conversation: the microphone stays on, so the sound may be no question at all. */
+  talk?: boolean;
 }
 interface Begin { stop: string | null; left: number; limit: number; voice: boolean; notes: string; notes_at: string; history: { role: string; text: string }[]; known: boolean; paid?: boolean; credits?: number }
 interface Voice { b64: string; mime: string }
@@ -231,7 +233,8 @@ async function answer(o: { p: Payload; who: { user: string; ip: string }; day: s
     if (text) content.push({ type: 'text', text: p.topic ? `${text} (Answer in ${p.language === 'am' ? 'Amharic' : 'English'}.)` : text });
     if (image && p.screenFrame) content.push({ type: 'text', text: '(The picture is what the person sees on the phone right now. Look at it closely, say in a few words where they are, then say which button to tap next. A small round button with your face is you. Ignore it.)' });
     else if (image && !text && !audio) content.push({ type: 'text', text: '(Explain this Bee Took screenshot and what to do next.)' });
-    if (audio && !text) content.push({ type: 'text', text: '(Voice message. Answer it. Put its exact words in "heard". If nothing understandable is said, ask politely to repeat.)' });
+    if (audio && !text && p.talk) content.push({ type: 'text', text: '(Open voice conversation: the microphone stays on while the person is near the phone. If you hear a question, a wish, a greeting or an answer for you, answer it like in a talk between friends, short and without greeting again, and put its exact words in "heard". The start may hold a bit of your own voice: ignore that part. If there is only noise, music, a television, people talking among themselves or your own voice, write no answer at all, only this one line: @@{"heard":"","skip":true})' });
+    else if (audio && !text) content.push({ type: 'text', text: '(Voice message. Answer it. Put its exact words in "heard". If nothing understandable is said, ask politely to repeat.)' });
     const u = p.user; const personal = !p.topic && u ? [
       u.displayName ? `name "${String(u.displayName).replace(/["\n]/g, ' ').slice(0, 40)}"` : '', typeof u.followersCount === 'number' ? `${u.followersCount} followers` : '',
       typeof u.totalViews === 'number' ? `${u.totalViews} video views` : '', u.partnerLevel ? `partner level ${String(u.partnerLevel).slice(0, 8)}` : '', typeof u.isVip === 'boolean' ? (u.isVip ? 'VIP' : 'not VIP') : '',
@@ -261,6 +264,10 @@ async function answer(o: { p: Payload; who: { user: string; ip: string }; day: s
     }
     if (said) emit({ t: 'replace', text: said });
     else { const add = split.push('', true); if (add) emit({ t: 'delta', text: add }); said = split.text; meta = split.meta(); }
+    if (!said && meta.skip) { // nothing was asked: `ok` stays false, so the answer goes back to the person
+      emit({ t: 'end', skipped: true, replyText: '', voicePersona: persona, left: begin.paid ? begin.left : begin.left + 1, limit: begin.limit, credits: (begin.credits ?? 0) + (begin.paid ? 1 : 0), voices: 0 });
+      return;
+    }
     if (!said) throw new Error('Empty answer');
     heard = text || meta.heard;
     if (loud) { if (pieces2) (said === SAFE ? [SAFE] : pieces.next(said, true)).forEach(say); else say(said); }

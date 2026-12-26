@@ -18,7 +18,7 @@ function Desu({ full }: { full: boolean }) {
   const away = useIsDesuAway();
   const [consent, setConsent] = useState(false);
   // Videos are silent while Desu listens or speaks, and on his own page.
-  useAudible(full || d.isRecording || d.isSpeaking);
+  useAudible(full || d.isTalking || d.isRecording || d.isSpeaking);
 
   const latest = useRef(d); latest.current = d;
   const minimize = useCallback(() => setDesuMode('mini'), []);
@@ -34,7 +34,7 @@ function Desu({ full }: { full: boolean }) {
   const hidden = full || away;
   useEffect(() => { setOrb(hidden ? null : { d, onExpand: () => setDesuMode('full'), onClose: close, onShare: () => void share() }); });
   useEffect(() => () => setOrb(null), []);
-  useEffect(() => { if (away && !full) { void latest.current.cancelListening(); latest.current.stopPlayback(); } }, [away, full]);
+  useEffect(() => { if (away && !full) { latest.current.micOff(); void latest.current.cancelListening(); latest.current.stopPlayback(); } }, [away, full]);
 
   return (<>
     {full && <AiHostScreen d={d} onClose={close} onMinimize={minimize} onShare={() => void share()} />}

@@ -8,6 +8,7 @@ import { openWallet } from '../../lib/walletNav';
 import { formatCoins } from '../../lib/wallet';
 import { friendlyError } from '../../lib/errors';
 import { useVoiceSession } from './hooks/useVoiceRecorder';
+import { ensureMicPermission } from './permissions';
 import { canShareScreen, createScreenShareSession } from './screenShare';
 import { historyOwner, loadConversations, saveConversation, titleOf, type AiHostConversation } from './history';
 import type { AiHostImageInput, AiHostLanguage, AiHostMessage, AiHostUser, VoicePersona } from './types';
@@ -64,8 +65,11 @@ export function useDesu() {
   const voice = useVoiceSession({
     heard: (clip) => { const image = pending.current; setPendingImage(null); void askRef.current({ audio: clip, image }); },
     silence: () => setError("I didn't hear anything. Tap the mic and speak."),
+    cutIn: () => { turn.current?.abort(); turn.current = null; setThinking(false); setQuestion(''); setError(null); },
+    tired: () => undefined, // the status line says that the mic is off
   });
-  const { startAnswer, addVoice, endAnswer, playClip, stopPlayback, listen, sendNow, cancelListening, isRecording, isSpeaking } = voice;
+  const { startAnswer, addVoice, endAnswer, playClip, stopPlayback, talk, cancelListening, isRecording, isSpeaking, isTalking } = voice;
+  const misses = useRef(0); // answers that failed one after the other
 
   // ---- start ----
   useEffect(() => {
@@ -87,7 +91,7 @@ export function useDesu() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Leaving Bee Took: the microphone closes at once.
-  useEffect(() => onAppActiveChange((a) => { if (!a) void cancelListening(); }), [cancelListening]);
+  useEffect(() => onAppActiveChange((a) => { if (!a) { talk(false); void cancelListening(); } }), [cancelListening, talk]);
 
   const keep = useCallback((q: string, a: string, hasImage: boolean) => {
     const now = Date.now(); const add: AiHostMessage[] = [];
@@ -123,7 +127,11 @@ export function useDesu() {
   askRef.current = async (q) => {
     turn.current?.abort();
     const ctl = new AbortController(); turn.current = ctl; const mine = () => turn.current === ctl;
-    setActed(true); setError(null); setTeam(null); setNeedScreen(false); setCanRead(false); setOffer(null); blocked.current = null; setAnswer(''); setThinking(true);
+    setActed(true); setThinking(true);
+    // In an open conversation the sound may turn out to be only noise: then everything on the screen stays as it was.
+    const open = !!q.audio; let fresh = false;
+    const clear = () => { if (fresh) return; fresh = true; setError(null); setTeam(null); setNeedScreen(false); setCanRead(false); setOffer(null); blocked.current = null; setAnswer(''); };
+    if (!open) clear();
     let image = q.image ?? null; let frame = false;
     if (!image && !q.topic && live.current.sharing && isAppActive()) { image = await share.captureFrame().catch(() => null); frame = !!image; }
     if (!mine()) return;
@@ -134,13 +142,15 @@ export function useDesu() {
     let shown = '';
     try {
       await askDesu(
-        { language: lang.current, voicePersona: live.current.persona, user: live.current.user, text: q.text, image, screenFrame: frame, audio: q.audio, includeAudio: loud, topic: q.topic },
+        { language: lang.current, voicePersona: live.current.persona, user: live.current.user, text: q.text, image, screenFrame: frame, audio: q.audio, includeAudio: loud, topic: q.topic, talk: open },
         {
-          onText: (t) => { if (mine()) { shown = t; setThinking(false); setAnswer(t); } },
+          onText: (t) => { if (mine() && t) { clear(); shown = t; setThinking(false); setAnswer(t); } },
           onVoice: (i, b64, mime, words) => { if (mine()) addVoice(i, b64, mime, words); },
           onEnd: (e) => {
             if (!mine()) return;
-            shown = e.replyText; setThinking(false); setAnswer(e.replyText); setQuestion(''); endAnswer(e.voices);
+            misses.current = 0;
+            if (e.skipped) { setQuestion(''); endAnswer(0); return; }
+            clear(); shown = e.replyText; setThinking(false); setAnswer(e.replyText); setQuestion(''); endAnswer(e.voices);
             keep(q.text?.trim() || e.userTranscript || (q.image ? 'Screenshot sent' : ''), e.replyText, !!image);
             const l: AiHostLanguage = /[\u1200-\u137F]/.test(e.replyText) ? 'am' : 'en';
             if (l !== lang.current && !q.topic) { lang.current = l; void AsyncStorage.setItem(KEY.lang, l).catch(() => undefined); }
@@ -154,24 +164,26 @@ export function useDesu() {
         }, ctl.signal);
     } catch (e) {
       if (!mine() || ctl.signal.aborted) return;
-      stopPlayback(); setQuestion(''); if (!shown) setAnswer(''); setError(say(e));
+      clear(); stopPlayback(); setQuestion(''); if (!shown) setAnswer(''); setError(say(e));
+      if (say(e) === DAILY_LIMIT_MESSAGE || ++misses.current >= 2) talk(false);
       if (say(e) === DAILY_LIMIT_MESSAGE) { blocked.current = { ...q, image: q.image ?? null }; void openOffer(); }
     } finally { if (mine()) { setThinking(false); turn.current = null; } }
   };
   const ask = useCallback((text: string, o: { image?: AiHostImageInput | null; topic?: boolean } = {}) => askRef.current({ text, ...o }), []);
 
-  /** One tap to speak. While listening a second tap is not needed, it only sends sooner. While Desu speaks a tap interrupts him. */
+  /** The switch of the microphone. On: a conversation like with a friend, without touching anything. Off: Desu hears nothing. */
   const mic = useCallback(async () => {
     setActed(true); setError(null);
-    if (isRecording) { await sendNow(); return; }
+    if (isTalking) { talk(false); return; }
     if (turn.current) { turn.current.abort(); turn.current = null; setThinking(false); }
-    const perm = await listen();
-    if (perm === 'granted') { setQuestion(''); return; }
+    stopPlayback(); misses.current = 0;
+    const perm = await ensureMicPermission();
+    if (perm === 'granted') { setQuestion(''); talk(true); return; }
     if (perm !== 'blocked') { setError('Microphone permission is needed to speak with Desu.'); return; }
     setError('Microphone access is turned off for Bee Took.');
     const open = await showConfirm({ title: 'Allow microphone', message: 'Turn on microphone access for Bee Took in Settings to talk with Desu.', ok: 'Open Settings', cancel: 'Not now' });
     if (open && Platform.OS !== 'web') void Linking.openSettings().catch(() => undefined);
-  }, [isRecording, listen, sendNow]);
+  }, [isTalking, stopPlayback, talk]);
 
   // ---- screen ----
   const busy = useRef(false);
@@ -217,7 +229,7 @@ export function useDesu() {
     credits, offer, buying, openOffer, buyPack, closeOffer: () => setOffer(null),
     toWallet: () => { setOffer(null); setDesuMode('mini'); openWallet(); }, signUp: () => { setOffer(null); requireSignIn('action'); },
     user, messages, thinking, question, answer, error, left, team, needScreen, sharing, voiceOn, acted, conversations, convId, pendingImage, canRead: canRead && voiceOn && !!answer,
-    isRecording, isSpeaking, level: voice.level, canShare: canShareScreen(), needsConsent: () => !consent.current,
+    isRecording, isSpeaking, isTalking, isReplying: voice.isReplying, level: voice.level, micOff: () => talk(false), sendNow: voice.sendNow, canShare: canShareScreen(), needsConsent: () => !consent.current,
     ask, mic, startShare, stopShare, pickImage, setPendingImage, sendTeam, dropTeam: () => setTeam(null), dropNeedScreen: () => setNeedScreen(false), read, toggleVoice, stopPlayback, cancelListening,
     openConversation: (c: AiHostConversation) => show(c.id, c.messages), newConversation: () => show(makeId(), []), clearError: () => setError(null),
   };

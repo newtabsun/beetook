@@ -50,14 +50,15 @@ function DesuOrb({ d, onExpand, onClose, onShare }: OrbProps) {
     onPanResponderTerminate: () => drag.setValue({ x: 0, y: 0 }),
   })).current;
 
-  const status = d.isRecording ? 'Listening… just speak' : d.thinking ? 'Thinking…' : '';
+  // In an open conversation he listens most of the time: his last answer stays readable, the green ring shows that he hears.
+  const status = d.thinking ? 'Thinking…' : d.isRecording && (!d.answer || d.answer === old) ? 'Listening… just speak' : '';
   const body = d.error || (status || d.answer === old ? '' : d.answer);
   // The bubble leaves by itself when Desu is done, unless he is waiting for a decision.
-  const waiting = d.isRecording || d.thinking || d.isSpeaking || !!d.team || d.needScreen || !!d.offer;
+  const waiting = d.thinking || d.isSpeaking || !!d.team || d.needScreen || !!d.offer;
   const key = `${status}|${body}|${d.team?.state ?? ''}|${d.needScreen}|${d.offer ? 'offer' : ''}`;
   useEffect(() => { if (key !== gone) { gone = ''; setOpen(true); } else setOpen(false); }, [key]);
   useEffect(() => { if (waiting || !open) return undefined; const t = setTimeout(() => { gone = key; setOpen(false); }, Math.max(6000, body.length * 95)); return () => clearTimeout(t); }, [waiting, open, body, key]);
-  const hint = d.sharing ? 'Open any page, tap me and speak.' : 'Tap me and speak.';
+  const hint = d.sharing ? 'Open any page, tap me once and talk.' : 'Tap me once and just talk.';
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill} onLayout={(e) => { const { width: w, height: h } = e.nativeEvent.layout; setBox((b) => (b.w === w && b.h === h ? b : { w, h })); }}>
@@ -82,7 +83,7 @@ function DesuOrb({ d, onExpand, onClose, onShare }: OrbProps) {
           </View>
         )}
         <Animated.View style={[o.dock, { top }, side === 'right' ? { right: EDGE } : { left: EDGE }, { transform: drag.getTranslateTransform() }]}>
-          <View {...pan.panHandlers} accessible accessibilityRole="button" accessibilityLabel={d.isRecording ? 'Send now' : 'Talk to Desu'} testID="desu-orb"
+          <View {...pan.panHandlers} accessible accessibilityRole="button" accessibilityLabel={d.isTalking ? 'Turn the mic off' : 'Talk to Desu'} testID="desu-orb"
             style={[o.orb, d.isRecording && { borderColor: '#34d399', borderWidth: 3 + d.level * 5 }, d.isSpeaking && { borderColor: '#22d3ee' }]}>
             {d.thinking ? <ActivityIndicator color="#fbbf24" /> : d.isRecording ? <MicIcon size={26} color="#34d399" /> : d.isSpeaking ? <VolumeIcon size={26} color="#22d3ee" /> : <DesuLogoSvg size={40} />}
           </View>

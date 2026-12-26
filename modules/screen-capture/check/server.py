@@ -1,5 +1,6 @@
 # Stands in for the Desu server during the emulator check: streams words cut in the middle of letters and voice in pieces.
 import base64, json, time
+T0 = time.time()
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 VOICE = base64.b64encode(open('beep.mp3', 'rb').read()).decode()
 TEXT = 'ሰላም! ገፁን አያለሁ። Next page የሚለውን ይንኩ።'
@@ -8,7 +9,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         d = json.loads(self.rfile.read(int(self.headers['content-length'])))
         img, snd = d.get('image'), d.get('audio')
-        print('REQ', d['action'], 'stream', d.get('stream'), 'screen', d.get('screenFrame'), 'image', len(img['base64']) if img else 0, 'audio', (snd['mimeType'], len(snd['base64'])) if snd else 0, 'platform', d.get('platform'), flush=True)
+        print('REQ', round(time.time() - T0, 1), d['action'], 'talk', d.get('talk'), 'stream', d.get('stream'), 'screen', d.get('screenFrame'), 'image', len(img['base64']) if img else 0, 'audio', (snd['mimeType'], len(snd['base64'])) if snd else 0, 'platform', d.get('platform'), flush=True)
         if img: open('frame.jpg', 'wb').write(base64.b64decode(img['base64']))
         if snd: open('voice.m4a', 'wb').write(base64.b64decode(snd['base64']))
         self.send_response(200)

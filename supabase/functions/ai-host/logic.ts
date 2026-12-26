@@ -19,18 +19,18 @@ export class Splitter {
   }
   meta(): Meta {
     const cut = this.raw.indexOf('@@');
-    const none: Meta = { heard: '', screen: false, askTeam: '', unknown: false, voice: '' };
+    const none: Meta = { heard: '', screen: false, askTeam: '', unknown: false, voice: '', skip: false };
     if (cut < 0) return none;
     const body = this.raw.slice(cut + 2); const a = body.indexOf('{'); const b = body.lastIndexOf('}');
     if (a < 0 || b <= a) return none;
     try {
       const j = JSON.parse(body.slice(a, b + 1)) as Record<string, unknown>;
       const s = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
-      return { heard: s(j.heard, 2000), screen: j.screen === true, askTeam: s(j.ask_team, 600), unknown: j.unknown === true, voice: s(j.voice, 20) };
+      return { heard: s(j.heard, 2000), screen: j.screen === true, askTeam: s(j.ask_team, 600), unknown: j.unknown === true, voice: s(j.voice, 20), skip: j.skip === true };
     } catch { return none; }
   }
 }
-export interface Meta { heard: string; screen: boolean; askTeam: string; unknown: boolean; voice: string }
+export interface Meta { heard: string; screen: boolean; askTeam: string; unknown: boolean; voice: string; skip: boolean }
 
 const END = /[.!?…።፧፨]+["”’)]*(?=\s|$)/g;
 /** Hands out pieces to be spoken as early as possible: the first sentence at once, then larger pieces (fewer requests). */

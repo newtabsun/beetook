@@ -33,8 +33,12 @@ export interface TurnParams {
   includeAudio: boolean;
   /** A ready-made question of the guide: its answer is the same for everybody and may come from the store. */
   topic?: boolean;
+  /** Open conversation: the microphone stays on, so a sound may be no question at all. */
+  talk?: boolean;
 }
 export interface TurnEnd {
+  /** Only noise or people talking among themselves: no answer, and it is not counted. */
+  skipped?: boolean;
   replyText: string; userTranscript?: string; voicePersona: VoicePersona; needsScreenHelp?: boolean;
   /** A short summary when a person of the team has to answer. */
   askTeam?: string; left?: number | null; limit?: number; credits?: number; voices: number;
@@ -129,7 +133,7 @@ export async function askDesu(params: TurnParams, on: TurnEvents, signal: AbortS
       method: 'POST', headers, signal,
       body: JSON.stringify({
         action: params.audio ? 'voice_turn' : 'chat', stream: true, platform: PLATFORM, build: APP_BUILD,
-        language: params.language, voicePersona: params.voicePersona, user: params.user ?? null, text: params.text ?? '', topic: Boolean(params.topic),
+        language: params.language, voicePersona: params.voicePersona, user: params.user ?? null, text: params.text ?? '', topic: Boolean(params.topic), talk: Boolean(params.talk),
         image: params.image ? { base64: params.image.base64, mimeType: params.image.mimeType } : null, screenFrame: Boolean(params.screenFrame),
         audio: params.audio ?? null, includeAudio: params.includeAudio,
       }),

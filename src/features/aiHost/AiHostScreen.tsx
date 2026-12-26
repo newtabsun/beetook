@@ -5,7 +5,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { BeeTookGuideModal } from './components/BeeTookGuideModal';
 import { DesuLogoSvg } from './components/DesuLogoSvg';
 import { HistoryPanel } from './components/HistoryPanel';
-import { BookOpenIcon, CloseIcon, ExitIcon, ImageIcon, KeyboardIcon, MenuIcon, MicIcon, MinimizeIcon, MonitorIcon, MuteIcon, SendIcon, VolumeIcon } from './components/Icons';
+import { BookOpenIcon, CloseIcon, ExitIcon, ImageIcon, KeyboardIcon, MenuIcon, MicIcon, MicOffIcon, MinimizeIcon, MonitorIcon, MuteIcon, SendIcon, VolumeIcon } from './components/Icons';
 import { TeamCard } from './DesuOrb';
 import { FlowText } from './FlowText';
 import { useDesuLook } from './look';
@@ -48,7 +48,7 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
     return () => sub.remove();
   }, [onClose, onMinimize, sharing]);
   useEffect(() => { if (d.pendingImage) setTyping(true); }, [d.pendingImage]);
-  const idle = !d.acted && !d.isRecording && !guide && !history && !typing && !sharing;
+  const idle = !d.acted && !d.isTalking && !guide && !history && !typing && !sharing;
   useEffect(() => { if (!idle) return undefined; const t = setTimeout(onClose, IDLE_MS); return () => clearTimeout(t); }, [idle, onClose]);
 
   const send = () => {
@@ -56,7 +56,7 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
     if ((!text && !image) || d.thinking) return;
     setDraft(''); d.setPendingImage(null); void d.ask(text, { image });
   };
-  const status = d.thinking ? 'Desu is thinking…' : d.isRecording ? 'Listening… just speak' : d.isSpeaking ? 'Desu is speaking' : 'Tap the mic and speak';
+  const status = d.thinking ? 'Desu is thinking…' : d.isRecording ? 'Listening… just speak' : d.isSpeaking || (d.isTalking && d.isReplying) ? 'Desu is speaking' : d.isTalking ? 'One moment…' : d.acted ? 'Mic is off · tap it to talk' : 'Tap the mic once and just talk';
 
   return (
     <View style={styles.root} testID="desu-page" onLayout={kb.onLayout}>
@@ -88,7 +88,7 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
         )}
 
         <View style={styles.stage}>
-          <Pressable onPress={() => { if (d.isSpeaking) d.stopPlayback(); }} style={[styles.statusPill, d.isRecording && { borderColor: '#34d399' }]}>
+          <Pressable onPress={() => { if (d.isSpeaking) d.stopPlayback(); else if (d.isRecording) void d.sendNow(); /* a loud place: no need to wait for silence */ }} style={[styles.statusPill, d.isRecording && { borderColor: '#34d399' }]}>
             {d.thinking ? <ActivityIndicator size="small" color="#22d3ee" /> : d.isRecording ? <View style={[styles.liveDot, { transform: [{ scale: 1 + d.level }] }]} /> : d.isSpeaking ? <VolumeIcon size={15} color="#fbbf24" /> : null}
             <Text style={styles.statusText}>{status}</Text>
           </Pressable>
@@ -140,7 +140,8 @@ export const AiHostScreen: React.FC<{ d: Desu; onClose: () => void; onMinimize: 
           )}
           <View style={styles.controlsRow}>
             <Pressable onPress={onShare} accessibilityLabel={sharing ? 'Stop screen sharing' : 'Share screen'} testID="desu-share" style={[styles.ctrlBtn, sharing && styles.ctrlBtnAmber]}><MonitorIcon size={24} color={sharing ? '#121214' : '#ffffff'} /></Pressable>
-            <Pressable onPress={() => void d.mic()} accessibilityLabel={d.isRecording ? 'Send now' : 'Start speaking'} testID="desu-mic" style={[styles.ctrlBtn, styles.micBtn, d.isRecording && styles.micBtnActive]}>{d.isRecording ? <SendIcon size={24} color="#121214" /> : <MicIcon size={26} color="#ffffff" />}</Pressable>
+            <Pressable onPress={() => void d.mic()} accessibilityRole="switch" accessibilityState={{ checked: d.isTalking }} accessibilityLabel={d.isTalking ? 'Turn the mic off' : 'Turn the mic on'} testID="desu-mic"
+              style={[styles.ctrlBtn, !d.isTalking && !d.acted && styles.micStart, d.isTalking && styles.micOn, d.isTalking && d.isRecording && { borderWidth: 3 + d.level * 6 }]}>{d.isTalking ? <MicIcon size={26} color="#052e1b" /> : !d.acted ? <MicIcon size={26} color="#ffffff" /> : <MicOffIcon size={26} color="#ffffff" />}</Pressable>
             <Pressable onPress={() => setTyping((v) => !v)} accessibilityLabel="Toggle text input" style={[styles.ctrlBtn, typing && styles.ctrlBtnCyan]}><KeyboardIcon size={24} color={typing ? '#041e49' : '#ffffff'} /></Pressable>
             <Pressable onPress={onClose} accessibilityLabel="Exit Desu" testID="ai-host-hangup" style={[styles.ctrlBtn, styles.exitBtn]}><ExitIcon size={24} color="#ffffff" /></Pressable>
           </View>
@@ -290,8 +291,8 @@ const styles = StyleSheet.create({
   },
   ctrlBtnAmber: { backgroundColor: '#fbbf24' },
   ctrlBtnCyan: { backgroundColor: '#22d3ee' },
-  micBtn: { backgroundColor: '#f59e0b', elevation: 6 },
-  micBtnActive: { backgroundColor: '#fde68a' },
+  micStart: { backgroundColor: '#f59e0b', elevation: 6 },
+  micOn: { backgroundColor: '#34d399', borderColor: 'rgba(255,255,255,0.75)', elevation: 6 },
   exitBtn: {
     backgroundColor: '#dc2626',
     borderWidth: 2,
