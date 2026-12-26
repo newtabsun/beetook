@@ -270,7 +270,7 @@ export function ProfileScreen({ onOpenNotes, onOpen }: { onOpenNotes: () => void
               ['wallet', 'Wallet', coins === null ? 'Coins & history' : `${formatNum(coins)} coins`, () => onOpen('wallet')],
               ['trending', 'Analytics', 'Views, followers & top videos', () => onOpen('analytics')],
               ['users', 'My partners', 'Invite by ID & earn commission', () => onOpen('partners')],
-              ['coin', 'Creator Rewards', 'Earn coins from likes on your videos', () => onOpen('creators')],
+              ['coin', 'Creator Rewards', 'Earn coins from your original videos', () => onOpen('creators')],
               ['store', 'Marketplace', 'List products and chat with sellers', () => onOpen('market')],
               ['crown', 'VIP', '12,500 coins / month', () => onOpen('vip')],
               ['trophy', 'Rank', 'Top users leaderboard', () => onOpen('rank')],

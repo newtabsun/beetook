@@ -18,7 +18,7 @@ export interface LegalDoc {
 }
 
 export const LEGAL_VERSION = '2026-12-23';
-const UPDATED = 'December 23, 2026';
+const UPDATED = 'December 26, 2026';
 /** The one support address used by the app and the public pages. */
 export const SUPPORT_EMAIL = 'beetook21@gmail.com';
 const SUPPORT = SUPPORT_EMAIL;
@@ -142,14 +142,14 @@ const TERMS: LegalDoc = {
     {
       title: 'Creator Rewards',
       paras: [
-        'Creator Rewards is an optional program that gives eligible creators virtual coins for genuine likes on their videos. It is not employment, a salary or a guaranteed income.',
+        'Creator Rewards is an optional program that gives eligible creators virtual coins for genuine engagement with their original videos. It is not employment, a salary or a guaranteed income.',
       ],
       bullets: [
         'Eligibility: to turn Creator Rewards on you currently need at least 10,000 followers, 100,000 video views and Partner level 2. Your progress is shown on the Creator Rewards page.',
-        'How rewards are counted: every 100 counted likes on the same video currently earn 30 coins, which are added to your Earnings balance. A video with fewer than 100 counted likes does not earn a reward.',
-        'Only likes received while Creator Rewards is ON are counted. Likes on your own videos, likes received while it is OFF, and repeated likes from the same person on the same video are not counted.',
+        'How rewards are counted: rewards are based on genuine views and likes on each of your videos and are added to your Earnings balance once a day. The amount varies, a video with little engagement may not earn a reward, and what does not reach a reward yet is carried over. We do not publish the exact calculation, to protect creators from manipulated engagement. You can ask support about a reward you received.',
+        'Only views and likes received while Creator Rewards is ON are counted. Your own views and likes, those received while it is OFF, and repeated views or likes from the same person on the same video are not counted.',
         'Redeeming these coins follows the section "Earnings and redemption" above.',
-        'You must not buy, sell, trade or automate likes, use fake accounts, or ask others to do so. We may refuse, reverse or cancel rewards and remove access to the program if we find such activity or another violation of these Terms.',
+        'You must not buy, sell, trade or automate views or likes, use fake accounts, or ask others to do so. We may refuse, reverse or cancel rewards and remove access to the program if we find such activity or another violation of these Terms.',
         'We may change the requirements or reward rates, or pause or end the program. We will give notice in the app, and changes will not reduce coins already earned from genuine activity.',
       ],
     },
@@ -283,7 +283,7 @@ const PRIVACY: LegalDoc = {
         'Your content: videos, photos, captions, comments, messages, sounds, live broadcasts, notes, and the likes, follows, shares and reports you make.',
         'Transaction details: coins you buy, gifts you send or receive, rewards, redemption requests, payout details you provide, and payment status. We do not store full card numbers; payments are handled by licensed payment processors and app stores.',
         'Partner program details: whether you take part, who you invited or who invited you, and activity needed to calculate levels and rewards.',
-        'Creator Rewards details: whether the program is on, your eligibility (followers, views and Partner level), which accounts liked your videos while it was on, and the coins you earned.',
+        'Creator Rewards details: whether the program is on, your eligibility (followers, views and Partner level), which accounts liked your videos and how many views they received while it was on, and the coins you earned.',
         'AI host details: the messages, voice recordings, photos and screenshots you send to the AI host, images of your screen while you choose to share it, its replies, and how many replies you use each day.',
         'Device and usage information: device model, operating system, app version, language, time zone, network type, crash reports, performance data, and how you use features such as videos watched, searches and time spent.',
         'Identifiers and security signals: account and device identifiers, IP address, login history and verification events, used to protect accounts and prevent fraud.',

@@ -1,6 +1,6 @@
 // What Desu knows about Bee Took. Taken from the real screens of the app: keep it in step with them.
 // Changing a fact here (or an admin note) also empties the answer cache, because its key contains KNOWLEDGE_VERSION.
-export const KNOWLEDGE_VERSION = '2026-12-25d';
+export const KNOWLEDGE_VERSION = '2026-12-26a';
 
 /** Facts for every version of the app. Written short: every word is paid for on every question. */
 const CORE = `
@@ -26,7 +26,7 @@ GROUPS. Inbox → Groups. Only VIP members can create a group. The owner can set
 
 PARTNERS. Join once and forever: open a video or live of the person who invited you → Partner → Confirm. Then others can join you. You earn a commission from the gifts your partners send; it is paid by the platform, never taken from the sender or the receiver. Levels: L1 3%, L2 5%, L3 8%, L4 10%, L5 12%. The level goes up with the monthly income: goals 400,000 / 1,500,000 / 5,000,000 / 15,000,000 / 25,000,000 coins. See everything in My partners. Never promise an income.
 
-CREATOR REWARDS. Profile → ☰ → Creator Rewards → switch on. Needs 10,000 followers, 100,000 video views and Partner level 2. Every 100 likes on the same video earn 30 coins into Earnings. Only likes received while it is on count; views, comments and own likes do not.
+CREATOR REWARDS. Profile → ☰ → Creator Rewards → switch on. Needs 10,000 followers, 100,000 video views and Partner level 2. While it is on, genuine views and likes on the creator's original videos count, once per person and video; comments and own views or likes do not. Coins reach Earnings once a day. The amount varies and is not guaranteed. The exact calculation is not published, to stop manipulation: if asked for a rate, say so and never guess a number.
 
 BOOST. Share → Boost video. Choose views, likes, comments, profile views or live viewers and an amount; the price in coins is shown before you pay. Views from 500 for 250 coins. The video is shown first until the number is reached. Wallet → My boosts shows progress. Anyone can boost any video.
 

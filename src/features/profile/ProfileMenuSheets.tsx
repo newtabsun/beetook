@@ -652,7 +652,7 @@ function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
     try {
       await creatorRewardsSet(on);
       await load();
-      notify(on ? 'Creator Rewards ON' : 'Creator Rewards OFF', on ? 'Likes on your videos now count toward coins.' : 'Likes while OFF are not counted.');
+      notify(on ? 'Creator Rewards ON' : 'Creator Rewards OFF', on ? 'Your videos can earn from now on.' : 'Nothing is counted while it is OFF.');
     } catch (e) { err(e); } finally { setBusy(false); }
   };
   if (!ov) return <Page title="Bee Took Creator Rewards Program" onBack={onBack}><ActivityIndicator color={O} style={{ marginTop: 32 }} /></Page>;
@@ -669,7 +669,7 @@ function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
           <View style={s.crIco}><Icon name="coin" size={24} color={O} /></View>
           <View style={{ flex: 1, paddingRight: 6 }}>
             <Text style={s.crHeroT}>Engagement income</Text>
-            <Text style={[u.hint, { marginTop: 2 }]}>Every 100 likes on a video earns 30 coins</Text>
+            <Text style={[u.hint, { marginTop: 2 }]}>Earn coins from videos people enjoy</Text>
           </View>
           <View style={[s.crBadge, ov.enabled && { backgroundColor: 'rgba(52,211,153,0.18)' }]}>
             <Text style={[s.crBadgeT, ov.enabled && { color: '#34D399' }]}>{ov.enabled ? 'ON' : 'OFF'}</Text>
@@ -679,12 +679,18 @@ function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
           disabled={busy || !ov.eligible} onPress={() => void toggle(!ov.enabled)} style={[s.crToggle, !ov.eligible && { opacity: 0.5 }]}>
           <View style={{ flex: 1, paddingRight: 12 }}>
             <Text style={s.crToggleT}>Creator Rewards {ov.enabled ? 'is ON' : 'is OFF'}</Text>
-            <Text style={[u.hint, { marginTop: 2, lineHeight: 16 }]}>{ov.eligible ? (ov.enabled ? 'Likes you receive now count toward coins.' : 'Turn on to start earning from likes.') : 'Meet all requirements below to turn it on.'}</Text>
+            <Text style={[u.hint, { marginTop: 2, lineHeight: 16 }]}>{ov.eligible ? (ov.enabled ? 'Genuine views and likes now count.' : 'Turn on to start earning.') : 'Meet all requirements below to turn it on.'}</Text>
           </View>
           {busy ? <ActivityIndicator color={O} /> : <Toggle on={ov.enabled} />}
         </Pressable>
-        <Text style={s.crNote}>Likes received while Creator Rewards is ON count toward your rewards. Coins are added to your main Earnings balance.</Text>
+        <Text style={s.crNote}>Coins are added to your Earnings balance once a day.</Text>
       </View>
+
+      <Group icon="sparkles" title="How it works">
+        {([['What counts', 'Genuine views and likes on your original videos'], ['How much', 'It varies and is not a guaranteed income'], ['Fair play', 'Fake or traded views and likes can cancel rewards']] as const).map(([a, b], i) => (
+          <View key={a} style={[u.row, i < 2 && u.div]}><View style={{ flex: 1 }}><Text style={u.rowT}>{a}</Text><Text style={u.hint}>{b}</Text></View></View>
+        ))}
+      </Group>
 
       <Group icon="shield" title="Eligibility">
         {checks.map(([label, ok, value], i) => (
@@ -720,7 +726,6 @@ function CreatorRewardsPage({ onBack }: { onBack: () => void }) {
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
             <View style={s.crStat}><Icon name="coin" size={16} color={O} /><Text style={s.crStatV}>{formatCoins(earned)}</Text><Text style={u.hint}>Coins earned</Text></View>
             <View style={s.crStat}><Icon name="trending" size={16} color={O} /><Text style={s.crStatV}>{formatCoins(ov.income.total)}</Text><Text style={u.hint}>All-time earnings</Text></View>
-            <View style={s.crStat}><Icon name="clock" size={16} color={O} /><Text style={s.crStatV}>{formatCoins(ov.pending_likes)}</Text><Text style={u.hint}>Toward next reward</Text></View>
           </View>
         </View>
       </Group>
